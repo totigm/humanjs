@@ -17,6 +17,7 @@
  */
 
 import { type CliOptions, parseArgs, UsageError, type Viewport } from './args';
+import { SetupError } from './browser';
 import { runCheck } from './commands/check';
 import { runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
@@ -197,6 +198,12 @@ main().catch((error: unknown) => {
     console.error(error.message);
     console.error('\nRun `humanjs help` for usage.');
     process.exit(2);
+  }
+  // The machine needs fixing, not the command and not this program. The
+  // message already ends in what to run; a stack trace under it hides that.
+  if (error instanceof SetupError) {
+    console.error(`\n${error.message}`);
+    process.exit(1);
   }
   console.error(error);
   process.exit(1);

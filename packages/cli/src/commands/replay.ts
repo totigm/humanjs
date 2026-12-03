@@ -15,7 +15,6 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
-  chromium,
   installMouseHelper,
   type ReplayStepUpdate,
   recordReplay,
@@ -31,6 +30,7 @@ import {
   type SpeedName,
   UsageError,
 } from '../args';
+import { launchBrowser } from '../browser';
 import { assertRecordFormat, exportRecording } from '../export';
 import { applyMedia } from '../media';
 import { parseTimelineText, type TimelineFile } from '../timeline';
@@ -137,7 +137,7 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
     ...(seed !== undefined ? { seed } : {}),
   };
 
-  const browser = await chromium.launch({ headless: options.headless });
+  const browser = await launchBrowser({ headless: options.headless });
   const startedAt = Date.now();
   try {
     const context = await browser.newContext({ viewport: options.viewport });
