@@ -57,6 +57,8 @@ export function laneLabelCss(text: string, accent: string): string {
 interface Lane {
   readonly path: string;
   readonly durationMs: number;
+  /** What this lane's tour ended up hovering, for the other lane to match. */
+  readonly hoverTarget: string | null;
 }
 
 async function recordLane(
@@ -67,7 +69,10 @@ async function recordLane(
   options: CliOptions,
   speed: 'instant' | 'human',
   personality: Personality,
+  /** Omit on the first lane, so it chooses; pass its choice to the second. */
+  hoverTarget?: string | null,
 ): Promise<Lane> {
+  let hovered: string | null = null;
   const rec = await record(
     {
       output: outputPath,
@@ -80,12 +85,16 @@ async function recordLane(
     },
     async (human, page: Page) => {
       await applyMedia(page, options);
-      await tour(human, page, url, async (p) => {
-        await p.addStyleTag({ content: laneLabelCss(label, accent) });
+      const result = await tour(human, page, url, {
+        afterLoad: async (p) => {
+          await p.addStyleTag({ content: laneLabelCss(label, accent) });
+        },
+        hoverTarget,
       });
+      hovered = result.hoverTarget;
     },
   );
-  return { path: outputPath, durationMs: rec.durationMs };
+  return { path: outputPath, durationMs: rec.durationMs, hoverTarget: hovered };
 }
 
 export async function runCompare(url: string, options: CliOptions): Promise<void> {
@@ -120,6 +129,9 @@ export async function runCompare(url: string, options: CliOptions): Promise<void
       options,
       'human',
       personality,
+      // Same element as the first lane, not whichever one this lane's own
+      // scrolling happens to leave on screen.
+      left.hoverTarget,
     );
 
     console.log('combining…');
