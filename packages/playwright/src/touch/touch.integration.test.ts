@@ -93,6 +93,21 @@ const DRAGGABLE = `<head>${VIEWPORT_META}</head><body style="margin:0">
   </script>
 </body>`;
 
+/**
+ * The events that mean input reached the page. Boundary events (`pointerover`,
+ * `mouseover`) are left out: on CI, Chromium 131 (the Playwright 1.49 floor)
+ * was seen firing a pair with no move, press or click around them — the
+ * browser updating hover state, not input that anything dispatched.
+ */
+const inputs = (events: string[]) => events.filter((e) => !/^(pointer|mouse)over/.test(e));
+
+/**
+ * How close a swipe is held to landing. Current Chromium lands within 2px;
+ * Chromium 131 (the Playwright 1.49 floor) adds a little noise to each
+ * stroke, so the last few-pixel correction can stop a pixel or two wide.
+ */
+const NUDGE_PX = 4;
+
 interface Session {
   readonly page: Page;
   readonly human: Human;
@@ -232,7 +247,8 @@ describe('the touch pointer (integration)', () => {
         // Instant typing is Playwright's fill, with no focusing press at all —
         // the same on a mouse. Humanized, the focusing press is a tap.
         const seen = await events();
-        if (speed === 'instant') expect(seen.filter((e) => e.includes('mouse'))).toEqual([]);
+        if (speed === 'instant')
+          expect(inputs(seen).filter((e) => e.includes('mouse'))).toEqual([]);
         else expect(seen).toContain('touchstart');
       });
 
@@ -249,7 +265,7 @@ describe('the touch pointer (integration)', () => {
       it('dispatches nothing on hover — a touch screen has none', async () => {
         const { human, events } = await open(BUTTONS, { speed });
         await human.hover('#other');
-        expect(await events()).toEqual([]);
+        expect(inputs(await events())).toEqual([]);
       });
     });
   }
@@ -290,15 +306,15 @@ describe('the touch pointer (integration)', () => {
       expect(seen).not.toContain('wheel');
       const box = await page.locator('#far').boundingBox();
       expect(box).not.toBeNull();
-      expect(box?.y ?? -1).toBeGreaterThanOrEqual(0);
-      expect((box?.y ?? 9999) + (box?.height ?? 0)).toBeLessThanOrEqual(664);
+      expect(box?.y ?? -99).toBeGreaterThanOrEqual(-NUDGE_PX);
+      expect((box?.y ?? 9999) + (box?.height ?? 0)).toBeLessThanOrEqual(664 + NUDGE_PX);
     });
 
     it('ends where it was asked to, within a couple of pixels', async () => {
       const { page, human } = await open(TALL);
       await human.scroll({ to: 1200 }, { overshoot: false });
       const y = await page.evaluate(() => window.scrollY);
-      expect(Math.abs(y - 1200)).toBeLessThanOrEqual(2);
+      expect(Math.abs(y - 1200)).toBeLessThanOrEqual(NUDGE_PX);
     });
   });
 

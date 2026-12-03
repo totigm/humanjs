@@ -10,7 +10,7 @@ On a browser context created with `hasTouch: true` (a Playwright device descript
 - `click`, `check`, the focusing press of `type` — a tap through `locator.tap()`, with the same actionability checks and `targetShifts` reporting as a click. The reach keeps its timing but dispatches nothing; there is no misclick.
 - `doubleClick` — two taps the page receives as one `dblclick`.
 - `hover` / `move` — bring the target into view and dwell; nothing is dispatched, because a touch screen has no hover.
-- `scroll` — a swipe that comes to rest before lifting and corrects until it lands within 2px.
+- `scroll` — a swipe that comes to rest before lifting and is measured after every stroke and corrected until it lands within a few pixels.
 - `drag` — press, hold, slide, lift.
 - The cursor overlay becomes a contact point with a tap ripple, visible in recordings.
 

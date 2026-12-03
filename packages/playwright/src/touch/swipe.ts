@@ -63,6 +63,20 @@ const REST_BEFORE_LIFT_MS = 60;
 /** One frame for the compositor to commit the scroll before it is read back. */
 const SETTLE_AFTER_LIFT_MS = 40;
 
+/**
+ * After a stroke, the page counts as at rest once its position has held for
+ * this many reads in a row, this far apart. Resting before the lift keeps
+ * the browser from flinging on current Chromium, but older builds (131, at
+ * the Playwright 1.49 floor) still sometimes throw the page a few hundred
+ * pixels after a quick stroke. Measuring mid-fling would steer the next
+ * stroke by a stale position and stop with the page still moving.
+ */
+const STILL_READS = 3;
+const STILL_POLL_MS = 32;
+
+/** Stop waiting for a page that never settles (an animation, a ticker). */
+const MAX_SETTLE_MS = 1500;
+
 /** A stroke shorter than this cannot be told apart from a tap. */
 const MIN_STROKE_ROOM_PX = 24;
 
@@ -153,8 +167,7 @@ export async function swipeScroll(args: SwipeScrollArgs): Promise<boolean> {
         drift: rng.nextFloat(-6, 6),
       });
 
-      await sleep(SETTLE_AFTER_LIFT_MS);
-      const after = await args.readPosition();
+      const after = await readAtRest(args.readPosition);
       const moved = Math.abs(after - position);
       if (Math.abs(goal - after) < Math.abs(remaining) - 0.5) {
         stalled = 0;
@@ -168,6 +181,20 @@ export async function swipeScroll(args: SwipeScrollArgs): Promise<boolean> {
     }
   }
   return true;
+}
+
+/** The scroll position once the page has stopped moving after a stroke. */
+async function readAtRest(readPosition: () => Promise<number>): Promise<number> {
+  await sleep(SETTLE_AFTER_LIFT_MS);
+  let last = await readPosition();
+  let still = 0;
+  for (let waited = 0; still < STILL_READS && waited < MAX_SETTLE_MS; waited += STILL_POLL_MS) {
+    await sleep(STILL_POLL_MS);
+    const now = await readPosition();
+    still = Math.abs(now - last) < 0.5 ? still + 1 : 0;
+    last = now;
+  }
+  return last;
 }
 
 /** One continuous contact: down, slide along the axis, rest, lift. */
