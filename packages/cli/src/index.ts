@@ -49,11 +49,13 @@ COMMANDS
                    still moving; that gap is the whole point.
                    Writes humanjs-compare.mp4 unless you pass --record.
   check <url>      Render the page under each accessibility and theming
-                   condition a real machine can be in -- dark, light,
+                   condition a real machine can be in -- dark,
                    forced-colors, reduced-motion -- write a screenshot of
-                   each, and report which ones the page responds to. A
-                   condition identical to baseline is a page that likely
-                   has no branch for it.
+                   each, and report which ones the page responds to,
+                   against a light baseline. A condition identical to
+                   baseline is a page that likely has no branch for it.
+                   Time is held still while capturing, so animation does
+                   not count as a difference.
   replay <file>    Re-run a recorded timeline and report whether it still
                    works. Exits 1 on the first failed step, so it drops
                    straight into CI:
