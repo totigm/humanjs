@@ -7,6 +7,7 @@ import {
   type PersonalityConfig,
   type PluginContext,
   type Point,
+  type Pointer,
   resolvePersonality,
   sleep,
   type TargetShift,
@@ -32,6 +33,7 @@ import {
 } from './recording';
 import { startCapture } from './recording/capture';
 import { executeScroll, type ScrollOptions, type ScrollResult, type ScrollTarget } from './scroll';
+import { createTouchPointer, isTouchContext } from './touch';
 
 export type {
   ActionResult,
@@ -51,6 +53,7 @@ export type {
   PlanTypingOptions,
   PluginContext,
   Point,
+  Pointer,
   PresetName,
   ReadingProfile,
   ReadKind,
@@ -163,6 +166,25 @@ export interface CreateHumanOptions {
    */
   readonly cursor?: boolean | InstallMouseHelperOptions;
   /**
+   * What the session points with. Defaults to `'auto'`.
+   *
+   * - `'auto'` — a finger when the page's browser context is a touch context
+   *   (created with `hasTouch: true`, as every `devices[...]` phone and tablet
+   *   descriptor does), a mouse cursor otherwise.
+   * - `'mouse'` — always a cursor, even on a touch context.
+   * - `'touch'` — always a finger. Throws if the context was not created with
+   *   `hasTouch: true`, because Playwright refuses touch input there.
+   *
+   * The primitives keep their names and meaning either way: `click` is a tap
+   * on a touch pointer, `scroll` is a swipe, and `hover` dispatches nothing,
+   * since a touch screen has no hover. The same script — and the same
+   * recorded timeline — runs on a desktop and on a phone context.
+   *
+   * This only chooses which kind of input HumanJS dispatches on the context
+   * you created. It does not emulate a device.
+   */
+  readonly pointer?: 'auto' | Pointer;
+  /**
    * Starting cursor position used as the origin of the first humanized path.
    * Defaults to `{ x: 0, y: 0 }`. Set this if you've already moved the cursor
    * (e.g. via `page.mouse.move`) before creating the session, so the first
@@ -177,6 +199,12 @@ export interface Human {
   readonly personality: Personality;
   /** The speed mode this session was created with. */
   readonly speed: Speed;
+  /**
+   * What this session points with — `'mouse'` or `'touch'`. With the default
+   * `pointer: 'auto'` this is where you read which one the page's context
+   * resolved to.
+   */
+  readonly pointer: Pointer;
   /**
    * Navigate to `url`. Plugins observe the action via `'goto'`; the underlying
    * `page.goto(url)` is awaited unchanged.
@@ -702,8 +730,11 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   const rng = createRng(options.seed);
   const speed = options.speed ?? 'human';
   const plugins = options.plugins ?? [];
+  const pointer = await resolvePointer(page, options.pointer ?? 'auto');
+  // The finger's implementation of the pointer primitives; absent for a mouse.
+  const touch = pointer === 'touch' ? createTouchPointer(page) : undefined;
 
-  const context: PluginContext = { personality, rng };
+  const context: PluginContext = { personality, rng, pointer };
   for (const plugin of plugins) {
     await plugin.install?.(context);
   }
@@ -714,8 +745,13 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   // `installMouseHelper` or the MCP server's install is harmless on top. The
   // capability check keeps it from touching partial page mocks in unit tests —
   // a real Playwright `Page` always has `addInitScript`.
+  // On a touch pointer the overlay draws the finger's contact point instead
+  // of an arrow.
   if (options.cursor !== false && typeof page.addInitScript === 'function') {
-    await installMouseHelper(page, typeof options.cursor === 'object' ? options.cursor : {});
+    await installMouseHelper(page, {
+      pointer,
+      ...(typeof options.cursor === 'object' ? options.cursor : {}),
+    });
   }
 
   // Each session can only produce one Recording — we can't run two
@@ -813,6 +849,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     onTargetShift: (shift: TargetShift) => {
       activeTargetShifts?.push(shift);
     },
+    ...(touch ? { touch } : {}),
   });
 
   // Mouse-target description for timeline/plugin params. Selectors and
@@ -858,6 +895,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   return {
     personality,
     speed,
+    pointer,
     async goto(url) {
       await performAction({ type: 'goto', params: { url } }, async () => {
         await page.goto(url);
@@ -1052,6 +1090,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
               setMousePosition: (point) => {
                 lastMousePosition = point;
               },
+              touch: touch !== undefined,
             },
             options,
           ),
@@ -1064,7 +1103,12 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           type: 'scroll',
           params: { target: description },
         },
-        () => executeScroll(target, { page, personality, rng, speed }, options),
+        () =>
+          executeScroll(
+            target,
+            { page, personality, rng, speed, ...(touch ? { touch } : {}) },
+            options,
+          ),
       );
     },
     async sleep(ms) {
@@ -1138,6 +1182,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
         personality: personality.name,
         seed: options.seed === undefined ? null : String(options.seed),
         speed,
+        pointer,
         events,
       });
     },
@@ -1202,6 +1247,25 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       return page.pdf(opts);
     },
   };
+}
+
+/**
+ * Settles `pointer: 'auto'` and checks an explicit `'touch'` against the
+ * page's context, so a session never starts on an input its context will
+ * refuse.
+ */
+async function resolvePointer(page: Page, requested: 'auto' | Pointer): Promise<Pointer> {
+  if (requested === 'mouse') return 'mouse';
+  const touchContext = await isTouchContext(page);
+  if (requested === 'touch' && !touchContext) {
+    throw new Error(
+      "createHuman: pointer: 'touch' needs a browser context created with hasTouch: true " +
+        "(for example browser.newContext({ ...devices['iPhone 15'] })). This page's context " +
+        "was not, and Playwright refuses touch input there. Use pointer: 'auto' to follow " +
+        'whatever the context supports.',
+    );
+  }
+  return touchContext ? 'touch' : 'mouse';
 }
 
 /**
