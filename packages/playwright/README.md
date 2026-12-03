@@ -156,6 +156,52 @@ await human.emulateMedia({ colorScheme: null });     // back to the host setting
 
 Not a humanized action — no plugin events fire, and it is unaffected by `speed`.
 
+### Touch
+
+On a browser context created with `hasTouch: true` — a Playwright device descriptor, a mobile project in `playwright.config.ts` — HumanJS points with a finger instead of a cursor. Nothing in your script changes:
+
+```ts
+import { devices } from 'playwright';
+
+const context = await browser.newContext({ ...devices['Pixel 7'] });
+const page = await context.newPage();
+const human = await createHuman(page); // human.pointer === 'touch'
+
+await human.click('Menu');      // a tap
+await human.scroll('#pricing'); // a swipe
+await human.type('#email', 'ana@example.com'); // tap to focus, then type
+```
+
+The pointer is chosen by the `pointer` option:
+
+- `'auto'` (default) — a finger on a context Playwright will tap in, a cursor everywhere else. The check asks Playwright, not the page, so a touchscreen laptop or a page that reports touch points on a desktop context still gets the mouse.
+- `'touch'` — insist on a finger. Throws at `createHuman` when the context was not created with `hasTouch: true`, naming the fix.
+- `'mouse'` — keep the cursor even on a phone context.
+
+`pointer` only chooses which input HumanJS dispatches on the context you created. It does not set a user agent, emulate a device, or change what the page can see about the browser — the context does all of that, exactly as it does for plain Playwright.
+
+What each primitive does with a finger:
+
+| Primitive | On touch |
+|---|---|
+| `click`, `check`, `uncheck`, the focus press of `type` | A tap through `locator.tap()`. The reach keeps its time but draws no path (a finger has no trail), and the pre-press dwell is kept. Covered, disabled and moving targets behave exactly as with the mouse — see [What a humanized action guarantees](#what-a-humanized-action-guarantees). No misclick: a finger doesn't skid off a target on its way there. |
+| `doubleClick` | Two taps at one spot, which the page receives as one `dblclick`. |
+| `hover`, `move` | The target is brought into view and the finger "looks" at it for the dwell — and nothing is dispatched. A touch screen has no hover, so a page that only reveals something on hover is reporting a real bug. |
+| `scroll` | A swipe: strokes that start and end at rest (no fling), measured after each one and corrected until the page is within 2px of the goal. |
+| `drag` | Press, a hold, a slide along a humanized path, lift. The grab is checked like a tap first. |
+| `rightClick` | The right-button click Playwright sends. See the limits below. |
+
+The overlay follows: with `cursor` on, there is no arrow on a phone — a contact point appears where the finger lands, ripples on a tap, follows a swipe or drag, and fades on lift. It shows in recordings.
+
+The [Playwright Test fixture](#playwright-test-fixture) needs nothing extra: on a mobile project the context has `hasTouch`, so the fixture's `human` taps.
+
+**Limits on touch.**
+
+- Swipes and touch drags are dispatched through the Chrome DevTools Protocol, so they are Chromium-only. On WebKit and Firefox, `scroll` moves the page in the same humanized steps with plain scrolling (no touch events), and `drag` falls back to the mouse drag Playwright would do.
+- A long press is not a context menu in emulated mobile Chromium — a held touch fires no `contextmenu` there — so `rightClick` stays the right-button click plain Playwright sends, rather than pretending to be a gesture the page never sees.
+- There are no multi-touch gestures (pinch, two-finger scroll, rotate). Playwright exposes none to build on.
+- The timeline records `pointer: 'touch'` for information; replaying it uses whatever pointer the replaying page has.
+
 ### Keyboard
 
 ```ts
