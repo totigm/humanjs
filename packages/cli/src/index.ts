@@ -17,6 +17,7 @@
  */
 
 import { type CliOptions, parseArgs, UsageError, type Viewport } from './args';
+import { SetupError } from './browser';
 import { runCheck } from './commands/check';
 import { runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
@@ -48,11 +49,13 @@ COMMANDS
                    still moving; that gap is the whole point.
                    Writes humanjs-compare.mp4 unless you pass --record.
   check <url>      Render the page under each accessibility and theming
-                   condition a real machine can be in -- dark, light,
+                   condition a real machine can be in -- dark,
                    forced-colors, reduced-motion -- write a screenshot of
-                   each, and report which ones the page responds to. A
-                   condition identical to baseline is a page that likely
-                   has no branch for it.
+                   each, and report which ones the page responds to,
+                   against a light baseline. A condition identical to
+                   baseline is a page that likely has no branch for it.
+                   Time is held still while capturing, so animation does
+                   not count as a difference.
   replay <file>    Re-run a recorded timeline and report whether it still
                    works. Exits 1 on the first failed step, so it drops
                    straight into CI:
@@ -197,6 +200,12 @@ main().catch((error: unknown) => {
     console.error(error.message);
     console.error('\nRun `humanjs help` for usage.');
     process.exit(2);
+  }
+  // The machine needs fixing, not the command and not this program. The
+  // message already ends in what to run; a stack trace under it hides that.
+  if (error instanceof SetupError) {
+    console.error(`\n${error.message}`);
+    process.exit(1);
   }
   console.error(error);
   process.exit(1);

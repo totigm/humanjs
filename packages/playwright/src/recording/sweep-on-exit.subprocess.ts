@@ -34,6 +34,7 @@ new Recording(
     stoppedAtMs: 1000,
     format: 'jpeg',
     fps: 30,
+    droppedFrames: 0,
     cleanup: () => rm(dir, { recursive: true, force: true }),
   },
   0,

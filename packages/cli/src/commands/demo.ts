@@ -12,10 +12,10 @@
  * else's site is worse than one that does slightly less on it.
  */
 
-import { chromium, createHuman, type Human, installMouseHelper } from '@humanjs/playwright';
-import { record } from '@humanjs/recorder';
+import { createHuman, type Human, installMouseHelper } from '@humanjs/playwright';
 import type { Page } from 'playwright';
 import { type CliOptions, DEFAULT_PERSONALITY, DEFAULT_SPEED } from '../args';
+import { launchBrowser, record } from '../browser';
 import { assertRecordFormat, exportRecording, recordNeedsFrames } from '../export';
 import { applyMedia } from '../media';
 
@@ -137,7 +137,7 @@ export async function runDemo(url: string, options: CliOptions): Promise<void> {
     return;
   }
 
-  const browser = await chromium.launch({ headless });
+  const browser = await launchBrowser({ headless });
   const startedAt = Date.now();
   try {
     const context = await browser.newContext({ viewport });

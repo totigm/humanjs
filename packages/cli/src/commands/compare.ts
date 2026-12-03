@@ -15,9 +15,9 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { record } from '@humanjs/recorder';
 import type { Page } from 'playwright';
 import { type CliOptions, DEFAULT_PERSONALITY, type Personality } from '../args';
+import { record } from '../browser';
 import { assertRecordFormat } from '../export';
 import { applyMedia } from '../media';
 import { stackVideos } from '../stack';
