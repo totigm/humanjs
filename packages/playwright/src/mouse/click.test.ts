@@ -1,6 +1,7 @@
 import type { Locator, Page } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
 import { createHuman } from '../index';
+import { actionable, actionablePage } from '../internal/mock-actions';
 
 interface MockBoundingBox {
   readonly x: number;
@@ -13,6 +14,8 @@ interface MockLocator {
   readonly boundingBox: ReturnType<typeof vi.fn>;
   readonly click: ReturnType<typeof vi.fn>;
   readonly scrollIntoViewIfNeeded: ReturnType<typeof vi.fn>;
+  /** Filled in by `actionable` unless a test supplies its own. */
+  hover?: ReturnType<typeof vi.fn>;
 }
 
 function makeMockLocator(box: MockBoundingBox | null = defaultBox): MockLocator {
@@ -60,6 +63,7 @@ function makeMockPage(locatorOverride?: MockLocator): {
     },
     viewportSize: () => ({ width: 1280, height: 720 }),
   } as unknown as Page;
+  actionablePage(page);
   return { page, locator, mouseMove, mouseClick, mouseWheel };
 }
 
@@ -176,11 +180,15 @@ describe('human.click', () => {
   describe('input shapes', () => {
     it('accepts a Locator object directly', async () => {
       const { page, mouseClick } = makeMockPage();
-      const locator: MockLocator = {
-        boundingBox: vi.fn().mockResolvedValue(defaultBox),
-        click: vi.fn().mockResolvedValue(undefined),
-        scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
-      };
+      // Handed over directly, so `page.locator` never gets to wire it up.
+      const locator: MockLocator = actionable(
+        {
+          boundingBox: vi.fn().mockResolvedValue(defaultBox),
+          click: vi.fn().mockResolvedValue(undefined),
+          scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
+        },
+        { click: mouseClick },
+      );
       const human = await createHuman(page, { speed: 'fast' });
       await human.click(locator as unknown as Locator);
       // Did NOT route through page.locator
@@ -347,6 +355,7 @@ describe('human.click', () => {
         },
         viewportSize: () => ({ width: 1280, height: 720 }),
       } as unknown as Page;
+      actionablePage(page);
 
       const human = await createHuman(page, { speed: 'fast', seed: 'auto-scroll' });
       await human.click('button');
@@ -381,30 +390,195 @@ describe('human.click', () => {
       expect(mouseWheel).not.toHaveBeenCalled();
     });
 
-    it('calls scrollIntoViewIfNeeded for off-viewport hovers in instant mode', async () => {
-      // Instant mode bypasses humanized scrolling but the cursor still needs
-      // to land at an in-viewport coordinate — otherwise mouse.move dispatches
-      // off-screen. Mirrors what `locator.click()` does internally.
+    it('hands off-viewport hovers to locator.hover() in instant mode', async () => {
+      // Instant mode is straight Playwright: `locator.hover()` scrolls the
+      // element into view and runs the actionability checks itself, the same
+      // way `locator.click()` does for instant clicks. No humanized scroll,
+      // and no manual `scrollIntoViewIfNeeded` on top.
       const offViewportBox: MockBoundingBox = { x: 100, y: 2000, width: 80, height: 30 };
       const inViewportBox: MockBoundingBox = { x: 100, y: 300, width: 80, height: 30 };
       let scrolled = false;
       const locator: MockLocator = {
         boundingBox: vi.fn(() => Promise.resolve(scrolled ? inViewportBox : offViewportBox)),
         click: vi.fn().mockResolvedValue(undefined),
-        scrollIntoViewIfNeeded: vi.fn().mockImplementation(() => {
+        scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
+        // Stands in for the scroll Playwright's own hover performs.
+        hover: vi.fn().mockImplementation(() => {
           scrolled = true;
           return Promise.resolve();
         }),
       };
-      const { page } = makeMockPage(locator);
+      const { page, mouseWheel } = makeMockPage(locator);
 
       const human = await createHuman(page, { speed: 'instant' });
       await human.hover('button');
 
-      expect(locator.scrollIntoViewIfNeeded).toHaveBeenCalledTimes(1);
-      // Cursor lands at the post-scroll in-viewport coordinates: center of
-      // (100, 300, 80, 30) → (140, 315).
-      expect(page.mouse.move).toHaveBeenCalledWith(140, 315);
+      expect(locator.hover).toHaveBeenCalledTimes(1);
+      expect(locator.hover).toHaveBeenCalledWith();
+      expect(locator.scrollIntoViewIfNeeded).not.toHaveBeenCalled();
+      expect(mouseWheel).not.toHaveBeenCalled();
+      // The next action starts from where the hover left the cursor: the
+      // center of the post-scroll box (100, 300, 80, 30) → (140, 315).
+      await human.move({ x: 140, y: 315 });
+      expect(page.mouse.move).toHaveBeenLastCalledWith(140, 315);
+    });
+  });
+
+  describe('a target that moves during the approach', () => {
+    // Real pages are checked in `actionability.integration.test.ts`. These pin
+    // down the bookkeeping: how often the element is measured, what is
+    // reported, and that the click is dispatched relative to wherever the
+    // element ended up.
+    const movedBox: MockBoundingBox = { x: 100, y: 260, width: 80, height: 30 };
+
+    const setup = (boxes: ReadonlyArray<MockBoundingBox | null>) => {
+      const afterAction = vi.fn();
+      const locator = makeMockLocator();
+      // One entry per measurement; the last one repeats for any further read.
+      let reads = 0;
+      locator.boundingBox.mockImplementation(() =>
+        Promise.resolve(boxes[Math.min(reads++, boxes.length - 1)]),
+      );
+      const mocks = makeMockPage(locator);
+      return { ...mocks, afterAction };
+    };
+
+    const clickWith = async (mocks: ReturnType<typeof setup>) => {
+      const human = await createHuman(mocks.page, {
+        speed: 'fast',
+        seed: 'shift',
+        personality: { extends: 'careful', mouse: { misclickProbability: 0 } },
+        plugins: [{ name: 'p', afterAction: mocks.afterAction }],
+      });
+      await human.click('button');
+      return mocks.afterAction.mock.calls[0]?.[1];
+    };
+
+    it('measures once more on arrival and reports nothing when the page held still', async () => {
+      const mocks = setup([defaultBox]);
+      const result = await clickWith(mocks);
+
+      // Once to aim, once on arrival.
+      expect(mocks.locator.boundingBox).toHaveBeenCalledTimes(2);
+      expect(result).not.toHaveProperty('targetShifts');
+      expect(mocks.mouseClick).toHaveBeenCalledTimes(1);
+    });
+
+    it('walks to where the target went, reports the shift, and clicks it there', async () => {
+      // Aimed at defaultBox; by arrival the element is 60px lower.
+      const mocks = setup([defaultBox, movedBox]);
+      const movesBefore = async () => {
+        const still = setup([defaultBox]);
+        await clickWith(still);
+        return still.mouseMove.mock.calls.length;
+      };
+      const result = await clickWith(mocks);
+
+      expect(result.targetShifts).toEqual([{ dx: 0, dy: 60 }]);
+      // Aim, arrival (moved), and one more look after re-aiming (settled).
+      expect(mocks.locator.boundingBox).toHaveBeenCalledTimes(3);
+      // The correction is a walk, not a jump: more mouse moves than a still page.
+      expect(mocks.mouseMove.mock.calls.length).toBeGreaterThan(await movesBefore());
+      // And the click lands inside the box the element moved to.
+      const [clickX, clickY] = mocks.mouseClick.mock.calls[0] ?? [0, 0];
+      expect(clickX).toBeGreaterThanOrEqual(movedBox.x);
+      expect(clickX).toBeLessThanOrEqual(movedBox.x + movedBox.width);
+      expect(clickY).toBeGreaterThanOrEqual(movedBox.y);
+      expect(clickY).toBeLessThanOrEqual(movedBox.y + movedBox.height);
+    });
+
+    it('keeps the same spot within the element when it re-aims', async () => {
+      const still = setup([defaultBox]);
+      await clickWith(still);
+      const [stillX, stillY] = still.mouseClick.mock.calls[0] ?? [0, 0];
+
+      const moved = setup([defaultBox, movedBox]);
+      await clickWith(moved);
+      const [movedX, movedY] = moved.mouseClick.mock.calls[0] ?? [0, 0];
+
+      // Same seed, same Gaussian pick — just translated by the shift.
+      expect(movedX - stillX).toBeCloseTo(0, 5);
+      expect(movedY - stillY).toBeCloseTo(60, 5);
+    });
+
+    it('ignores sub-pixel differences between two reads of the same layout', async () => {
+      const mocks = setup([defaultBox, { ...defaultBox, y: defaultBox.y + 0.4 }]);
+      const result = await clickWith(mocks);
+
+      expect(result).not.toHaveProperty('targetShifts');
+      expect(mocks.locator.boundingBox).toHaveBeenCalledTimes(2);
+    });
+
+    it('stops chasing after three re-aims and still dispatches the click', async () => {
+      // A different box on every single read: it never holds still.
+      const afterAction = vi.fn();
+      const locator = makeMockLocator();
+      let reads = 0;
+      locator.boundingBox.mockImplementation(() =>
+        Promise.resolve({ ...defaultBox, y: defaultBox.y + 40 * reads++ }),
+      );
+      const mocks = { ...makeMockPage(locator), afterAction };
+      const result = await clickWith(mocks);
+
+      expect(result.targetShifts).toHaveLength(3);
+      // Aim, then exactly three looks — no fourth chase.
+      expect(locator.boundingBox).toHaveBeenCalledTimes(4);
+      expect(locator.click).toHaveBeenCalledTimes(1);
+    });
+
+    it('leaves a target that lost its box to Playwright’s own wait', async () => {
+      // Visible when aimed at, gone on arrival. Not a shift, and not ours to
+      // fail: the locator click waits for it, or says why it could not.
+      const mocks = setup([defaultBox, null]);
+      const result = await clickWith(mocks);
+
+      expect(result).not.toHaveProperty('targetShifts');
+      expect(mocks.locator.click).toHaveBeenCalledTimes(1);
+    });
+
+    it('does not consume randomness on a page that holds still', async () => {
+      // Seeded runs must stay byte-identical whether or not the arrival
+      // check exists — it only measures. Two clicks in a row: the second
+      // walk starts from the same RNG state either way.
+      const first = setup([defaultBox]);
+      const human1 = await createHuman(first.page, { speed: 'fast', seed: 'det' });
+      await human1.click('button');
+      await human1.click('button');
+
+      const second = setup([defaultBox]);
+      const human2 = await createHuman(second.page, { speed: 'fast', seed: 'det' });
+      await human2.click('button');
+      await human2.click('button');
+
+      expect(first.mouseMove.mock.calls).toEqual(second.mouseMove.mock.calls);
+      expect(first.mouseClick.mock.calls).toEqual(second.mouseClick.mock.calls);
+    });
+
+    it('goes through the locator, not raw coordinates, for element targets', async () => {
+      const mocks = setup([defaultBox]);
+      await clickWith(mocks);
+
+      const [options] = mocks.locator.click.mock.calls[0] ?? [];
+      expect(options).toEqual({
+        button: 'left',
+        position: { x: expect.any(Number), y: expect.any(Number) },
+      });
+      // Relative to the element, so inside its own dimensions.
+      expect(options.position.x).toBeGreaterThanOrEqual(0);
+      expect(options.position.x).toBeLessThanOrEqual(defaultBox.width);
+      expect(options.position.y).toBeGreaterThanOrEqual(0);
+      expect(options.position.y).toBeLessThanOrEqual(defaultBox.height);
+    });
+
+    it('waits for the target to be visible before measuring it', async () => {
+      const mocks = setup([defaultBox]);
+      await clickWith(mocks);
+
+      const waitFor = (mocks.locator as unknown as { waitFor: ReturnType<typeof vi.fn> }).waitFor;
+      expect(waitFor).toHaveBeenCalledWith({ state: 'visible' });
+      expect(waitFor.mock.invocationCallOrder[0]).toBeLessThan(
+        mocks.locator.boundingBox.mock.invocationCallOrder[0] ?? 0,
+      );
     });
   });
 
@@ -661,6 +835,7 @@ describe('human.click', () => {
         },
         viewportSize: () => ({ width: 1280, height: 720 }),
       } as unknown as Page;
+      actionablePage(page);
 
       const human = await createHuman(page, {
         speed: 'fast',
@@ -767,6 +942,7 @@ describe('human.click', () => {
         },
         viewportSize: () => ({ width: 1280, height: 720 }),
       } as unknown as Page;
+      actionablePage(page);
 
       const human = await createHuman(page, {
         speed: 'fast',
