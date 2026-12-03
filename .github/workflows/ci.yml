@@ -52,5 +52,8 @@ jobs:
       - name: Install Chromium
         run: pnpm --filter @humanjs/playwright exec playwright install --with-deps chromium
 
+      # Under a virtual display: `record()` opens a headed browser unless told
+      # otherwise, and the recorder's suite covers that default. `--with-deps`
+      # above is what puts xvfb on the runner.
       - name: Integration tests (real browser)
-        run: pnpm test:integration
+        run: xvfb-run --auto-servernum pnpm test:integration
