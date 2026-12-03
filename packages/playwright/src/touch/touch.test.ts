@@ -62,7 +62,15 @@ function fakeSurface(slop: number, max = 10_000) {
       strokeStart = null;
     },
   };
-  return { gestures, strokes, position: async () => position };
+  return {
+    gestures,
+    strokes,
+    position: async () => position,
+    /** Moves the content with no finger on it — a fling arriving late. */
+    nudge: (by: number) => {
+      position = Math.min(max, Math.max(0, position + by));
+    },
+  };
 }
 
 const area = { x: 0, y: 0, width: 390, height: 664 };
@@ -103,6 +111,58 @@ describe('swipeScroll', () => {
       overshoot: false,
     });
     expect(Math.abs((await surface.position()) - 300)).toBeLessThanOrEqual(2);
+  });
+
+  it('reaches further after a stroke too short to get past the slop', async () => {
+    // 10px to go on a surface with a 40px slop: the first stroke (10 + the
+    // default 15) moves nothing, and that is no reason to give up.
+    const surface = fakeSurface(40);
+    await swipeScroll({
+      gestures: surface.gestures,
+      area,
+      axis: 'y',
+      readPosition: surface.position,
+      to: 10,
+      max: 5000,
+      personality: fastProfile,
+      rng: createRng('short'),
+      speed: 'instant',
+      overshoot: false,
+    });
+    expect(Math.abs((await surface.position()) - 10)).toBeLessThanOrEqual(2);
+  });
+
+  it('waits out a page that coasts after the lift, and still lands', async () => {
+    // Like Chromium 131 now and then: the page keeps going after the finger
+    // stops, so the first read after a lift is not where it ends up.
+    const surface = fakeSurface(15);
+    let coast = 0;
+    const up = surface.gestures.up;
+    surface.gestures.up = async () => {
+      await up();
+      coast = surface.strokes.length % 2 === 1 ? 60 : 0;
+    };
+    const readPosition = async () => {
+      const at = await surface.position();
+      if (coast === 0) return at;
+      const late = coast;
+      coast = 0;
+      surface.nudge(late);
+      return at;
+    };
+    await swipeScroll({
+      gestures: surface.gestures,
+      area,
+      axis: 'y',
+      readPosition,
+      to: 1400,
+      max: 5000,
+      personality: fastProfile,
+      rng: createRng('coast'),
+      speed: 'instant',
+      overshoot: false,
+    });
+    expect(Math.abs((await surface.position()) - 1400)).toBeLessThanOrEqual(2);
   });
 
   it('scrolls back up with the finger moving down', async () => {

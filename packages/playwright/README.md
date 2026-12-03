@@ -187,7 +187,7 @@ What each primitive does with a finger:
 | `click`, `check`, `uncheck`, the focus press of `type` | A tap through `locator.tap()`. The reach keeps its time but draws no path (a finger has no trail), and the pre-press dwell is kept. Covered, disabled and moving targets behave exactly as with the mouse — see [What a humanized action guarantees](#what-a-humanized-action-guarantees). No misclick: a finger doesn't skid off a target on its way there. |
 | `doubleClick` | Two taps at one spot, which the page receives as one `dblclick`. |
 | `hover`, `move` | The target is brought into view and the finger "looks" at it for the dwell — and nothing is dispatched. A touch screen has no hover, so a page that only reveals something on hover is reporting a real bug. |
-| `scroll` | A swipe: strokes that start and end at rest (no fling), measured after each one and corrected until the page is within a few pixels of the goal (2px on current Chromium). |
+| `scroll` | A swipe: strokes that start and end at rest (no fling), measured after each one and corrected until the page is within 2px of the goal. |
 | `drag` | Press, a hold, a slide along a humanized path, lift. The grab is checked like a tap first. |
 | `rightClick` | The right-button click Playwright sends. See the limits below. |
 

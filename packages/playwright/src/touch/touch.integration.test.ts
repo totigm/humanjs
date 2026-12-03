@@ -101,12 +101,8 @@ const DRAGGABLE = `<head>${VIEWPORT_META}</head><body style="margin:0">
  */
 const inputs = (events: string[]) => events.filter((e) => !/^(pointer|mouse)over/.test(e));
 
-/**
- * How close a swipe is held to landing. Current Chromium lands within 2px;
- * Chromium 131 (the Playwright 1.49 floor) adds a little noise to each
- * stroke, so the last few-pixel correction can stop a pixel or two wide.
- */
-const NUDGE_PX = 4;
+/** How close a swipe lands — the tolerance the README promises. */
+const NUDGE_PX = 2;
 
 interface Session {
   readonly page: Page;

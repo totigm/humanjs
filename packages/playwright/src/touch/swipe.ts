@@ -80,6 +80,9 @@ const MAX_SETTLE_MS = 1500;
 /** A stroke shorter than this cannot be told apart from a tap. */
 const MIN_STROKE_ROOM_PX = 24;
 
+/** How much further a stroke reaches after one that moved nothing. */
+const SLOP_STEP_PX = 6;
+
 /** Strokes in a row that fail to move the page before giving up on it. */
 const MAX_STALLED_STROKES = 2;
 
@@ -167,26 +170,41 @@ export async function swipeScroll(args: SwipeScrollArgs): Promise<boolean> {
         drift: rng.nextFloat(-6, 6),
       });
 
-      const after = await readAtRest(args.readPosition);
+      const { position: after, coasted } = await readAtRest(args.readPosition);
       const moved = Math.abs(after - position);
-      if (Math.abs(goal - after) < Math.abs(remaining) - 0.5) {
-        stalled = 0;
-        const observedSlop = travel - moved;
-        if (observedSlop >= 0 && observedSlop <= MAX_PLAUSIBLE_SLOP_PX) slop = observedSlop;
-      } else {
+      if (moved < 0.5) {
+        // Nothing moved: either the surface cannot go further, or the stroke
+        // never got past the slop — which proves the slop is at least this
+        // long. Reach further next time, from the other side of the thumb.
         stalled += 1;
+        slop = Math.min(MAX_PLAUSIBLE_SLOP_PX, Math.max(slop, travel) + SLOP_STEP_PX);
         side = side === 0 ? 1 : 0;
         if (stalled >= MAX_STALLED_STROKES) break;
+        continue;
+      }
+      stalled = 0;
+      // A page that kept going after the lift was flung, so the distance says
+      // nothing about the slop. Only a stroke that stopped with the finger
+      // measures it.
+      if (!coasted) {
+        const observedSlop = travel - moved;
+        if (observedSlop >= 0 && observedSlop <= MAX_PLAUSIBLE_SLOP_PX) slop = observedSlop;
       }
     }
   }
   return true;
 }
 
-/** The scroll position once the page has stopped moving after a stroke. */
-async function readAtRest(readPosition: () => Promise<number>): Promise<number> {
+/**
+ * The scroll position once the page has stopped moving after a stroke, and
+ * whether it was still moving when first read (`coasted`).
+ */
+async function readAtRest(
+  readPosition: () => Promise<number>,
+): Promise<{ position: number; coasted: boolean }> {
   await sleep(SETTLE_AFTER_LIFT_MS);
-  let last = await readPosition();
+  const first = await readPosition();
+  let last = first;
   let still = 0;
   for (let waited = 0; still < STILL_READS && waited < MAX_SETTLE_MS; waited += STILL_POLL_MS) {
     await sleep(STILL_POLL_MS);
@@ -194,7 +212,7 @@ async function readAtRest(readPosition: () => Promise<number>): Promise<number> 
     still = Math.abs(now - last) < 0.5 ? still + 1 : 0;
     last = now;
   }
-  return last;
+  return { position: last, coasted: Math.abs(last - first) >= 1 };
 }
 
 /** One continuous contact: down, slide along the axis, rest, lift. */
@@ -212,20 +230,28 @@ async function strokeOnce(gestures: TouchGestures, stroke: Stroke): Promise<void
   const steps = Math.max(6, Math.round(stroke.durationMs / FRAME_MS));
   const stepMs = stroke.durationMs / steps;
   await gestures.down(stroke.from);
+  let at = stroke.from;
   try {
     for (let i = 1; i <= steps; i++) {
       // Ease in and out: the finger starts from rest and comes back to rest.
       const progress = (1 - Math.cos((i / steps) * Math.PI)) / 2;
       const along = stroke.travel * progress;
       const across = stroke.drift * progress;
-      await gestures.move(
+      at =
         stroke.axis === 'y'
           ? { x: stroke.from.x + across, y: stroke.from.y + along }
-          : { x: stroke.from.x + along, y: stroke.from.y + across },
-      );
+          : { x: stroke.from.x + along, y: stroke.from.y + across };
+      await gestures.move(at);
       await sleep(stepMs);
     }
-    await sleep(REST_BEFORE_LIFT_MS);
+    // The finger rests where it stopped, and keeps reporting that it is
+    // there. A silent pause is not enough on Chromium 131: it estimates the
+    // lift velocity from the last moves it saw, so a short quick stroke
+    // still flings unless the stationary frames come through too.
+    for (let rested = 0; rested < REST_BEFORE_LIFT_MS; rested += FRAME_MS) {
+      await gestures.move(at);
+      await sleep(FRAME_MS);
+    }
   } finally {
     await gestures.up();
   }
