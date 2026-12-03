@@ -37,7 +37,7 @@ A real browser opens on your page, reads the heading, scrolls in stages, and dri
 
 No project, no config, no code. `check`, `replay`, `run`, and recording to video, GIF, or a Playwright test are in [`@humanjs/cli`](./packages/cli/README.md).
 
-> It drives a local Chromium through Playwright. First time on this machine? Run `npx playwright install chromium` once. And the package is `@humanjs/cli` — plain `npx humanjs` reaches an unrelated one.
+> It drives a local Chromium through Playwright, and the first run downloads it for you, once (`HUMANJS_AUTO_INSTALL=false` to do it by hand instead). And the package is `@humanjs/cli` — plain `npx humanjs` reaches an unrelated one.
 
 ## Why
 

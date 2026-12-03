@@ -356,8 +356,7 @@ export function CliShowcase() {
 
             <ScrollReveal delay={0.12}>
               <p className="mt-4 max-w-3xl font-mono text-[11px] leading-relaxed text-muted lg:max-w-none">
-                Runs a local Chromium through Playwright. First time on this machine?{' '}
-                <span className="text-foreground/90">npx playwright install chromium</span>, once.
+                Runs a local Chromium through Playwright. The first run downloads it for you, once.
                 And it is <span className="text-foreground/90">npx @humanjs/cli</span> — plain{' '}
                 <span className="text-foreground/90">npx humanjs</span> is an unrelated package.
               </p>
