@@ -17,6 +17,7 @@ All of v1 is published on npm under `@humanjs/*`.
 | `@humanjs/recorder` | Session → mp4 · gif · JSON timeline · Playwright test · HumanJS script |
 | `@humanjs/mcp` | MCP server, so AI agents get the same primitives |
 | `@humanjs/skill` | Skill for Claude / Cursor / Codex |
+| `@humanjs/cli` | `npx @humanjs/cli` — demo · compare · check · replay · run, with no project to set up |
 | `@humanjs/generator` | `npx @humanjs/generator <url>` — the visual recorder UI |
 
 The v1 feature bar from `CLAUDE.md` is met: Bezier mouse paths, typing rhythm with typo recovery, reading dwell, four personalities with extend/override/blend, seeded determinism, `speed: 'instant'` for CI, hover-before-click, misclick recovery, structured action events, the visible cursor overlay, and the plugin contract.
@@ -27,23 +28,23 @@ Since then:
 - **MCP observability.** Console messages, network activity, media emulation, and multi-match reads for the MCP server — driven by a real session that could not debug a CORS failure because nothing exposed the browser's own console.
 - **Release plumbing.** pnpm 9 → 11, `@changesets/cli` 2 → 3 and `changesets/action` v1 → v2, which ship as one chain: the action refuses to run against CLI v2, and the CLI needs `pnpm >= 10`.
 
-## In flight
-
 ### `@humanjs/cli` — the thing you run before you write any code
 
-Evaluating HumanJS currently means starting a project. The CLI removes that step:
+Evaluating HumanJS used to mean starting a project. The CLI removes that step:
 
 ```bash
-npx @humanjs/cli demo https://your-app.com      # watch it move, 10 seconds
+npx @humanjs/cli demo https://your-app.com      # watch it move — it never clicks
 npx @humanjs/cli compare https://your-app.com   # side-by-side vs plain Playwright
 npx @humanjs/cli check https://your-app.com     # which a11y/theming paths the page has
 npx @humanjs/cli replay flow.json               # regression check, exit 1 on failure
 npx @humanjs/cli run flow.ts                    # a flow, no project setup
 ```
 
-Open as a stack of PRs, each building on the last.
-
 **Note on the command name.** The unscoped `humanjs` package on npm belongs to an unrelated project from 2022, so `npx humanjs` does not reach this CLI — it is `npx @humanjs/cli`. Installed globally the binary is plain `humanjs`. Claiming the dormant name through npm's dispute process is an open question, not a plan.
+
+## In flight
+
+Nothing at the moment. What gets picked up next is the top of [Next](#next).
 
 ## Next
 

@@ -3,6 +3,7 @@
 import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
 import { EASE_EXPO } from '../../lib/motion';
+import { CommandLine } from '../code';
 import { GithubMark } from '../icons';
 import { MiniCursorDemo } from '../motion';
 import { Button } from '../primitives';
@@ -178,6 +179,27 @@ export function Hero() {
                 </span>{' '}
                 rerolls every cycle
               </p>
+            </div>
+
+            {/*
+             * Directly under the live demo on purpose: the demo shows the
+             * motion on our buttons, and this is the same thing on the
+             * visitor's own page. It also keeps the command above the fold
+             * on a laptop, where the left column's buttons already sit at
+             * the edge.
+             */}
+            <div className="mt-8">
+              <p className="mb-2.5 font-mono text-[11px] uppercase tracking-[0.18em] text-muted">
+                <span className="text-accent">No project needed</span>
+                <span aria-hidden className="mx-2 text-muted/40">
+                  /
+                </span>
+                try it on your app
+              </p>
+              <CommandLine
+                command="npx @humanjs/cli demo https://your-app.com"
+                highlight="@humanjs/cli"
+              />
             </div>
           </motion.div>
         </div>
