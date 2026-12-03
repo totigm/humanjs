@@ -40,6 +40,19 @@ export interface McpEnv {
    */
   readonly headless: boolean;
   /**
+   * How long an action waits for its target to become actionable before it
+   * fails, in milliseconds. `HUMANJS_ACTION_TIMEOUT`, default 5000; `0`
+   * waits forever.
+   *
+   * Shorter than Playwright's 30s on purpose. A target covered by a cookie
+   * banner, disabled, or never rendered fails with an error that names the
+   * cause, and an agent can act on that in seconds — dismiss the banner,
+   * pick another element — instead of sitting on one call for half a
+   * minute. The humanized approach itself is not counted: it is motion, not
+   * waiting. Navigation keeps its own, longer limit.
+   */
+  readonly actionTimeoutMs: number;
+  /**
    * Directory recordings, screenshots, and PDFs land in. Defaults to the
    * MCP server's working directory at startup time (which clients usually
    * set to the user's home or workspace dir). Tools that produce files
@@ -111,6 +124,7 @@ export function readEnv(): McpEnv {
     personality: parsePersonality(process.env.HUMANJS_PERSONALITY),
     speed: parseSpeed(process.env.HUMANJS_SPEED),
     headless: parseBool(process.env.HUMANJS_HEADLESS, false),
+    actionTimeoutMs: parseTimeout(process.env.HUMANJS_ACTION_TIMEOUT, DEFAULT_ACTION_TIMEOUT_MS),
     outputDir: process.env.HUMANJS_OUTPUT_DIR ?? process.cwd(),
     uploadDir: process.env.HUMANJS_UPLOAD_DIR ?? process.cwd(),
     viewport: parseViewport(process.env.HUMANJS_VIEWPORT),
@@ -154,6 +168,18 @@ function parseSpeed(raw: string | undefined): Speed {
   if (VALID_SPEEDS.includes(lower)) return lower;
   throw new Error(
     `HUMANJS_SPEED="${raw}" is not valid. Expected one of: ${VALID_SPEEDS.join(', ')}.`,
+  );
+}
+
+/** Default for {@link McpEnv.actionTimeoutMs}. */
+export const DEFAULT_ACTION_TIMEOUT_MS = 5000;
+
+function parseTimeout(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw.trim());
+  if (Number.isInteger(value) && value >= 0) return value;
+  throw new Error(
+    `HUMANJS_ACTION_TIMEOUT="${raw}" is not valid. Expected milliseconds as a whole number, e.g. "5000" (0 waits forever).`,
   );
 }
 

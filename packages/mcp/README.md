@@ -73,6 +73,7 @@ The `config` payload is base64 of `{"command":"npx","args":["-y","@humanjs/mcp"]
 | `HUMANJS_OUTPUT_DIR` | path | server's CWD | Where screenshots and recordings are written. |
 | `HUMANJS_UPLOAD_DIR` | path | server's CWD | Folder `human_upload` reads files from (basename only — can't escape it). |
 | `HUMANJS_VIEWPORT` | `WIDTHxHEIGHT` | `1440x900` | Default viewport for new sessions. Bump to `1920x1080` for crisper recordings. |
+| `HUMANJS_ACTION_TIMEOUT` | milliseconds | `5000` | How long a click, hover, type… waits for its target to be actionable before failing. Short on purpose: a covered or disabled target fails fast with an error naming the cause, which an agent can act on. Navigation keeps a 30s minimum. `0` waits forever. |
 | `HUMANJS_AUTO_INSTALL` | `true` \| `false` | `true` | Auto-download the Chromium binary on first launch if missing. Set `false` to require a manual `npx playwright install chromium`. |
 | `HUMANJS_PERSIST` | `true` \| `false` | `false` | Persist a profile across runs (logins/cookies survive). Uses `~/.humanjs/profile` unless `HUMANJS_USER_DATA_DIR` is set. See [Browser modes](#browser-modes). |
 | `HUMANJS_USER_DATA_DIR` | path | — | Explicit persistent profile directory (implies persistence). |
@@ -243,6 +244,20 @@ The server ships **built-in guidance** (sent to the agent on connect via MCP `in
 - **Use specific selectors on dynamic lists.** After a debounced search/filter the list reflows; the agent uses role/aria-label selectors (not text) so it targets the right element rather than a stale one.
 
 **Exploration is on by default for recordings.** When you ask for a recording, the agent first runs an un-recorded pass to discover the right selectors, then records the clean batched run — you don't have to ask for it. A bare "record me buying a ticket on X" should produce a clean take without the play-by-play. To skip exploration (e.g. it's a simple flow, or you've already given the exact selectors), just tell the agent not to explore.
+
+### When the page moves, or gets in the way
+
+Every pointer and form tool commits through Playwright's actionability checks (see "What a humanized action guarantees" in `@humanjs/playwright`). Two things follow for an agent:
+
+- **A failure is real, and fast.** A target behind a cookie banner, disabled, or never rendered fails within `HUMANJS_ACTION_TIMEOUT` (5s) with Playwright's error — `<div id="banner"> intercepts pointer events` — instead of reporting a click that went to the banner.
+- **A moving page is reported.** When the target moves while the cursor travels to it, the cursor follows and the action still lands on it. The result gains a line saying so:
+
+  ```
+  clicked #save
+  note: the target moved 60px down while the cursor was on its way to it. The page was still settling, so a screenshot taken before this action may no longer match it — take a fresh one before acting on coordinates.
+  ```
+
+  That matters most for coordinate targets (`x`/`y`) read off a screenshot: they have no element to follow.
 
 ## Security
 

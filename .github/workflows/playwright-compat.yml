@@ -61,3 +61,12 @@ jobs:
 
       - name: Run @humanjs/playwright tests
         run: pnpm --filter @humanjs/playwright test
+
+      # The unit tests above mock `Page`, so on their own they only prove the
+      # types still line up. Compatibility is a claim about behavior: download
+      # the browser build this Playwright version drives and run against it.
+      - name: Install the Chromium this Playwright version expects
+        run: pnpm --filter @humanjs/playwright exec playwright install --with-deps chromium
+
+      - name: Run @humanjs/playwright integration tests (real browser)
+        run: pnpm --filter @humanjs/playwright test:integration

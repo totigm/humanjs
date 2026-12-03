@@ -44,3 +44,16 @@ jobs:
 
       - name: Check package exports
         run: pnpm check:exports
+
+      # Everything above runs against mocks. What the library actually promises
+      # — where a click lands, what a recording contains — is only observable
+      # in a browser, so the `*.integration.test.ts` suites run here too.
+      # After the build: the recorder's suite imports the built packages.
+      - name: Install Chromium
+        run: pnpm --filter @humanjs/playwright exec playwright install --with-deps chromium
+
+      # Under a virtual display: `record()` opens a headed browser unless told
+      # otherwise, and the recorder's suite covers that default. `--with-deps`
+      # above is what puts xvfb on the runner.
+      - name: Integration tests (real browser)
+        run: xvfb-run --auto-servernum pnpm test:integration
