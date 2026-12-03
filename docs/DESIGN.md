@@ -81,6 +81,18 @@ Three modes: `human` (full humanization, default), `fast` (humanized but acceler
 
 `instant` mode is what makes HumanJS safe to drop into existing test suites. No team has to choose between humanization and CI speed: humanize locally for catching real-user bugs, run instant in CI for fast pipelines.
 
+### Humanized motion, Playwright's dispatch
+
+A humanized action has two halves: getting there, and committing. Only the first is ours.
+
+The approach — path, velocity, dwell, the occasional near-miss — is drawn with raw mouse moves, because that is the only way to draw it. The commit is handed back to Playwright: `locator.click()` / `locator.hover()` at the spot the cursor came to rest on, never a press at raw coordinates.
+
+The reason is time. A plain `locator.click()` measures and clicks in one step. A humanized one measures, travels for most of a second, and then clicks — and in that window a page can cover the target, disable it, or move it. Pressing at the coordinates measured before the walk would click whatever is at that pixel by then, and report success. Going through the locator gives the press Playwright's own actionability checks at the moment it happens, so a humanized action succeeds exactly when the plain one would and fails with the same error when it would not. `speed: 'instant'` and `speed: 'human'` must never disagree about whether a page works; this is what keeps them from doing so.
+
+Before committing, the cursor looks again and follows a target that moved, so the correction is a visible walk rather than a jump at the moment of the press. Each correction is reported (`ActionResult.targetShifts`). The report matters more than the correction: the person this motion stands in for cannot re-aim mid-reach, so every reported shift is a place where a real user would have clicked the wrong thing. It is the one class of bug that only real-pace automation can observe.
+
+Two deliberate exceptions. Raw `Point` targets are clicked as given — there is no element to check against, and the caller owns the coordinates. And the *drop* of a drag is not checked, because mid-drag the element under the cursor is the one being dragged; a "does the drop target receive events here" check would fail on precisely the interfaces drag exists for.
+
 ## AI agent integrations
 
 We evaluated thin `wrap()` adapters for the popular agent frameworks and decided against shipping them:
