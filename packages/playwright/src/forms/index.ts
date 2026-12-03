@@ -1,5 +1,5 @@
 import type { Locator } from 'playwright';
-import { executeClick, executeHover, type MouseContext } from '../mouse';
+import { executeApproach, executeClick, type MouseContext } from '../mouse';
 
 /** Values accepted by {@link executeSelectOption} — the Playwright `selectOption` shape. */
 export type SelectOptionValues = Parameters<Locator['selectOption']>[0];
@@ -58,7 +58,10 @@ export async function executeSetChecked(
 ): Promise<void> {
   const locator = toLocator(target, ctx);
 
-  if (ctx.speed === 'instant') {
+  // `locator.check()` clicks with the mouse. On a touch pointer the toggle
+  // has to be a tap in every speed, so instant mode takes the path below —
+  // where `executeClick` is an immediate `locator.tap()`.
+  if (ctx.speed === 'instant' && !ctx.touch) {
     if (checked) await locator.check();
     else await locator.uncheck();
     return;
@@ -84,8 +87,8 @@ export async function executeSetChecked(
 
 /**
  * Humanized native `<select>` choice. Moves the cursor to the dropdown along a
- * Bezier path and settles on it (the {@link executeHover} dwell), then sets the
- * value via Playwright's `selectOption`.
+ * Bezier path and settles on it (the {@link executeApproach} dwell), then sets
+ * the value via Playwright's `selectOption`.
  *
  * Native selects open an OS-level menu Playwright can't drive visually, so the
  * humanized part is the *approach* — the value itself is set programmatically
@@ -105,7 +108,7 @@ export async function executeSelectOption(
   const locator = toLocator(target, ctx);
   if (ctx.speed !== 'instant') {
     try {
-      await executeHover(locator, ctx);
+      await executeApproach(locator, ctx);
     } catch {
       // No visible control to approach (zero-box / not yet rendered). Don't
       // surface a "Cannot hover" error for a selectOption call — fall through
@@ -139,7 +142,7 @@ export async function executeUpload(
   const locator = toLocator(target, ctx);
   if (ctx.speed !== 'instant') {
     try {
-      await executeHover(locator, ctx);
+      await executeApproach(locator, ctx);
     } catch {
       // Hidden file input (no bounding box) — common when a styled button
       // proxies a `display:none` input. No visible control to approach;

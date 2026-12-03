@@ -48,7 +48,22 @@ export interface PluginContext {
   readonly personality: Personality;
   /** The session's seeded RNG. Calling it consumes the shared sequence. */
   readonly rng: Rng;
+  /**
+   * The kind of pointer this session drives: a mouse cursor, or a finger on a
+   * touch screen. Optional because adapters without touch support never set
+   * it — treat a missing value as `'mouse'`.
+   */
+  readonly pointer?: Pointer;
 }
+
+/**
+ * The pointing device a humanized session stands in for.
+ *
+ *  - `'mouse'`: a cursor that travels across the page, hovers, and clicks.
+ *  - `'touch'`: a finger on a touch screen. It is not on the glass between
+ *    contacts, so there is no travel path and no hover; scrolling is a swipe.
+ */
+export type Pointer = 'mouse' | 'touch';
 
 /**
  * Action types HumanJS adapters are known to emit.
@@ -103,10 +118,36 @@ export interface HumanAction {
   readonly params?: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * A target that moved while the cursor was on its way to it.
+ *
+ * A humanized action aims, travels, then commits — and a page can reflow in
+ * between: an image finishes loading, a banner slides in, a list re-sorts.
+ * The adapter notices, re-aims so the action still lands on the element that
+ * was asked for, and reports the distance here.
+ *
+ * Worth surfacing because the person the motion stands in for cannot re-aim
+ * mid-reach: where a shift is reported, a real user would have clicked
+ * whatever slid under their cursor.
+ */
+export interface TargetShift {
+  /** Horizontal distance the aim point moved, in CSS pixels. Positive is right. */
+  readonly dx: number;
+  /** Vertical distance the aim point moved, in CSS pixels. Positive is down. */
+  readonly dy: number;
+}
+
 /** Outcome of a completed action, passed to `afterAction`. */
 export interface ActionResult {
   /** Echo of the originating action's `type`. */
   readonly type: ActionType;
   /** Wall-clock duration in milliseconds. */
   readonly durationMs: number;
+  /**
+   * Present only when the action's target moved during the approach — one
+   * entry per time the cursor had to re-aim, in order. Absent on a page that
+   * held still, and always absent in `speed: 'instant'`, which has no
+   * approach to be overtaken during.
+   */
+  readonly targetShifts?: readonly TargetShift[];
 }

@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
+import type { Pointer, TargetShift } from '@humanjs/core';
 import ffmpegStatic from 'ffmpeg-static';
 import type { CaptureResult } from './capture';
 import { generateHumanJS, generatePlaywrightTest, type PlaywrightTestOptions } from './codegen';
@@ -188,6 +189,12 @@ export interface TimelineEvent {
    * target is a password field (always masked). Flows into exported code.
    */
   readonly inputValue?: string;
+  /**
+   * Present only when the action's target moved while the cursor was on its
+   * way to it — one entry per re-aim. The action still landed on the right
+   * element; a person making the same reach would not have.
+   */
+  readonly targetShifts?: readonly TargetShift[];
 }
 
 /** Structured action timeline of a recording. */
@@ -198,6 +205,13 @@ export interface Timeline {
   readonly personality: string;
   readonly seed: string | null;
   readonly speed: string;
+  /**
+   * Present, as `'touch'`, when the session was pointing with a finger;
+   * absent for a mouse. Informational: a replay uses whatever pointer the
+   * page it runs on supports, so a timeline recorded on a phone context
+   * replays with a mouse on a desktop one, and the other way round.
+   */
+  readonly pointer?: Pointer;
   readonly durationMs: number;
   readonly events: readonly TimelineEvent[];
 }
@@ -208,6 +222,7 @@ export interface RecordingTimelineSource {
   readonly personality: string;
   readonly seed: string | null;
   readonly speed: string;
+  readonly pointer?: Pointer;
   readonly events: readonly TimelineEvent[];
 }
 
@@ -276,6 +291,7 @@ export class Recording {
       personality: this.#timelineSource.personality,
       seed: this.#timelineSource.seed,
       speed: this.#timelineSource.speed,
+      ...(this.#timelineSource.pointer === 'touch' ? { pointer: 'touch' as const } : {}),
       durationMs: this.durationMs,
       events: this.#timelineSource.events,
     };

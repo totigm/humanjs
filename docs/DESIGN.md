@@ -81,6 +81,32 @@ Three modes: `human` (full humanization, default), `fast` (humanized but acceler
 
 `instant` mode is what makes HumanJS safe to drop into existing test suites. No team has to choose between humanization and CI speed: humanize locally for catching real-user bugs, run instant in CI for fast pipelines.
 
+### Humanized motion, Playwright's dispatch
+
+A humanized action has two halves: getting there, and committing. Only the first is ours.
+
+The approach — path, velocity, dwell, the occasional near-miss — is drawn with raw mouse moves, because that is the only way to draw it. The commit is handed back to Playwright: `locator.click()` / `locator.hover()` at the spot the cursor came to rest on, never a press at raw coordinates.
+
+The reason is time. A plain `locator.click()` measures and clicks in one step. A humanized one measures, travels for most of a second, and then clicks — and in that window a page can cover the target, disable it, or move it. Pressing at the coordinates measured before the walk would click whatever is at that pixel by then, and report success. Going through the locator gives the press Playwright's own actionability checks at the moment it happens, so a humanized action succeeds exactly when the plain one would and fails with the same error when it would not. `speed: 'instant'` and `speed: 'human'` must never disagree about whether a page works; this is what keeps them from doing so.
+
+Before committing, the cursor looks again and follows a target that moved, so the correction is a visible walk rather than a jump at the moment of the press. Each correction is reported (`ActionResult.targetShifts`). The report matters more than the correction: the person this motion stands in for cannot re-aim mid-reach, so every reported shift is a place where a real user would have clicked the wrong thing. It is the one class of bug that only real-pace automation can observe.
+
+Two deliberate exceptions. Raw `Point` targets are clicked as given — there is no element to check against, and the caller owns the coordinates. And the *drop* of a drag is not checked, because mid-drag the element under the cursor is the one being dragged; a "does the drop target receive events here" check would fail on precisely the interfaces drag exists for.
+
+### Touch: one option, the same primitives
+
+A phone is not a different API. `click` on a touch screen is a tap, `scroll` is a swipe, and a script written for a desktop context should run unchanged on a phone context — that is what lets one Playwright Test suite cover both kinds of project. So touch is one option, `pointer: 'auto' | 'mouse' | 'touch'`, and no `tap()` or `swipe()` primitives. A separate verb would make every script choose its device up front, which is the thing the context already decides.
+
+`'auto'` asks Playwright, not the page. It runs a trial tap against a selector that cannot match: on a context without `hasTouch`, Playwright refuses taps immediately; on one with it, the trial just times out. `navigator.maxTouchPoints` and `pointer: coarse` were rejected as signals — a touchscreen laptop reports both on a desktop context, where every tap would then throw.
+
+A finger has no path, so the reach keeps its *time* — the same distance-based travel, the same pre-press dwell — and dispatches nothing until the press. The press goes through `locator.tap()` for the same reason the mouse goes through `locator.click()`: actionability at the moment of contact, and the same re-measure and `targetShifts` report when the target moved during the reach. There is no misclick on touch; the mouse near-miss is a cursor skidding past a target on its way there, and a finger does not travel across the page.
+
+Touch has no hover, and HumanJS does not invent one. `hover` and `move` bring the target into view and dwell, and dispatch nothing. A page that hides something behind hover on a phone is the bug, and the honest result is that the script cannot find it either.
+
+Swipes and drags are drawn with the Chrome DevTools Protocol's touch events, which reach the page as trusted input with real scrolling behind them. Synthetic `TouchEvent`s from page script were rejected: untrusted, they scroll nothing and many handlers ignore them. CDP is Chromium-only, so elsewhere scroll falls back to plain scrolling in the same humanized steps and drag to the mouse drag Playwright would do. Each swipe stroke comes to rest before it lifts, so the browser adds no fling, and the page position is measured after every stroke and corrected — the slop that Chromium spends deciding a touch is a scroll is learned from the strokes, not hard-coded.
+
+Only gestures the browser really honors are emulated. In emulated mobile Chromium a held touch fires no `contextmenu`, so `rightClick` stays Playwright's right-button click instead of becoming a long press the page never sees. Two taps at one spot do produce a `dblclick`, so `doubleClick` is a double tap.
+
 ## AI agent integrations
 
 We evaluated thin `wrap()` adapters for the popular agent frameworks and decided against shipping them:
