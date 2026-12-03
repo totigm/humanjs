@@ -1,6 +1,14 @@
+import { writeFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { startCapture } from './capture';
+import { describeDroppedFrames, startCapture } from './capture';
+
+// `writeFile` is wrapped, not replaced: every call still reaches the real
+// one unless a test scripts a failure for it.
+vi.mock('node:fs/promises', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('node:fs/promises')>();
+  return { ...actual, writeFile: vi.fn(actual.writeFile) };
+});
 
 /**
  * A page whose screenshot behaviour is scripted per call, so the loop's
@@ -27,6 +35,13 @@ const boom = (): Promise<Buffer> => Promise.reject(new Error('Unable to capture 
 /** Waits for real time to pass so the capture loop can tick. */
 const tick = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
+/** Everything the loop said on stderr, one entry per `console.warn` call. */
+const warnings = (): unknown[][] => vi.mocked(console.warn).mock.calls;
+
+/** True when a warning carried an Error — which is what prints a stack trace. */
+const printedAnError = (): boolean =>
+  warnings().some((args) => args.some((arg) => arg instanceof Error));
+
 describe('startCapture failure handling', () => {
   beforeEach(() => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -34,6 +49,7 @@ describe('startCapture failure handling', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
   });
 
   it('keeps recording after a transient screenshot failure', async () => {
@@ -49,16 +65,86 @@ describe('startCapture failure handling', () => {
     expect(result.frames.length).toBeGreaterThan(1);
   });
 
-  it('reports the dropped frame once rather than at the frame rate', async () => {
-    const { page } = makePage({ screenshot: (n) => (n === 1 ? boom() : frame()) });
+  it('says nothing at all when no frame was lost', async () => {
+    const { page } = makePage({ screenshot: () => frame() });
+    const session = await startCapture(page, { fps: 40 });
+    await tick(200);
+    const result = await session.stop();
+
+    expect(result.droppedFrames).toBe(0);
+    expect(console.warn).not.toHaveBeenCalled();
+  });
+
+  it('reports a dropped frame in one line at the end, with no stack trace', async () => {
+    const { page, calls } = makePage({ screenshot: (n) => (n === 1 ? boom() : frame()) });
     const session = await startCapture(page, { fps: 40 });
     await tick(300);
+
+    // Nothing while the capture is running: the report belongs to the end.
+    expect(console.warn).not.toHaveBeenCalled();
+    const result = await session.stop();
+
+    expect(result.droppedFrames).toBe(1);
+    expect(warnings()).toHaveLength(1);
+    expect(warnings()[0]).toHaveLength(1);
+    const line = String(warnings()[0]?.[0]);
+    expect(line).not.toContain('\n');
+    expect(line).toContain(`dropped 1 of ${calls()} frames`);
+    expect(line).toContain('Unable to capture screenshot');
+    expect(printedAnError()).toBe(false);
+  });
+
+  it('reports scattered misses once, not once per miss', async () => {
+    // The shape that printed a twenty-line trace per frame: fail, recover,
+    // fail, recover — each failure the first of a new run.
+    const { page } = makePage({ screenshot: (n) => (n % 2 === 1 ? boom() : frame()) });
+    const session = await startCapture(page, { fps: 60 });
+    await tick(600);
+    const result = await session.stop();
+
+    expect(result.droppedFrames).toBeGreaterThan(3);
+    expect(warnings()).toHaveLength(1);
+    expect(String(warnings()[0]?.[0])).toContain(
+      `dropped ${result.droppedFrames} of ${result.droppedFrames + result.frames.length} frames`,
+    );
+    expect(printedAnError()).toBe(false);
+  });
+
+  it('counts a frame whose write failed as dropped too', async () => {
+    vi.mocked(writeFile).mockRejectedValueOnce(new Error('ENOSPC: no space left on device'));
+    const { page } = makePage({ screenshot: () => frame() });
+    const session = await startCapture(page, { fps: 40 });
+    await tick(200);
+    const result = await session.stop();
+
+    expect(result.droppedFrames).toBe(1);
+    expect(warnings()).toHaveLength(1);
+    expect(String(warnings()[0]?.[0])).toContain(
+      `dropped 1 of ${result.frames.length + 1} frames (ENOSPC: no space left on device)`,
+    );
+  });
+
+  it('prints each failure in full under HUMANJS_DEBUG', async () => {
+    vi.stubEnv('HUMANJS_DEBUG', '1');
+    const { page } = makePage({ screenshot: (n) => (n === 1 || n === 3 ? boom() : frame()) });
+    const session = await startCapture(page, { fps: 40 });
+    await tick(300);
+    const result = await session.stop();
+
+    const detailed = warnings().filter((args) => args.some((arg) => arg instanceof Error));
+    expect(detailed).toHaveLength(2);
+    // The summary still closes the capture, after the detail.
+    expect(String(warnings().at(-1)?.[0])).toContain(`dropped ${result.droppedFrames} of`);
+  });
+
+  it.each(['', '0', 'false'])('treats HUMANJS_DEBUG=%j as off', async (value) => {
+    vi.stubEnv('HUMANJS_DEBUG', value);
+    const { page } = makePage({ screenshot: (n) => (n === 1 ? boom() : frame()) });
+    const session = await startCapture(page, { fps: 40 });
+    await tick(200);
     await session.stop();
 
-    const dropped = vi
-      .mocked(console.warn)
-      .mock.calls.filter(([msg]) => String(msg).includes('dropping frame'));
-    expect(dropped).toHaveLength(1);
+    expect(printedAnError()).toBe(false);
   });
 
   it('stops immediately once the page is closed, without warning', async () => {
@@ -97,6 +183,23 @@ describe('startCapture failure handling', () => {
     ).toBe(true);
   });
 
+  it('says a capture that gave up ended early, and never calls it complete', async () => {
+    // A take cut short is a real failure, unlike a missed frame: it is
+    // reported the moment it happens, whether or not anyone asked for detail.
+    const { page } = makePage({ screenshot: () => boom() });
+    const session = await startCapture(page, { fps: 60 });
+    await tick(600);
+    const result = await session.stop();
+
+    expect(result.frames).toHaveLength(0);
+    expect(warnings()).toHaveLength(1);
+    const line = String(warnings()[0]?.[0]);
+    expect(line).toContain('the recording ends early');
+    expect(line).toContain('Unable to capture screenshot');
+    expect(line).not.toContain('otherwise complete');
+    expect(printedAnError()).toBe(false);
+  });
+
   it('resets the failure count on success, so scattered misses never accumulate', async () => {
     // Fails every other frame: 20+ failures overall, never 10 in a row.
     const { page } = makePage({ screenshot: (n) => (n % 2 === 1 ? boom() : frame()) });
@@ -110,5 +213,19 @@ describe('startCapture failure handling', () => {
         .mocked(console.warn)
         .mock.calls.some(([msg]) => String(msg).includes('consecutive screenshot failures')),
     ).toBe(false);
+  });
+});
+
+describe('describeDroppedFrames', () => {
+  it('fits on one line and names the count, the total and the cause', () => {
+    const line = describeDroppedFrames(3, 180, 'page.screenshot: Unable to capture screenshot');
+    expect(line).not.toContain('\n');
+    expect(line).toContain(
+      'dropped 3 of 180 frames (page.screenshot: Unable to capture screenshot)',
+    );
+  });
+
+  it('points at the switch that shows the detail', () => {
+    expect(describeDroppedFrames(1, 2, 'x')).toContain('HUMANJS_DEBUG=1');
   });
 });
