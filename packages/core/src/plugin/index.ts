@@ -48,7 +48,22 @@ export interface PluginContext {
   readonly personality: Personality;
   /** The session's seeded RNG. Calling it consumes the shared sequence. */
   readonly rng: Rng;
+  /**
+   * The kind of pointer this session drives: a mouse cursor, or a finger on a
+   * touch screen. Optional because adapters without touch support never set
+   * it — treat a missing value as `'mouse'`.
+   */
+  readonly pointer?: Pointer;
 }
+
+/**
+ * The pointing device a humanized session stands in for.
+ *
+ *  - `'mouse'`: a cursor that travels across the page, hovers, and clicks.
+ *  - `'touch'`: a finger on a touch screen. It is not on the glass between
+ *    contacts, so there is no travel path and no hover; scrolling is a swipe.
+ */
+export type Pointer = 'mouse' | 'touch';
 
 /**
  * Action types HumanJS adapters are known to emit.
