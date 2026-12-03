@@ -27,6 +27,18 @@
 
 ---
 
+## Try it without a project
+
+```bash
+npx @humanjs/cli demo https://your-app.com
+```
+
+A real browser opens on your page, reads the heading, scrolls in stages, and drifts the cursor over a link — the way a person skims. It never clicks, so it will not navigate away, submit a form, or fire a side effect on your site. Swap `demo` for `compare` and it records the same tour twice, straight Playwright next to HumanJS, into one side-by-side video.
+
+No project, no config, no code. `check`, `replay`, `run`, and recording to video, GIF, or a Playwright test are in [`@humanjs/cli`](./packages/cli/README.md).
+
+> It drives a local Chromium through Playwright. First time on this machine? Run `npx playwright install chromium` once. And the package is `@humanjs/cli` — plain `npx humanjs` reaches an unrelated one.
+
 ## Why
 
 Modern websites are increasingly hostile to all browser automation, and they can't tell the difference between a scraper and an AI agent acting on a user's instructions. Cloudflare, DataDome, PerimeterX read your mouse trajectory and interaction rhythm — and they block on it.
@@ -231,6 +243,20 @@ test('checkout flow', async ({ page }) => {
 });
 ```
 
+## Packages
+
+Each is versioned and published on its own under `@humanjs/*`.
+
+| Package | What it is |
+|---|---|
+| [`@humanjs/playwright`](./packages/playwright/README.md) | The main API — `createHuman(page)` and every humanized primitive |
+| [`@humanjs/core`](./packages/core/README.md) | Personalities, timing math, and the plugin contract |
+| [`@humanjs/recorder`](./packages/recorder/README.md) | A session as mp4, GIF, JSON timeline, Playwright test, or HumanJS script |
+| [`@humanjs/cli`](./packages/cli/README.md) | `npx @humanjs/cli` — demo, compare, check, replay, run; no project to set up |
+| [`@humanjs/mcp`](./packages/mcp/README.md) | MCP server, so AI agents drive the same primitives |
+| [`@humanjs/skill`](./packages/skill/README.md) | Teaches Claude Code, Cursor, and Codex to write HumanJS |
+| [`@humanjs/generator`](./packages/generator/README.md) | `npx @humanjs/generator <url>` — record a flow by clicking through it |
+
 ## Compared to alternatives
 
 | | HumanJS | Playwright | ghost-cursor |
@@ -263,6 +289,7 @@ ghost-cursor pioneered humanized mouse paths and is excellent at what it does. H
 - [x] Recorder code export (Playwright / HumanJS)
 - [x] AI coding-agent skill (`@humanjs/skill`)
 - [x] Visual generator (`@humanjs/generator`)
+- [x] CLI (`@humanjs/cli`) — try it on any page with no project
 - [x] Plugin system + community personality authoring (`@yourname/personality-*`)
 - [ ] Recipes (`@humanjs/recipes`) for common flows
 - [ ] Touch / mobile humanization
