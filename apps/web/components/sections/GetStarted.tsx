@@ -4,6 +4,7 @@ import { GithubMark } from '../icons';
 import {
   Button,
   Container,
+  Link,
   ScrollReveal,
   Section,
   SectionEyebrow,
@@ -42,6 +43,10 @@ export function GetStarted() {
             <p className="mt-6 max-w-xl text-balance text-base text-muted-strong md:text-lg">
               HumanJS wraps Playwright. Same selectors, same locator API. The only thing that
               changes is what happens between two points.
+            </p>
+            <p className="mt-4 max-w-xl text-pretty text-sm text-muted">
+              Not ready to start a project? <Link href="#cli">Run it on your own app first</Link> —
+              one command, no setup.
             </p>
           </div>
         </ScrollReveal>

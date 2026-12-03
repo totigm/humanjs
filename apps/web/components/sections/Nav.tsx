@@ -12,6 +12,7 @@ const MOBILE_MENU_ID = 'mobile-menu';
 
 const navLinks = [
   { href: '#features', label: 'Features' },
+  { href: '#cli', label: 'CLI' },
   { href: '#personalities', label: 'Personalities' },
   { href: '#install', label: 'Install' },
 ] as const;

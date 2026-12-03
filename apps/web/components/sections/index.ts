@@ -1,4 +1,5 @@
 export { Audience } from './Audience';
+export { CliShowcase } from './CliShowcase';
 export { Comparison } from './Comparison';
 export { FeatureBento } from './FeatureBento';
 export { Footer } from './Footer';

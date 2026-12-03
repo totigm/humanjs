@@ -1,5 +1,6 @@
 import {
   Audience,
+  CliShowcase,
   Comparison,
   FeatureBento,
   Footer,
@@ -25,6 +26,7 @@ export default function Page() {
         <Hero />
         <Comparison />
         <Playground />
+        <CliShowcase />
         <TypingShowcase />
         <ReadingShowcase />
         <ScrollShowcase />
