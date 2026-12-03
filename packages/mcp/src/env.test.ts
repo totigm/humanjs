@@ -12,6 +12,7 @@ const ENV_KEYS = [
   'HUMANJS_USER_DATA_DIR',
   'HUMANJS_CDP_URL',
   'HUMANJS_CHANNEL',
+  'HUMANJS_ACTION_TIMEOUT',
 ] as const;
 
 describe('readEnv', () => {
@@ -111,6 +112,26 @@ describe('readEnv', () => {
 
     it('nothing set → ephemeral', () => {
       expect(readEnv().browser).toEqual({ mode: 'ephemeral' });
+    });
+  });
+
+  describe('action timeout', () => {
+    it('defaults to 5s', () => {
+      expect(readEnv().actionTimeoutMs).toBe(5000);
+    });
+
+    it('accepts milliseconds, and 0 for no limit', () => {
+      process.env.HUMANJS_ACTION_TIMEOUT = '12000';
+      expect(readEnv().actionTimeoutMs).toBe(12000);
+      process.env.HUMANJS_ACTION_TIMEOUT = '0';
+      expect(readEnv().actionTimeoutMs).toBe(0);
+    });
+
+    it('throws on anything else', () => {
+      for (const raw of ['5s', '-1', '1.5', 'soon']) {
+        process.env.HUMANJS_ACTION_TIMEOUT = raw;
+        expect(() => readEnv()).toThrow(/HUMANJS_ACTION_TIMEOUT/);
+      }
     });
   });
 

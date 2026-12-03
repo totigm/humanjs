@@ -14,6 +14,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
 import { resolveUploadPath } from '../output';
+import { withNotes } from '../session';
 import { resolveTarget, targetFields } from './targets';
 
 const sessionArg = z
@@ -51,10 +52,10 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       inputSchema: { ...targetFields, session: sessionArg },
     },
     async ({ selector, x, y, session }) => {
-      const { human } = await sessions.get(session);
+      const active = await sessions.get(session);
       const target = resolveTarget({ selector, x, y });
-      await human.click(target);
-      return { content: [{ type: 'text', text: `clicked ${describeTarget(selector, x, y)}` }] };
+      const notes = await withNotes(active, () => active.human.click(target));
+      return reply(`clicked ${describeTarget(selector, x, y)}`, notes);
     },
   );
 
@@ -67,12 +68,10 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       inputSchema: { ...targetFields, session: sessionArg },
     },
     async ({ selector, x, y, session }) => {
-      const { human } = await sessions.get(session);
+      const active = await sessions.get(session);
       const target = resolveTarget({ selector, x, y });
-      await human.rightClick(target);
-      return {
-        content: [{ type: 'text', text: `right-clicked ${describeTarget(selector, x, y)}` }],
-      };
+      const notes = await withNotes(active, () => active.human.rightClick(target));
+      return reply(`right-clicked ${describeTarget(selector, x, y)}`, notes);
     },
   );
 
@@ -85,12 +84,10 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       inputSchema: { ...targetFields, session: sessionArg },
     },
     async ({ selector, x, y, session }) => {
-      const { human } = await sessions.get(session);
+      const active = await sessions.get(session);
       const target = resolveTarget({ selector, x, y });
-      await human.doubleClick(target);
-      return {
-        content: [{ type: 'text', text: `double-clicked ${describeTarget(selector, x, y)}` }],
-      };
+      const notes = await withNotes(active, () => active.human.doubleClick(target));
+      return reply(`double-clicked ${describeTarget(selector, x, y)}`, notes);
     },
   );
 
@@ -106,9 +103,9 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       },
     },
     async ({ selector, session }) => {
-      const { human } = await sessions.get(session);
-      await human.hover(selector);
-      return { content: [{ type: 'text', text: `hovered ${selector}` }] };
+      const active = await sessions.get(session);
+      const notes = await withNotes(active, () => active.human.hover(selector));
+      return reply(`hovered ${selector}`, notes);
     },
   );
 
@@ -121,10 +118,10 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       inputSchema: { ...targetFields, session: sessionArg },
     },
     async ({ selector, x, y, session }) => {
-      const { human } = await sessions.get(session);
+      const active = await sessions.get(session);
       const target = resolveTarget({ selector, x, y });
-      await human.move(target);
-      return { content: [{ type: 'text', text: `moved to ${describeTarget(selector, x, y)}` }] };
+      const notes = await withNotes(active, () => active.human.move(target));
+      return reply(`moved to ${describeTarget(selector, x, y)}`, notes);
     },
   );
 
@@ -151,18 +148,14 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       },
     },
     async ({ fromSelector, fromX, fromY, toSelector, toX, toY, session }) => {
-      const { human } = await sessions.get(session);
+      const active = await sessions.get(session);
       const from = resolveTarget({ selector: fromSelector, x: fromX, y: fromY });
       const to = resolveTarget({ selector: toSelector, x: toX, y: toY });
-      await human.drag(from, to);
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `dragged ${describeTarget(fromSelector, fromX, fromY)} → ${describeTarget(toSelector, toX, toY)}`,
-          },
-        ],
-      };
+      const notes = await withNotes(active, () => active.human.drag(from, to));
+      return reply(
+        `dragged ${describeTarget(fromSelector, fromX, fromY)} → ${describeTarget(toSelector, toX, toY)}`,
+        notes,
+      );
     },
   );
 
@@ -179,9 +172,9 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       },
     },
     async ({ selector, value, session }) => {
-      const { human } = await sessions.get(session);
-      await human.type(selector, value);
-      return { content: [{ type: 'text', text: `typed ${value.length} chars into ${selector}` }] };
+      const active = await sessions.get(session);
+      const notes = await withNotes(active, () => active.human.type(selector, value));
+      return reply(`typed ${value.length} chars into ${selector}`, notes);
     },
   );
 
@@ -198,9 +191,9 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       },
     },
     async ({ selector, value, session }) => {
-      const { human } = await sessions.get(session);
-      await human.paste(selector, value);
-      return { content: [{ type: 'text', text: `pasted ${value.length} chars into ${selector}` }] };
+      const active = await sessions.get(session);
+      const notes = await withNotes(active, () => active.human.paste(selector, value));
+      return reply(`pasted ${value.length} chars into ${selector}`, notes);
     },
   );
 
@@ -216,9 +209,9 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       },
     },
     async ({ selector, session }) => {
-      const { human } = await sessions.get(session);
-      await human.clear(selector);
-      return { content: [{ type: 'text', text: `cleared ${selector}` }] };
+      const active = await sessions.get(session);
+      const notes = await withNotes(active, () => active.human.clear(selector));
+      return reply(`cleared ${selector}`, notes);
     },
   );
 
@@ -238,10 +231,12 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       },
     },
     async ({ selector, text, session }) => {
-      const { human } = await sessions.get(session);
-      await human.selectText(selector, text === undefined ? undefined : { text });
+      const active = await sessions.get(session);
+      const notes = await withNotes(active, () =>
+        active.human.selectText(selector, text === undefined ? undefined : { text }),
+      );
       const what = text === undefined ? 'text' : `"${text}"`;
-      return { content: [{ type: 'text', text: `selected ${what} in ${selector}` }] };
+      return reply(`selected ${what} in ${selector}`, notes);
     },
   );
 
@@ -257,9 +252,9 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       },
     },
     async ({ selector, session }) => {
-      const { human } = await sessions.get(session);
-      await human.check(selector);
-      return { content: [{ type: 'text', text: `checked ${selector}` }] };
+      const active = await sessions.get(session);
+      const notes = await withNotes(active, () => active.human.check(selector));
+      return reply(`checked ${selector}`, notes);
     },
   );
 
@@ -275,9 +270,9 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       },
     },
     async ({ selector, session }) => {
-      const { human } = await sessions.get(session);
-      await human.uncheck(selector);
-      return { content: [{ type: 'text', text: `unchecked ${selector}` }] };
+      const active = await sessions.get(session);
+      const notes = await withNotes(active, () => active.human.uncheck(selector));
+      return reply(`unchecked ${selector}`, notes);
     },
   );
 
@@ -435,4 +430,12 @@ function describeTarget(selector?: string, x?: number, y?: number): string {
   if (selector !== undefined) return selector;
   if (x !== undefined && y !== undefined) return `(${x}, ${y})`;
   return 'target';
+}
+
+/**
+ * A tool's one-line result, followed by anything the action noticed that
+ * the agent should know — one note per line.
+ */
+function reply(text: string, notes: readonly string[] = []) {
+  return { content: [{ type: 'text' as const, text: [text, ...notes].join('\n') }] };
 }
