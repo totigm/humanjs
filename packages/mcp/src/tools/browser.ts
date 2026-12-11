@@ -13,6 +13,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
+import type { BrowserEngine } from '../env';
+
+/** Human-readable labels for the `HUMANJS_BROWSER` engine. */
+const ENGINE_NAMES: Record<BrowserEngine, string> = {
+  chromium: 'Chromium',
+  firefox: 'Firefox (Playwright build)',
+  camoufox: 'Camoufox (Firefox build)',
+};
 
 export function registerBrowserTools(server: McpServer, { sessions }: ToolContext): void {
   server.registerTool(
@@ -20,7 +28,7 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
     {
       title: 'Browser configuration',
       description:
-        'Reports how the browser is obtained (ephemeral fresh profile, persistent profile, or attached over CDP), the channel, and whether logins persist. Use it to explain to the user why they are or are not signed in, and how to change it.',
+        'Reports the browser engine (Chromium, Firefox, or Camoufox), how the browser is obtained (ephemeral fresh profile, persistent profile, or attached over CDP), the channel, and whether logins persist. Use it to explain to the user why they are or are not signed in, and how to change it.',
       inputSchema: {},
     },
     async () => {
@@ -38,7 +46,17 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
           'To keep logins across runs: call human_enable_persistence, or set HUMANJS_PERSIST=true in the MCP config for a permanent default.',
         );
       }
-      lines.push(`Channel: ${info.channel ?? 'bundled Chromium'}.`);
+      lines.push(`Engine: ${ENGINE_NAMES[info.engine]}.`);
+      lines.push(
+        info.engine === 'chromium'
+          ? `Channel: ${info.channel ?? 'bundled Chromium'}.`
+          : `Channel: n/a (channels are Chromium-only; this is ${ENGINE_NAMES[info.engine]}).`,
+      );
+      lines.push(
+        info.proxy
+          ? `Proxy: ${info.proxy}${info.engine === 'camoufox' ? ' (timezone, locale and geolocation matched to its exit IP)' : ''}.`
+          : 'Proxy: none (direct connection).',
+      );
       lines.push(`Browser running: ${info.browserRunning ? 'yes' : 'no'}.`);
       if (info.persistPendingRestart) {
         lines.push(

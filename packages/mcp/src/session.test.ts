@@ -1,11 +1,11 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BrowserConfig, McpEnv } from './env';
+import type { BrowserConfig, BrowserEngine, McpEnv } from './env';
 
 // Fakes + mock fns, hoisted so the vi.mock factories below can use them.
 const m = vi.hoisted(() => {
-  const fakePage = { on: vi.fn(), off: vi.fn() };
-  const fakeContext = { newPage: vi.fn(), pages: vi.fn(), close: vi.fn() };
-  const fakeBrowser = { newContext: vi.fn(), contexts: vi.fn(), close: vi.fn() };
+  const fakePage = { on: vi.fn(), off: vi.fn(), isClosed: vi.fn() };
+  const fakeContext = { newPage: vi.fn(), pages: vi.fn(), close: vi.fn(), on: vi.fn() };
+  const fakeBrowser = { newContext: vi.fn(), contexts: vi.fn(), close: vi.fn(), on: vi.fn() };
   return {
     fakePage,
     fakeContext,
@@ -13,6 +13,10 @@ const m = vi.hoisted(() => {
     launch: vi.fn(),
     launchPersistentContext: vi.fn(),
     connectOverCDP: vi.fn(),
+    firefoxLaunch: vi.fn(),
+    firefoxLaunchPersistentContext: vi.fn(),
+    camoufox: vi.fn(),
+    loadOrCreateIdentity: vi.fn(),
     createHuman: vi.fn(),
     installMouseHelper: vi.fn(),
   };
@@ -24,6 +28,17 @@ vi.mock('playwright', () => ({
     launchPersistentContext: m.launchPersistentContext,
     connectOverCDP: m.connectOverCDP,
   },
+  firefox: {
+    launch: m.firefoxLaunch,
+    launchPersistentContext: m.firefoxLaunchPersistentContext,
+  },
+}));
+
+vi.mock('camoufox', () => ({ Camoufox: m.camoufox }));
+
+vi.mock('./camoufox-identity', () => ({
+  hostCamoufoxOs: () => 'macos',
+  loadOrCreateIdentity: m.loadOrCreateIdentity,
 }));
 
 vi.mock('@humanjs/playwright', () => ({
@@ -33,7 +48,11 @@ vi.mock('@humanjs/playwright', () => ({
 
 import { DEFAULT_SESSION_ID, SessionManager } from './session';
 
-function makeEnv(browser: BrowserConfig = { mode: 'ephemeral' }, channel?: string): McpEnv {
+function makeEnv(
+  browser: BrowserConfig = { mode: 'ephemeral' },
+  channel?: string,
+  engine: BrowserEngine = 'chromium',
+): McpEnv {
   return {
     personality: 'careful',
     speed: 'human',
@@ -42,6 +61,7 @@ function makeEnv(browser: BrowserConfig = { mode: 'ephemeral' }, channel?: strin
     uploadDir: '/tmp/uploads',
     viewport: { width: 1440, height: 900 },
     autoInstall: true,
+    engine,
     browser,
     channel,
   };
@@ -49,6 +69,7 @@ function makeEnv(browser: BrowserConfig = { mode: 'ephemeral' }, channel?: strin
 
 beforeEach(() => {
   vi.clearAllMocks();
+  m.fakePage.isClosed.mockReturnValue(false);
   m.fakeContext.newPage.mockResolvedValue(m.fakePage);
   m.fakeContext.pages.mockReturnValue([m.fakePage]);
   m.fakeContext.close.mockResolvedValue(undefined);
@@ -58,6 +79,9 @@ beforeEach(() => {
   m.launch.mockResolvedValue(m.fakeBrowser);
   m.launchPersistentContext.mockResolvedValue(m.fakeContext);
   m.connectOverCDP.mockResolvedValue(m.fakeBrowser);
+  m.firefoxLaunch.mockResolvedValue(m.fakeBrowser);
+  m.firefoxLaunchPersistentContext.mockResolvedValue(m.fakeContext);
+  m.camoufox.mockResolvedValue(m.fakeBrowser);
   m.createHuman.mockResolvedValue({ personality: { name: 'careful' } });
   m.installMouseHelper.mockResolvedValue(undefined);
 });
@@ -105,6 +129,28 @@ describe('SessionManager — ephemeral (default)', () => {
     await mgr.closeAll();
     expect(m.fakeContext.close).toHaveBeenCalled();
     expect(m.fakeBrowser.close).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('SessionManager — proxy (Playwright engines)', () => {
+  it('passes the proxy to launch()', async () => {
+    const proxy = { server: 'socks5://proxy.local:1080' };
+    const mgr = new SessionManager({ ...makeEnv(), proxy });
+    await mgr.get();
+    expect(m.launch).toHaveBeenCalledWith(expect.objectContaining({ proxy }));
+  });
+
+  it('passes the proxy to launchPersistentContext()', async () => {
+    const proxy = { server: 'http://proxy.local:8080' };
+    const mgr = new SessionManager({
+      ...makeEnv({ mode: 'persistent', userDataDir: '/profile' }),
+      proxy,
+    });
+    await mgr.get();
+    expect(m.launchPersistentContext).toHaveBeenCalledWith(
+      '/profile',
+      expect.objectContaining({ proxy }),
+    );
   });
 });
 
@@ -173,6 +219,94 @@ describe('SessionManager — runtime persistence override', () => {
   });
 });
 
+describe('SessionManager — Firefox engine', () => {
+  it('launches Firefox, not Chromium, for an ephemeral session', async () => {
+    const mgr = new SessionManager(makeEnv({ mode: 'ephemeral' }, undefined, 'firefox'));
+    await mgr.get();
+    expect(m.firefoxLaunch).toHaveBeenCalledTimes(1);
+    expect(m.launch).not.toHaveBeenCalled();
+    // `channel` is Chromium-only; it must not leak into Firefox launch opts.
+    expect(m.firefoxLaunch.mock.calls[0]?.[0]).toEqual({ headless: true, channel: undefined });
+  });
+
+  it('routes through the proxy and matches geo to its exit IP', async () => {
+    const proxy = { server: 'http://proxy.local:8080', username: 'u', password: 'p' };
+    const mgr = new SessionManager({
+      ...makeEnv({ mode: 'ephemeral' }, undefined, 'camoufox'),
+      proxy,
+    });
+    await mgr.get();
+    expect(m.camoufox).toHaveBeenCalledWith({ headless: true, os: 'macos', proxy, geoip: true });
+    // The server is reported, the credentials are not.
+    expect(mgr.browserInfo().proxy).toBe('http://proxy.local:8080');
+  });
+
+  it('reports the engine through browserInfo', () => {
+    const mgr = new SessionManager(makeEnv({ mode: 'ephemeral' }, undefined, 'firefox'));
+    expect(mgr.browserInfo().engine).toBe('firefox');
+  });
+
+  it('uses firefox.launchPersistentContext for a persistent profile', async () => {
+    const mgr = new SessionManager(
+      makeEnv({ mode: 'persistent', userDataDir: '/profile' }, undefined, 'firefox'),
+    );
+    await mgr.get();
+    expect(m.firefoxLaunchPersistentContext).toHaveBeenCalledWith(
+      '/profile',
+      expect.objectContaining({ headless: true, viewport: { width: 1440, height: 900 } }),
+    );
+    expect(m.launchPersistentContext).not.toHaveBeenCalled();
+  });
+});
+
+describe('SessionManager — Camoufox engine', () => {
+  it('launches through Camoufox(), not Chromium or plain Firefox', async () => {
+    const mgr = new SessionManager(makeEnv({ mode: 'ephemeral' }, undefined, 'camoufox'));
+    await mgr.get();
+    expect(m.camoufox).toHaveBeenCalledTimes(1);
+    expect(m.camoufox).toHaveBeenCalledWith({ headless: true, os: 'macos' });
+    expect(m.launch).not.toHaveBeenCalled();
+    expect(m.firefoxLaunch).not.toHaveBeenCalled();
+  });
+
+  it('leaves Camoufox humanization off — HumanJS owns input pacing', async () => {
+    const mgr = new SessionManager(makeEnv({ mode: 'ephemeral' }, undefined, 'camoufox'));
+    await mgr.get();
+    expect(m.camoufox.mock.calls[0]?.[0]).not.toHaveProperty('humanize');
+  });
+
+  it('passes persistent_context + user_data_dir for a persistent profile', async () => {
+    m.camoufox.mockResolvedValue(m.fakeContext);
+    const fingerprint = { navigator: { language: 'en-US' } };
+    m.loadOrCreateIdentity.mockResolvedValue({
+      version: 1,
+      os: 'macos',
+      locale: 'en-US',
+      fingerprint,
+    });
+    const mgr = new SessionManager(
+      makeEnv({ mode: 'persistent', userDataDir: '/profile' }, undefined, 'camoufox'),
+    );
+    await mgr.get();
+    // The saved identity is reused, so the profile keeps one device across runs.
+    expect(m.loadOrCreateIdentity).toHaveBeenCalledWith('/profile', { width: 1440, height: 900 });
+    expect(m.camoufox).toHaveBeenCalledWith({
+      headless: true,
+      os: 'macos',
+      fingerprint,
+      locale: 'en-US',
+      persistent_context: true,
+      user_data_dir: '/profile',
+      viewport: { width: 1440, height: 900 },
+    });
+  });
+
+  it('reports the engine through browserInfo', () => {
+    const mgr = new SessionManager(makeEnv({ mode: 'ephemeral' }, undefined, 'camoufox'));
+    expect(mgr.browserInfo().engine).toBe('camoufox');
+  });
+});
+
 describe('SessionManager — observability', () => {
   it('gives every session its own console and network buffers', async () => {
     const mgr = new SessionManager(makeEnv());
@@ -211,5 +345,61 @@ describe('SessionManager — observability', () => {
     const afterClose = m.fakePage.off.mock.calls.length;
     session.observers.detach();
     expect(m.fakePage.off.mock.calls.length).toBe(afterClose);
+  });
+});
+
+/** The handler a fake registered for `event` via `.on(event, fn)`. */
+function handlerFor(on: ReturnType<typeof vi.fn>, event: string): () => void {
+  const call = [...on.mock.calls].reverse().find((c: unknown[]) => c[0] === event);
+  if (!call) throw new Error(`no '${event}' listener registered`);
+  return call[1] as () => void;
+}
+
+describe('SessionManager — recovery after the browser is closed', () => {
+  it('replaces the default session when its tab/window was closed', async () => {
+    const mgr = new SessionManager(makeEnv());
+    const first = await mgr.get();
+    m.fakePage.isClosed.mockReturnValueOnce(true);
+    const second = await mgr.get();
+    expect(second).not.toBe(first);
+    expect(m.fakeContext.close).toHaveBeenCalledTimes(1); // the orphaned context
+    expect(m.fakeBrowser.newContext).toHaveBeenCalledTimes(2);
+    expect(m.launch).toHaveBeenCalledTimes(1); // browser still alive — reused
+  });
+
+  it('relaunches the browser after it disconnects (crash or quit)', async () => {
+    const mgr = new SessionManager(makeEnv());
+    const first = await mgr.get();
+    handlerFor(m.fakeBrowser.on, 'disconnected')();
+    handlerFor(m.fakeContext.on, 'close')();
+    expect(mgr.browserInfo().browserRunning).toBe(false);
+    // A fresh context, since the old one is marked closed.
+    const freshContext = { ...m.fakeContext, on: vi.fn() };
+    m.fakeBrowser.newContext.mockResolvedValueOnce(freshContext);
+    const second = await mgr.get();
+    expect(second).not.toBe(first);
+    expect(second.context).toBe(freshContext);
+    expect(m.launch).toHaveBeenCalledTimes(2);
+    // The dead context isn't closed again.
+    expect(m.fakeContext.close).not.toHaveBeenCalled();
+  });
+
+  it('relaunches the persistent context after it closes', async () => {
+    const mgr = new SessionManager(makeEnv({ mode: 'persistent', userDataDir: '/profile' }));
+    await mgr.get();
+    handlerFor(m.fakeContext.on, 'close')();
+    const freshContext = { ...m.fakeContext, on: vi.fn() };
+    m.launchPersistentContext.mockResolvedValueOnce(freshContext);
+    const second = await mgr.get();
+    expect(second.context).toBe(freshContext);
+    expect(m.launchPersistentContext).toHaveBeenCalledTimes(2);
+  });
+
+  it('tells the caller a lost named session must be recreated', async () => {
+    const mgr = new SessionManager(makeEnv());
+    await mgr.create('two', {});
+    m.fakePage.isClosed.mockReturnValue(true);
+    await expect(mgr.get('two')).rejects.toThrow(/was lost/i);
+    expect(mgr.list()).toEqual([]);
   });
 });
