@@ -234,6 +234,7 @@ Set `HUMANJS_BROWSER=camoufox` to run every tool in Camoufox's Firefox build. It
 - Its browser build (about 1.2 GB to download, about 2.7 GB unpacked on macOS) is fetched on first launch, or ahead of time with `npx camoufox fetch`. Downloads land in `~/Library/Caches/camoufox` on macOS, `~/.cache/camoufox` on Linux.
 - Camoufox needs **Node ≥ 22.15**; `@humanjs/mcp` itself runs on Node ≥ 20, so this is the higher floor.
 - `HUMANJS_CHANNEL` and `HUMANJS_CDP_URL` don't apply (Chromium-only). Persistence works through `HUMANJS_PERSIST` / `HUMANJS_USER_DATA_DIR`, backed by Camoufox's profile.
+- Camoufox claims your machine's OS (macOS on a Mac), so canvas and WebGL render as a stock Firefox. A fresh profile gets a fresh device each launch. A persistent profile keeps **one** device: its identity is drawn on first launch, saved as `humanjs-identity.json` in the profile directory and reused, so the cookies and the device stay together. Delete that file to draw a new device.
 
 ```jsonc
 {

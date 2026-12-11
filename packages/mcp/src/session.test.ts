@@ -16,6 +16,7 @@ const m = vi.hoisted(() => {
     firefoxLaunch: vi.fn(),
     firefoxLaunchPersistentContext: vi.fn(),
     camoufox: vi.fn(),
+    loadOrCreateIdentity: vi.fn(),
     createHuman: vi.fn(),
     installMouseHelper: vi.fn(),
   };
@@ -34,6 +35,11 @@ vi.mock('playwright', () => ({
 }));
 
 vi.mock('camoufox', () => ({ Camoufox: m.camoufox }));
+
+vi.mock('./camoufox-identity', () => ({
+  hostCamoufoxOs: () => 'macos',
+  loadOrCreateIdentity: m.loadOrCreateIdentity,
+}));
 
 vi.mock('@humanjs/playwright', () => ({
   createHuman: m.createHuman,
@@ -230,7 +236,7 @@ describe('SessionManager — Firefox engine', () => {
       proxy,
     });
     await mgr.get();
-    expect(m.camoufox).toHaveBeenCalledWith({ headless: true, proxy, geoip: true });
+    expect(m.camoufox).toHaveBeenCalledWith({ headless: true, os: 'macos', proxy, geoip: true });
     // The server is reported, the credentials are not.
     expect(mgr.browserInfo().proxy).toBe('http://proxy.local:8080');
   });
@@ -258,7 +264,7 @@ describe('SessionManager — Camoufox engine', () => {
     const mgr = new SessionManager(makeEnv({ mode: 'ephemeral' }, undefined, 'camoufox'));
     await mgr.get();
     expect(m.camoufox).toHaveBeenCalledTimes(1);
-    expect(m.camoufox).toHaveBeenCalledWith({ headless: true });
+    expect(m.camoufox).toHaveBeenCalledWith({ headless: true, os: 'macos' });
     expect(m.launch).not.toHaveBeenCalled();
     expect(m.firefoxLaunch).not.toHaveBeenCalled();
   });
@@ -271,12 +277,24 @@ describe('SessionManager — Camoufox engine', () => {
 
   it('passes persistent_context + user_data_dir for a persistent profile', async () => {
     m.camoufox.mockResolvedValue(m.fakeContext);
+    const fingerprint = { navigator: { language: 'en-US' } };
+    m.loadOrCreateIdentity.mockResolvedValue({
+      version: 1,
+      os: 'macos',
+      locale: 'en-US',
+      fingerprint,
+    });
     const mgr = new SessionManager(
       makeEnv({ mode: 'persistent', userDataDir: '/profile' }, undefined, 'camoufox'),
     );
     await mgr.get();
+    // The saved identity is reused, so the profile keeps one device across runs.
+    expect(m.loadOrCreateIdentity).toHaveBeenCalledWith('/profile', { width: 1440, height: 900 });
     expect(m.camoufox).toHaveBeenCalledWith({
       headless: true,
+      os: 'macos',
+      fingerprint,
+      locale: 'en-US',
       persistent_context: true,
       user_data_dir: '/profile',
       viewport: { width: 1440, height: 900 },

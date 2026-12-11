@@ -25,6 +25,7 @@ import {
   type Speed,
 } from '@humanjs/playwright';
 import { type Browser, type BrowserContext, chromium, firefox, type Page } from 'playwright';
+import { hostCamoufoxOs, loadOrCreateIdentity } from './camoufox-identity';
 import {
   type BrowserConfig,
   type BrowserEngine,
@@ -564,6 +565,7 @@ export class SessionManager {
     const { Camoufox } = await importCamoufox();
     const browser = await Camoufox({
       headless: this.env.headless,
+      os: hostCamoufoxOs(),
       ...this.camoufoxProxyOptions(),
     });
     return browser as unknown as Browser;
@@ -608,9 +610,15 @@ export class SessionManager {
     viewport: { width: number; height: number },
   ): Promise<BrowserContext> {
     const { Camoufox } = await importCamoufox();
+    // The profile keeps its cookies, so it must keep its device too: reuse the
+    // identity saved with it instead of letting Camoufox draw a new one.
+    const identity = await loadOrCreateIdentity(userDataDir, viewport);
     const context = await Camoufox({
       headless: this.env.headless,
       ...this.camoufoxProxyOptions(),
+      os: identity.os,
+      fingerprint: identity.fingerprint,
+      locale: identity.locale,
       persistent_context: true,
       user_data_dir: userDataDir,
       viewport,
