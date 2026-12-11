@@ -37,9 +37,9 @@ Restart the client, then ask it to do something in a browser:
 
 > "Use HumanJS to open example.com, search for 'docs', and screenshot the result."
 
-The first browser action launches a visible Chromium window with the humanized cursor overlay.
+The first browser action launches a visible browser window with the humanized cursor overlay. Chromium is the default; set `HUMANJS_BROWSER=firefox` (or `camoufox`) to use a Firefox-based build instead (see [Firefox instead of Chromium](#firefox-instead-of-chromium)).
 
-> **Requirements:** Node ≥ 20. The `playwright` npm package is bundled as a dependency, and the **Chromium browser binary downloads automatically** on first launch if it's missing (~150MB, one time). To disable that auto-download in locked-down environments, set `HUMANJS_AUTO_INSTALL=false` and install manually with `npx playwright install chromium`.
+> **Requirements:** Node ≥ 20. The `playwright` npm package is bundled as a dependency, and the **browser binary for the selected engine** (Chromium by default, Firefox with `HUMANJS_BROWSER=firefox`) **downloads automatically** on first launch if it's missing (~150MB for Chromium, ~90MB for Firefox, one time). To disable that auto-download in locked-down environments, set `HUMANJS_AUTO_INSTALL=false` and install manually with `npx playwright install chromium` (or `firefox`).
 
 ### One-command install
 
@@ -67,17 +67,20 @@ The `config` payload is base64 of `{"command":"npx","args":["-y","@humanjs/mcp"]
 
 | Variable | Values | Default | Purpose |
 |---|---|---|---|
-| `HUMANJS_PERSONALITY` | `careful` \| `fast` \| `distracted` \| `precise` | `careful` | Default personality for every session. |
+| `HUMANJS_PERSONALITY` | `careful` \| `fast` \| `distracted` \| `precise` \| JSON | `careful` | Default personality for every session. A preset name, or a JSON extension of one for anything the presets don't cover — e.g. `{"extends":"distracted","typing":{"typoCorrectionProbability":0.5}}` for a typist who leaves about half their typos in. Field names are checked at startup, so a misspelt key fails loudly instead of being ignored. |
 | `HUMANJS_SPEED` | `human` \| `fast` \| `instant` | `human` | Humanization pace. `human` = full realistic motion; `fast` = humanized but quick; `instant` = no humanized motion. Changes how long each action *executes*, not the wait between actions. |
 | `HUMANJS_HEADLESS` | `true` \| `false` | `false` | Headless browser. Default is visible — the point of the MCP. |
 | `HUMANJS_OUTPUT_DIR` | path | server's CWD | Where screenshots and recordings are written. |
 | `HUMANJS_UPLOAD_DIR` | path | server's CWD | Folder `human_upload` reads files from (basename only — can't escape it). |
 | `HUMANJS_VIEWPORT` | `WIDTHxHEIGHT` | `1440x900` | Default viewport for new sessions. Bump to `1920x1080` for crisper recordings. |
-| `HUMANJS_AUTO_INSTALL` | `true` \| `false` | `true` | Auto-download the Chromium binary on first launch if missing. Set `false` to require a manual `npx playwright install chromium`. |
+| `HUMANJS_PROXY` | `scheme://user:pass@host:port` \| `host:port` | — | Send all browser traffic through a proxy — e.g. a static ISP proxy for a fixed exit IP. `http`, `https` and `socks5`. With `camoufox`, timezone, locale, geolocation and the WebRTC IP are matched to the proxy's exit IP (the GeoIP database downloads on first use). Can't be combined with `HUMANJS_CDP_URL`. |
+| `HUMANJS_PROXY_PASSWORD_FILE` | path | — | Read the proxy password from this file instead of the URL, so the secret stays out of your MCP client's config. |
+| `HUMANJS_BROWSER` | `chromium` \| `firefox` \| `camoufox` | `chromium` | Browser engine to launch. `firefox` is Playwright's own Firefox build; `camoufox` is Camoufox's Firefox build (see [Camoufox](#camoufox)). `HUMANJS_CHANNEL` and `HUMANJS_CDP_URL` are Chromium-only, so they can't be combined with either Firefox-based engine. |
+| `HUMANJS_AUTO_INSTALL` | `true` \| `false` | `true` | Auto-download the selected engine's binary on first launch if missing. Set `false` to require a manual `npx playwright install chromium` (or `firefox`). |
 | `HUMANJS_PERSIST` | `true` \| `false` | `false` | Persist a profile across runs (logins/cookies survive). Uses `~/.humanjs/profile` unless `HUMANJS_USER_DATA_DIR` is set. See [Browser modes](#browser-modes). |
 | `HUMANJS_USER_DATA_DIR` | path | — | Explicit persistent profile directory (implies persistence). |
 | `HUMANJS_CDP_URL` | URL | — | Attach to an already-running browser over CDP (e.g. `http://localhost:9222`) and use its real logins/tabs. |
-| `HUMANJS_CHANNEL` | `chrome` \| `msedge` \| … | bundled Chromium | Launch an installed browser's binary instead of bundled Chromium. Does **not** by itself reuse your profile/logins. |
+| `HUMANJS_CHANNEL` | `chrome` \| `msedge` \| … | bundled Chromium | Launch an installed browser's binary instead of bundled Chromium (Chromium-only). Does **not** by itself reuse your profile/logins. |
 
 All of these go in the `env` block of the client config from [Quick start](#quick-start) — for example, a bigger default viewport and headless mode:
 
@@ -206,9 +209,45 @@ By default each run gets a **fresh, empty browser** — predictable and isolated
 |---|---|---|
 | Stay logged in across runs | `HUMANJS_PERSIST=true` (or `HUMANJS_USER_DATA_DIR=/path`) | A dedicated HumanJS profile. Sign in once *in it*; it persists. Starts empty. |
 | Drive a browser you launched | `HUMANJS_CDP_URL=http://localhost:9222` | Attach to a Chrome you started with `--remote-debugging-port` (see below). Reuses that instance's tabs and whatever you've signed into *there*. |
-| A specific browser binary | `HUMANJS_CHANNEL=chrome` | Launches installed Chrome instead of bundled Chromium. **On its own, still a fresh profile** — combine with persistence or CDP for real logins. |
+| A specific browser binary | `HUMANJS_CHANNEL=chrome` | Launches installed Chrome instead of bundled Chromium (Chromium-only). **On its own, still a fresh profile** — combine with persistence or CDP for real logins. |
+| Firefox instead of Chromium | `HUMANJS_BROWSER=firefox` | Swaps the whole engine — every tool, recording, and overlay works the same. See [Firefox instead of Chromium](#firefox-instead-of-chromium). |
+| Camoufox's Firefox build | `HUMANJS_BROWSER=camoufox` | Runs in Camoufox instead of Playwright's builds. See [Camoufox](#camoufox). |
 
 Common trap: `HUMANJS_CHANNEL=chrome` alone does **not** give you your existing Chrome cookies/logins — it only swaps the binary. To keep logins, use a persistent profile or CDP attach.
+
+### Firefox instead of Chromium
+
+Set `HUMANJS_BROWSER=firefox` to drive Playwright's Firefox build. HumanJS's humanization doesn't depend on Chromium: the cursor overlay is injected with `addInitScript`, motion goes through Playwright's cross-browser mouse API, and recording polls screenshots — so clicks, typing, reading dwell, recordings, and exports all behave the same.
+
+What you give up:
+
+- **`HUMANJS_CHANNEL`** — channels only exist for Chromium. Setting both is a startup error.
+- **`HUMANJS_CDP_URL`** — CDP attach is Chromium-only. For persistent Firefox logins, use `HUMANJS_PERSIST=true` or `HUMANJS_USER_DATA_DIR` instead.
+
+This is the real Firefox engine as Playwright ships it. If a site behaves differently under Firefox, that's the site, not a HumanJS setting.
+
+### Camoufox
+
+Set `HUMANJS_BROWSER=camoufox` to run every tool in Camoufox's Firefox build. It is **opt-in** and separate from the two Playwright engines:
+
+- `camoufox` is an **optional dependency** of `@humanjs/mcp` (a normal `npx -y @humanjs/mcp` installs it; `--no-optional` skips it, and the first action then says how to add it).
+- Its browser build (about 1.2 GB to download, about 2.7 GB unpacked on macOS) is fetched on first launch, or ahead of time with `npx camoufox fetch`. Downloads land in `~/Library/Caches/camoufox` on macOS, `~/.cache/camoufox` on Linux.
+- Camoufox needs **Node ≥ 22.15**; `@humanjs/mcp` itself runs on Node ≥ 20, so this is the higher floor.
+- `HUMANJS_CHANNEL` and `HUMANJS_CDP_URL` don't apply (Chromium-only). Persistence works through `HUMANJS_PERSIST` / `HUMANJS_USER_DATA_DIR`, backed by Camoufox's profile.
+
+```jsonc
+{
+  "mcpServers": {
+    "humanjs": {
+      "command": "npx",
+      "args": ["-y", "@humanjs/mcp"],
+      "env": { "HUMANJS_BROWSER": "camoufox" }
+    }
+  }
+}
+```
+
+HumanJS's humanization is what drives the page: Camoufox's own `humanize` option is left off so the two don't stack. You get HumanJS's cursor overlay, action pacing, reading dwell, and recordings inside Camoufox's browser. `human_browser_info` reports the engine as `Camoufox (Firefox build)`.
 
 ### Attaching over CDP
 

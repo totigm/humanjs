@@ -5,13 +5,32 @@
  * personality can flip per-session at runtime.
  */
 
+import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import type { PresetName } from '@humanjs/core';
+import {
+  type PersonalityConfig,
+  type PersonalityExtension,
+  type PresetName,
+  resolvePersonality,
+} from '@humanjs/core';
 import type { Speed } from '@humanjs/playwright';
 
 const VALID_PRESETS: readonly PresetName[] = ['careful', 'fast', 'distracted', 'precise'] as const;
 const VALID_SPEEDS: readonly Speed[] = ['human', 'fast', 'instant'] as const;
+const VALID_ENGINES: readonly BrowserEngine[] = ['chromium', 'firefox', 'camoufox'] as const;
+
+/**
+ * Which browser engine to launch:
+ *
+ * - `chromium` (default) — Playwright's bundled Chromium.
+ * - `firefox` — Playwright's own Firefox build.
+ * - `camoufox` — the Camoufox Firefox build, launched through the optional
+ *   `camoufox` package (it draws a device identity and applies it in C++).
+ *   Opt-in: requires `HUMANJS_BROWSER=camoufox` and the `camoufox` optional
+ *   dependency present, which `npx` installs by default.
+ */
+export type BrowserEngine = 'chromium' | 'firefox' | 'camoufox';
 
 export interface McpEnv {
   /**
@@ -19,7 +38,7 @@ export interface McpEnv {
    * (via `human_create_session({ personality })`) and runtime changes
    * (via `human_set_personality`) take precedence.
    */
-  readonly personality: PresetName;
+  readonly personality: PersonalityConfig;
   /**
    * Humanization pace for new sessions. Per-session overrides (via
    * `human_create_session({ speed })`) and runtime changes (via
@@ -64,14 +83,22 @@ export interface McpEnv {
    */
   readonly viewport: { readonly width: number; readonly height: number };
   /**
-   * Whether to auto-download the Chromium browser binary on first launch if
-   * it's missing (the binary can't ship via npm). Defaults to `true` so
+   * Whether to auto-download the browser binary on first launch if it's
+   * missing (the binary can't ship via npm). Defaults to `true` so
    * `npx -y @humanjs/mcp` works with zero manual setup. Set
    * `HUMANJS_AUTO_INSTALL=false` in locked-down environments where the
    * server shouldn't trigger a download — the first action then errors with
-   * the manual `npx playwright install chromium` instruction instead.
+   * the manual `npx playwright install <engine>` instruction instead.
    */
   readonly autoInstall: boolean;
+  /**
+   * Which browser engine to launch. Defaults to `'chromium'`; set
+   * `HUMANJS_BROWSER=firefox` for Playwright's Firefox build, or
+   * `HUMANJS_BROWSER=camoufox` for the Camoufox build. `HUMANJS_CHANNEL`
+   * and `HUMANJS_CDP_URL` are Chromium-only, so both are rejected with the
+   * Firefox-based engines.
+   */
+  readonly engine: BrowserEngine;
   /**
    * How the browser is obtained, resolved from the browser-mode env vars.
    * A discriminated union so each variant carries exactly the data it needs
@@ -88,11 +115,26 @@ export interface McpEnv {
   readonly browser: BrowserConfig;
   /**
    * Playwright browser channel — e.g. `'chrome'`, `'msedge'`. Launches that
-   * installed browser's binary instead of bundled Chromium. NOTE: this alone
-   * does NOT reuse your existing profile/logins — it's a fresh profile unless
-   * combined with a persistent dir or CDP attach.
+   * installed browser's binary instead of bundled Chromium. Chromium-only;
+   * rejected when `HUMANJS_BROWSER=firefox`. NOTE: this alone does NOT reuse
+   * your existing profile/logins — it's a fresh profile unless combined with
+   * a persistent dir or CDP attach.
    */
   readonly channel: string | undefined;
+  /**
+   * Upstream proxy every page goes through (`HUMANJS_PROXY`), e.g. a static
+   * ISP proxy for a fixed exit IP. With Camoufox, timezone, locale,
+   * geolocation and WebRTC are matched to the proxy's exit IP. Not
+   * available with CDP attach: the attached browser keeps its own network.
+   */
+  readonly proxy?: ProxyConfig;
+}
+
+/** Proxy settings in the shape Playwright's `launch({ proxy })` takes. */
+export interface ProxyConfig {
+  readonly server: string;
+  readonly username?: string;
+  readonly password?: string;
 }
 
 /** How the browser is obtained — see {@link McpEnv.browser}. */
@@ -107,6 +149,17 @@ export type BrowserConfig =
  * immediately (and on stderr, where MCP clients can show them).
  */
 export function readEnv(): McpEnv {
+  const engine = parseEngine(process.env.HUMANJS_BROWSER);
+  const browser = resolveBrowserConfig();
+  const channel = process.env.HUMANJS_CHANNEL?.trim() || undefined;
+  assertEngineCompatibility(engine, browser, channel);
+  const proxy = parseProxy(process.env.HUMANJS_PROXY, process.env.HUMANJS_PROXY_PASSWORD_FILE);
+  if (proxy && browser.mode === 'cdp') {
+    throw new Error(
+      'HUMANJS_PROXY cannot be combined with HUMANJS_CDP_URL: an attached browser keeps its own network settings. ' +
+        'Start that browser with --proxy-server instead, or unset HUMANJS_CDP_URL.',
+    );
+  }
   return {
     personality: parsePersonality(process.env.HUMANJS_PERSONALITY),
     speed: parseSpeed(process.env.HUMANJS_SPEED),
@@ -115,8 +168,63 @@ export function readEnv(): McpEnv {
     uploadDir: process.env.HUMANJS_UPLOAD_DIR ?? process.cwd(),
     viewport: parseViewport(process.env.HUMANJS_VIEWPORT),
     autoInstall: parseBool(process.env.HUMANJS_AUTO_INSTALL, true),
-    browser: resolveBrowserConfig(),
-    channel: process.env.HUMANJS_CHANNEL?.trim() || undefined,
+    engine,
+    browser,
+    channel,
+    ...(proxy ? { proxy } : {}),
+  };
+}
+
+const PROXY_SCHEMES = ['http:', 'https:', 'socks5:'];
+
+/**
+ * Parses `HUMANJS_PROXY` — `scheme://user:pass@host:port`, or a bare
+ * `host:port` (taken as http). The password can instead come from
+ * `HUMANJS_PROXY_PASSWORD_FILE`, so the secret stays out of the MCP client's
+ * config file; the file wins when both are given. Errors never echo the
+ * raw value, which may hold the password.
+ */
+function parseProxy(
+  raw: string | undefined,
+  passwordFile: string | undefined,
+): ProxyConfig | undefined {
+  const value = raw?.trim();
+  if (!value) {
+    if (passwordFile)
+      throw new Error('HUMANJS_PROXY_PASSWORD_FILE is set but HUMANJS_PROXY is not.');
+    return undefined;
+  }
+  let url: URL;
+  try {
+    url = new URL(value.includes('://') ? value : `http://${value}`);
+  } catch {
+    throw new Error(
+      'HUMANJS_PROXY is not a valid proxy URL. Expected scheme://user:pass@host:port or host:port.',
+    );
+  }
+  if (!PROXY_SCHEMES.includes(url.protocol)) {
+    throw new Error(
+      `HUMANJS_PROXY scheme "${url.protocol.slice(0, -1)}" is not supported. Use http, https or socks5.`,
+    );
+  }
+  if (!url.port) {
+    throw new Error('HUMANJS_PROXY needs a port, e.g. brd.superproxy.io:44445.');
+  }
+  let password = url.password ? decodeURIComponent(url.password) : undefined;
+  if (passwordFile) {
+    try {
+      password = readFileSync(passwordFile, 'utf8').replace(/\r?\n$/, '');
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      throw new Error(`HUMANJS_PROXY_PASSWORD_FILE could not be read: ${message}`);
+    }
+    if (!password) throw new Error('HUMANJS_PROXY_PASSWORD_FILE is empty.');
+  }
+  const username = url.username ? decodeURIComponent(url.username) : undefined;
+  return {
+    server: `${url.protocol}//${url.hostname}:${url.port}`,
+    ...(username ? { username } : {}),
+    ...(password ? { password } : {}),
   };
 }
 
@@ -139,8 +247,49 @@ function resolveBrowserConfig(): BrowserConfig {
   return { mode: 'ephemeral' };
 }
 
-function parsePersonality(raw: string | undefined): PresetName {
+function parseEngine(raw: string | undefined): BrowserEngine {
+  if (!raw) return 'chromium';
+  const lower = raw.toLowerCase() as BrowserEngine;
+  if (VALID_ENGINES.includes(lower)) return lower;
+  throw new Error(
+    `HUMANJS_BROWSER="${raw}" is not supported. Expected one of: ${VALID_ENGINES.join(', ')}.`,
+  );
+}
+
+/**
+ * Rejects engine/option combinations Playwright can't honor, failing at
+ * startup with an actionable message rather than at the first action with a
+ * cryptic one. CDP attach and channels are Chromium-only APIs.
+ */
+function assertEngineCompatibility(
+  engine: BrowserEngine,
+  browser: BrowserConfig,
+  channel: string | undefined,
+): void {
+  if (engine !== 'chromium' && channel) {
+    throw new Error(
+      `HUMANJS_CHANNEL="${channel}" only applies to Chromium, but HUMANJS_BROWSER is "${engine}". ` +
+        'Unset HUMANJS_CHANNEL or set HUMANJS_BROWSER=chromium.',
+    );
+  }
+  if (engine !== 'chromium' && browser.mode === 'cdp') {
+    throw new Error(
+      `HUMANJS_CDP_URL (${browser.cdpUrl}) requires Chromium — CDP attach isn't supported for ${engine}. ` +
+        'Unset HUMANJS_CDP_URL, or use HUMANJS_PERSIST=true / HUMANJS_USER_DATA_DIR to keep logins in Firefox.',
+    );
+  }
+}
+
+const FACETS = ['mouse', 'typing', 'reading', 'scroll', 'dwell'] as const;
+
+/**
+ * `HUMANJS_PERSONALITY` is a preset name, or a JSON personality extension
+ * for anything the presets don't cover — e.g. a sloppy typist who leaves
+ * some typos in: `{"extends":"distracted","typing":{"typoCorrectionProbability":0.5}}`.
+ */
+function parsePersonality(raw: string | undefined): PersonalityConfig {
   if (!raw) return 'careful';
+  if (raw.trim().startsWith('{')) return parsePersonalityJson(raw);
   const lower = raw.toLowerCase() as PresetName;
   if (VALID_PRESETS.includes(lower)) return lower;
   throw new Error(
@@ -174,4 +323,64 @@ function parseViewport(raw: string | undefined): { width: number; height: number
     );
   }
   return { width: Number(match[1]), height: Number(match[2]) };
+}
+
+/**
+ * Parses and checks a JSON personality extension. Field names are checked
+ * against the base preset so a misspelt key fails at startup instead of
+ * being silently ignored, and every value must keep the preset's type.
+ */
+function parsePersonalityJson(raw: string): PersonalityExtension {
+  const fail = (why: string): never => {
+    throw new Error(`HUMANJS_PERSONALITY JSON is invalid: ${why}`);
+  };
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+  if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
+    return fail('expected an object like {"extends":"distracted","typing":{...}}.');
+  }
+  const obj = parsed as Record<string, unknown>;
+  const base = obj.extends;
+  if (typeof base !== 'string' || !VALID_PRESETS.includes(base as PresetName)) {
+    return fail(`"extends" must be one of: ${VALID_PRESETS.join(', ')}.`);
+  }
+  const preset = resolvePersonality(base as PresetName);
+  for (const [key, value] of Object.entries(obj)) {
+    if (key === 'extends') continue;
+    if (key === 'name') {
+      if (typeof value !== 'string') fail('"name" must be a string.');
+      continue;
+    }
+    if (key === 'speed') {
+      if (typeof value !== 'number' || !(value > 0)) fail('"speed" must be a positive number.');
+      continue;
+    }
+    if (!(FACETS as readonly string[]).includes(key)) {
+      fail(`unknown key "${key}". Expected name, speed, ${FACETS.join(', ')}.`);
+    }
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+      fail(`"${key}" must be an object.`);
+    }
+    const defaults = preset[key as (typeof FACETS)[number]] as unknown as Record<string, unknown>;
+    for (const [field, v] of Object.entries(value as Record<string, unknown>)) {
+      if (!(field in defaults)) {
+        fail(`unknown field "${key}.${field}". Known: ${Object.keys(defaults).join(', ')}.`);
+      }
+      if (typeof v !== typeof defaults[field]) {
+        fail(`"${key}.${field}" must be a ${typeof defaults[field]}.`);
+      }
+      if (/Probability$/.test(field) && ((v as number) < 0 || (v as number) > 1)) {
+        fail(`"${key}.${field}" must be between 0 and 1.`);
+      }
+    }
+  }
+  // Label it so session listings don't pass it off as the plain preset.
+  return {
+    ...obj,
+    name: (obj.name as string | undefined) ?? `custom (${base})`,
+  } as PersonalityExtension;
 }
