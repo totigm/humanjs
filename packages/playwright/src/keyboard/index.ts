@@ -1,7 +1,7 @@
 import { type Personality, planTypeKeystrokes, type Rng } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
 import type { Speed } from '../index';
-import { computeDwellTime, sleep, speedModeFactor } from '../internal/timing';
+import { computeDwellTime, createPacer, sleep, speedModeFactor } from '../internal/timing';
 
 /** Runtime dependencies for a humanized keyboard action. */
 export interface KeyboardContext {
@@ -64,9 +64,10 @@ export async function executeType(
 
   let typos = 0;
   let corrections = 0;
+  const pace = createPacer();
 
   for (const step of plan) {
-    if (step.delayBeforeMs > 0) await sleep(step.delayBeforeMs);
+    await pace(step.delayBeforeMs);
     await dispatchKey(ctx.page, step.key);
     if (step.isTypo) typos++;
     if (step.isCorrection) corrections++;

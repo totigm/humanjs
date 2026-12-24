@@ -10,6 +10,30 @@ export function sleep(ms: number): Promise<void> {
 }
 
 /**
+ * How much lost time a {@link createPacer} run makes up for. Enough to absorb
+ * what the steps themselves take; not so much that a page that froze for a
+ * second is followed by a second's worth of keystrokes at once.
+ */
+const MAX_CATCH_UP_MS = 50;
+
+/**
+ * Paces a run of steps against the clock. The returned function waits until
+ * `ms` after the moment the previous step was due, not after it finished.
+ *
+ * Every step is a round trip to the browser, and one that moves the mouse or
+ * turns the wheel takes a whole frame. Sleeping the full planned delay on top
+ * of each made long runs take up to several times what was planned.
+ */
+export function createPacer(): (ms: number) => Promise<void> {
+  let due = performance.now();
+  return (ms) => {
+    const now = performance.now();
+    due = Math.max(due + ms, now - MAX_CATCH_UP_MS);
+    return sleep(due - now);
+  };
+}
+
+/**
  * Per-mode timing multiplier applied on top of personality.speed.
  *  - `'human'`:   1    — full humanization
  *  - `'fast'`:    0.5  — accelerated humanization (still humanized, just brisk)

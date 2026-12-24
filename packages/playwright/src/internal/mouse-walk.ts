@@ -1,7 +1,7 @@
 import { bezierPath, humanizePath, type Personality, type Point, type Rng } from '@humanjs/core';
 import type { Page } from 'playwright';
 import type { Speed } from '../index';
-import { sleep, speedModeFactor } from './timing';
+import { createPacer, speedModeFactor } from './timing';
 
 /** What it takes to walk the session's cursor somewhere. */
 export interface CursorContext {
@@ -64,6 +64,9 @@ export function computeTravelTime(
  * the reading dwell duration so the cursor finishes its scan exactly as the
  * dwell elapses).
  *
+ * The browser takes one frame to handle each point, so a path cannot be walked
+ * in less than about 17 ms per point however short `durationMs` is.
+ *
  * - Empty path is a no-op.
  * - `durationMs <= 0` jumps through the path without inter-step delays
  *   (matches `speed: 'instant'` behavior).
@@ -75,13 +78,14 @@ export async function walkMouseAlongPath(
 ): Promise<void> {
   if (path.length === 0) return;
   const stepDelayMs = path.length > 1 && durationMs > 0 ? durationMs / (path.length - 1) : 0;
+  const pace = createPacer();
 
   for (let i = 0; i < path.length; i++) {
     const point = path[i];
     if (!point) continue;
     await page.mouse.move(point.x, point.y);
     if (i < path.length - 1 && stepDelayMs > 0) {
-      await sleep(stepDelayMs);
+      await pace(stepDelayMs);
     }
   }
 }
