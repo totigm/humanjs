@@ -46,7 +46,7 @@ function isDotted(field: Field): boolean {
   return drawnAs !== '' && drawnAs !== 'none';
 }
 
-/** A password field in view, as it was when the person last did something. */
+/** A password field, as it was the last time the person did something with it in view. */
 interface Seen {
   readonly field: HTMLInputElement;
   readonly parent: ParentNode | null;
@@ -110,19 +110,21 @@ export class SensitiveFields {
     return true;
   }
 
-  /** Note the password fields in view. With none, the last ones are still those to compare with. */
+  /** Note the password fields in view, and keep the ones that were: another may have their place. */
   #look(): void {
     const roots = searchRoots(this.#root);
     const fields = queryAll(roots, 'input[type="password"]') as HTMLInputElement[];
     for (const field of fields) known.add(field);
     const inView = fields.filter((field) => field.checkVisibility());
-    if (inView.length === 0) return;
-    this.#seen = inView.map((field) => ({
-      field,
-      parent: field.parentNode,
-      names: namesOf(field),
-      value: field.value,
-    }));
+    this.#seen = [
+      ...this.#seen.filter(({ field }) => !inView.includes(field)),
+      ...inView.map((field) => ({
+        field,
+        parent: field.parentNode,
+        names: namesOf(field),
+        value: field.value,
+      })),
+    ];
   }
 
   /** Whether this field took over from a password field that was in view and is not any more. */
