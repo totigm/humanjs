@@ -21,6 +21,7 @@ import {
   type UploadFiles,
 } from './forms';
 import { type EndWatch, watchInput } from './internal/input-watch';
+import { thenLoaded, untilLoaded } from './internal/load-state';
 import { selectSubstringInElement } from './internal/select-substring';
 import {
   executeClear,
@@ -693,14 +694,16 @@ export interface Human {
    */
   reload(options?: Parameters<Page['reload']>[0]): Promise<void>;
   /**
-   * Navigate back in the browser history. Forwards to `page.goBack(options)`.
+   * Navigate back in the browser history, like `page.goBack(options)`. Also works
+   * in a browser that shows the page as it was, from memory, instead of loading it
+   * again, where Playwright's own waits until its timeout.
    *
    * Plugins observe a `'goBack'` action.
    */
   goBack(options?: Parameters<Page['goBack']>[0]): Promise<void>;
   /**
-   * Navigate forward in the browser history. Forwards to
-   * `page.goForward(options)`.
+   * Navigate forward in the browser history, like `page.goForward(options)`, and
+   * with the same difference as {@link Human.goBack}.
    *
    * Plugins observe a `'goForward'` action.
    */
@@ -1392,19 +1395,19 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     },
     async goBack(opts) {
       await performAction({ type: 'goBack', params: {} }, async () => {
-        await page.goBack(opts);
+        await thenLoaded(page, opts, (options) => page.goBack(options));
       });
     },
     async goForward(opts) {
       await performAction({ type: 'goForward', params: {} }, async () => {
-        await page.goForward(opts);
+        await thenLoaded(page, opts, (options) => page.goForward(options));
       });
     },
     waitForLoadState(state, opts) {
-      return page.waitForLoadState(state, opts);
+      return untilLoaded(page, state, opts);
     },
     waitForURL(url, opts) {
-      return page.waitForURL(url, opts);
+      return thenLoaded(page, opts, (options) => page.waitForURL(url, options));
     },
     setViewportSize(size) {
       return page.setViewportSize(size);
