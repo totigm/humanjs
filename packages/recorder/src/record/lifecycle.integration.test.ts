@@ -1,6 +1,8 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { type Browser, chromium } from 'playwright';
@@ -58,6 +60,34 @@ describe('record lifecycle (integration)', { timeout: 60_000 }, () => {
     expect(rec.hasVideo).toBe(false);
     const saved = JSON.parse(await readFile(output, 'utf8'));
     expect(saved.events.map((event: { type: string }) => event.type)).toEqual(['click']);
+  });
+
+  it('loses no frame to the navigation it starts with, nor to closing at the end', async () => {
+    const warn = vi.spyOn(console, 'warn');
+    const server = createServer((_request, response) => {
+      response.setHeader('content-type', 'text/html').end('<button id="b">x</button>');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+    try {
+      // Which shot the navigation hits is a matter of milliseconds, so several.
+      for (let round = 0; round < 6; round++) {
+        const speed = round % 2 === 0 ? 'instant' : 'fast';
+        const output = join(dir, `${round}.gif`);
+        await record({ output, headless: true, speed, quality: 'fast' }, async (human) => {
+          await human.goto(url);
+          await human.click('#b');
+        });
+        await record({ url, output, headless: true, speed, quality: 'fast' }, async (_, page) => {
+          await page.close();
+        });
+      }
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+    expect(warn.mock.calls).toEqual([]);
   });
 
   /** A Chromium somebody else is running, reachable over CDP. */
