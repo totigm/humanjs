@@ -11,6 +11,10 @@
       "cache": false,
       "persistent": true
     },
+    "test:integration": {
+      "dependsOn": ["build"],
+      "inputs": ["$TURBO_DEFAULT$"]
+    },
     "typecheck": {
       "inputs": ["app/**", "tsconfig.json", "next.config.ts"]
     },

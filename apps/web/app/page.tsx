@@ -17,16 +17,17 @@ import {
   TrustStrip,
   TypingShowcase,
 } from '../components/sections';
+import { CLI_PUBLISHED } from '../lib/cli';
 
 export default function Page() {
   return (
     <>
-      <Nav />
+      <Nav showCli={CLI_PUBLISHED} />
       <main>
-        <Hero />
+        <Hero showCli={CLI_PUBLISHED} />
         <Comparison />
         <Playground />
-        <CliShowcase />
+        {CLI_PUBLISHED && <CliShowcase />}
         <TypingShowcase />
         <ReadingShowcase />
         <ScrollShowcase />
@@ -35,7 +36,7 @@ export default function Page() {
         <Audience />
         <FeatureBento />
         <PersonalityLab />
-        <GetStarted />
+        <GetStarted showCli={CLI_PUBLISHED} />
         <TrustStrip />
         <HonestLimits />
       </main>

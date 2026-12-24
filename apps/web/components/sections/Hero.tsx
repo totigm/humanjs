@@ -32,7 +32,12 @@ const subVariants = {
   }),
 };
 
-export function Hero() {
+interface HeroProps {
+  /** Offer the CLI command under the demo, once the CLI is on npm. */
+  showCli: boolean;
+}
+
+export function Hero({ showCli }: HeroProps) {
   const shouldReduceMotion = useReducedMotion();
 
   return (
@@ -188,19 +193,21 @@ export function Hero() {
              * on a laptop, where the left column's buttons already sit at
              * the edge.
              */}
-            <div className="mt-8">
-              <p className="mb-2.5 font-mono text-[11px] uppercase tracking-[0.18em] text-muted">
-                <span className="text-accent">No project needed</span>
-                <span aria-hidden className="mx-2 text-muted/40">
-                  /
-                </span>
-                try it on your app
-              </p>
-              <CommandLine
-                command="npx @humanjs/cli demo https://your-app.com"
-                highlight="@humanjs/cli"
-              />
-            </div>
+            {showCli && (
+              <div className="mt-8">
+                <p className="mb-2.5 font-mono text-[11px] uppercase tracking-[0.18em] text-muted">
+                  <span className="text-accent">No project needed</span>
+                  <span aria-hidden className="mx-2 text-muted/40">
+                    /
+                  </span>
+                  try it on your app
+                </p>
+                <CommandLine
+                  command="npx @humanjs/cli demo https://your-app.com"
+                  highlight="@humanjs/cli"
+                />
+              </div>
+            )}
           </motion.div>
         </div>
       </div>
