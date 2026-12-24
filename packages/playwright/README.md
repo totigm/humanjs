@@ -429,6 +429,16 @@ It moves the way the recording did: `personality`, `speed` and `seed` come from 
 
 **Secrets.** To replay a masked input, name an environment variable in the step's params — `"params": { "target": "#password", "secret": "APP_PASSWORD" }`. The replay types its value, and exported code reads it through a `fromEnv('APP_PASSWORD')` helper. When the variable isn't set, that step fails and says which one it is.
 
+A replay reads only the variables you name, and does not start when the timeline asks for another:
+
+```ts
+await replayTimeline(page, timeline, { secrets: ['APP_PASSWORD'] });
+```
+
+The timeline decides which page the text is typed into, so allow a variable for one whose steps you know. `timelineSecrets(timeline)` lists the ones it asks for.
+
+**The page is yours**, and so is its size. `timeline.viewport` is the one the recording had, when it had one of its own: `browser.newPage({ viewport: timeline.viewport })`. Exported code does that by itself.
+
 **Timelines from a file** go through `parseTimeline`, which checks them and says what is wrong and in which event, before a browser is involved:
 
 ```ts

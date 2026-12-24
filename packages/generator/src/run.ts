@@ -1,6 +1,11 @@
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { type PresetName, recordReplay, replayTimeline } from '@humanjs/playwright';
+import {
+  type PresetName,
+  recordReplay,
+  replayTimeline,
+  timelineSecrets,
+} from '@humanjs/playwright';
 import { chromium } from 'playwright';
 import { attachCapture } from './capture/attach';
 import { type ExportFormat, generateCode } from './export';
@@ -82,6 +87,8 @@ export async function start(targetUrl: string): Promise<void> {
       const page = await context.newPage();
       const result = await replayTimeline(page, steps, {
         personality,
+        // The person at the dashboard marked them.
+        secrets: timelineSecrets(steps),
         signal: controller.signal,
         onStep: ({ index, status, error, reason }) => {
           const id = stepId(index);
@@ -139,6 +146,7 @@ export async function start(targetUrl: string): Promise<void> {
       const page = await context.newPage();
       recording = await recordReplay(page, steps, {
         personality,
+        secrets: timelineSecrets(steps),
         onStep: ({ index, type, status, error }) => {
           if (status === 'fail' && !firstFailure) {
             firstFailure = { index, type, ...(error ? { error } : {}) };

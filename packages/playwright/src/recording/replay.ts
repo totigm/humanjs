@@ -2,7 +2,7 @@ import { type PersonalityConfig, resolvePersonality } from '@humanjs/core';
 import type { Page } from 'playwright';
 import { createHuman, type Speed } from '../index';
 import type { InstallMouseHelperOptions } from '../mouse-helper';
-import { actionFor, problemWith, skipReason } from './actions';
+import { actionFor, problemWith, secretOf, skipReason } from './actions';
 import { startCapture } from './capture';
 import { Recording, type Timeline, type TimelineEvent } from './index';
 import { describeSettings, timelinePersonality, timelineSpeed } from './settings';
@@ -52,6 +52,13 @@ export interface ReplayOptions {
   readonly speed?: Speed;
   /** Seed for deterministic motion. Defaults to the timeline's own. */
   readonly seed?: number | string;
+  /**
+   * The environment variables the timeline may read its secrets from, by name.
+   * None unless you say so, and a replay that needs another does not start:
+   * the timeline decides which page the text is typed into, so name them for
+   * one whose steps you know. {@link timelineSecrets} lists what it asks for.
+   */
+  readonly secrets?: readonly string[];
   /** Cursor overlay, forwarded to `createHuman` (on by default). */
   readonly cursor?: boolean | InstallMouseHelperOptions;
   /**
@@ -72,6 +79,27 @@ function abortError(): Error {
 /** Accepts a timeline or a bare list of events. The events are copied: callers may own a live list. */
 function toEvents(timeline: Timeline | readonly TimelineEvent[]): readonly TimelineEvent[] {
   return [...('events' in timeline ? timeline.events : timeline)];
+}
+
+/**
+ * The environment variables a timeline reads its secrets from: the ones named
+ * in the `params.secret` of its `type` and `paste` steps. For showing them to
+ * someone, or for allowing them all in `ReplayOptions.secrets`.
+ */
+export function timelineSecrets(timeline: Timeline | readonly TimelineEvent[]): string[] {
+  const names = toEvents(timeline)
+    .filter((event) => event.error === undefined)
+    .map(secretOf)
+    .filter((name) => name !== undefined);
+  return [...new Set(names)];
+}
+
+function checkSecrets(events: readonly TimelineEvent[], allowed: readonly string[] = []): void {
+  const refused = timelineSecrets(events).filter((name) => !allowed.includes(name));
+  if (refused.length === 0) return;
+  throw new Error(
+    `This timeline reads environment variables it was not allowed to: ${refused.join(', ')}. If it should, name them in the "secrets" option.`,
+  );
 }
 
 /** The settings a replay runs with: what the caller asks for, then what was recorded. */
@@ -97,12 +125,13 @@ function replaySettings(
  *
  * It moves the way the recording did — same personality, speed and seed —
  * unless `options` say otherwise. A `type` / `paste` step marked with
- * `params.secret` reads its text from that environment variable, and fails
- * naming it when it is not set.
+ * `params.secret` reads its text from that environment variable, which has to
+ * be in `options.secrets`, and fails naming it when it is not set.
  *
  * Always resolves with a {@link ReplayResult}; a thrown error means the run
- * itself broke (page closed, or the `signal` aborted → `AbortError`), not a
- * step failure. The caller owns `page`'s lifecycle.
+ * itself broke (page closed, or the `signal` aborted → `AbortError`) or never
+ * started (a secret that is not allowed), not a step failure. The caller owns
+ * `page`: its lifecycle, and its size, which `timeline.viewport` recorded.
  */
 export async function replayTimeline(
   page: Page,
@@ -112,6 +141,7 @@ export async function replayTimeline(
   const events = toEvents(timeline);
   const { onStep, signal, cursor } = options;
   if (signal?.aborted) throw abortError();
+  checkSecrets(events, options.secrets);
 
   const human = await createHuman(page, { ...replaySettings(timeline, options), cursor });
 
@@ -178,6 +208,7 @@ export async function recordReplay(
   options: RecordReplayOptions = {},
 ): Promise<Recording> {
   const events = toEvents(timeline);
+  checkSecrets(events, options.secrets);
   const { personality, seed, speed } = replaySettings(timeline, options);
 
   const capture = await startCapture(page, {

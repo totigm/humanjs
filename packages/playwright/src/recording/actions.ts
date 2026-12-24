@@ -228,6 +228,12 @@ const inputAction = (name: 'paste' | 'type') =>
     },
   );
 
+/** The environment variable an event takes its text from, or undefined when it does not. */
+export function secretOf({ type, params }: TimelineEvent): string | undefined {
+  if ((type !== 'type' && type !== 'paste') || typeof params.secret !== 'string') return undefined;
+  return params.secret === '' ? undefined : variableName(params.secret);
+}
+
 /** What the `fromEnv` helper in exported code does, for a replay. */
 function fromEnv(name: string): string {
   const value = process.env[name];

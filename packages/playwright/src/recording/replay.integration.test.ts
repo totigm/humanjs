@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { blend, createHuman } from '../index';
 import type { Timeline, TimelineEvent } from './index';
-import { type ReplayStepUpdate, recordReplay, replayTimeline } from './replay';
+import { type ReplayStepUpdate, recordReplay, replayTimeline, timelineSecrets } from './replay';
 
 /**
  * Real-browser integration tests for `replayTimeline`. Run in `instant` speed
@@ -195,12 +195,14 @@ describe('replayTimeline (integration)', () => {
 
   describe('secrets', () => {
     const secret = event('type', { target: '#name', secret: 'HUMANJS-TEST_SECRET' }, 'captured');
+    const secrets = ['HUMANJS_TEST_SECRET'];
+    const instant = { speed: 'instant', cursor: false } as const;
 
     it('are read from the environment, under the name exported code uses', async () => {
       const page = await freshPage();
       vi.stubEnv('HUMANJS_TEST_SECRET', 'from the environment');
       try {
-        const result = await replayTimeline(page, [secret], { speed: 'instant', cursor: false });
+        const result = await replayTimeline(page, [secret], { ...instant, secrets });
         expect(result.status).toBe('pass');
         expect(await page.locator('#name').inputValue()).toBe('from the environment');
       } finally {
@@ -210,10 +212,45 @@ describe('replayTimeline (integration)', () => {
 
     it('fail the step by name when unset, and type nothing', async () => {
       const page = await freshPage();
-      const result = await replayTimeline(page, [secret], { speed: 'instant', cursor: false });
+      const result = await replayTimeline(page, [secret], { ...instant, secrets });
       expect(result.status).toBe('fail');
       expect(result.steps[0]?.error).toContain('HUMANJS_TEST_SECRET');
       expect(await page.locator('#name').inputValue()).toBe('');
+    });
+
+    it('have to be allowed by name, before anything is done', async () => {
+      const other = event('paste', { target: '#name', secret: 'HUMANJS_TEST_OTHER' });
+      const steps = [event('click', { target: '#btn' }), secret, other, secret];
+      const page = await freshPage();
+      vi.stubEnv('HUMANJS_TEST_SECRET', 'from the environment');
+      vi.stubEnv('HUMANJS_TEST_OTHER', 'from the environment too');
+      try {
+        await expect(replayTimeline(page, steps, instant)).rejects.toThrow(
+          /: HUMANJS_TEST_SECRET, HUMANJS_TEST_OTHER\. .*"secrets"/,
+        );
+        const one = replayTimeline(page, steps, { ...instant, secrets });
+        await expect(one).rejects.toThrow(/: HUMANJS_TEST_OTHER\. /);
+        await expect(recordReplay(page, steps, instant)).rejects.toThrow('HUMANJS_TEST_SECRET');
+        expect(await page.locator('#out').textContent()).toBe('idle');
+
+        const result = await replayTimeline(page, steps, {
+          ...instant,
+          secrets: timelineSecrets(steps),
+        });
+        expect(result.status).toBe('pass');
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    });
+
+    it('are listed for whoever decides, once each and only where they are read', () => {
+      const failed = {
+        ...secret,
+        params: { ...secret.params, secret: 'UNUSED' },
+        error: 'Timeout',
+      };
+      const click = event('click', { target: '#btn', secret: 'NOT_TYPED' });
+      expect(timelineSecrets([secret, failed, click, secret])).toEqual(['HUMANJS_TEST_SECRET']);
     });
   });
 

@@ -124,6 +124,7 @@ export {
   type TimelineEvent,
   type ToGifOptions,
   type ToVideoOptions,
+  timelineSecrets,
 } from './recording';
 export { parseTimeline } from './recording/parse';
 export type { ScrollOptions, ScrollResult, ScrollTarget } from './scroll';
