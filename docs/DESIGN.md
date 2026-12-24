@@ -96,7 +96,7 @@ A standalone MCP server. AI agents that speak MCP (Claude with browser tools, Pl
 
 ```bash
 npx @humanjs/mcp
-# Exposes tools: human_click, human_type, human_read, human_record, ...
+# Exposes tools: human_click, human_type, human_read, human_start_recording, ...
 ```
 
 It requires no code changes in the agent — any MCP-capable agent gets humanization for free.
