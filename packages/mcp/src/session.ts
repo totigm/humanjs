@@ -190,7 +190,7 @@ export class Session {
       );
     }
     const settings = { ...this.#settings, ...change };
-    this.#human = await createHumanFor(this.page, settings, this.#notes);
+    this.#human = await createHumanFor(this.page, settings, this.#notes, this.#human);
     this.#settings = settings;
   }
 
@@ -242,7 +242,7 @@ export class Session {
    * per instance. Page, context and cookies are preserved.
    */
   async renewHuman(): Promise<void> {
-    this.#human = await createHumanFor(this.page, this.#settings, this.#notes);
+    this.#human = await createHumanFor(this.page, this.#settings, this.#notes, this.#human);
   }
 }
 
@@ -287,7 +287,20 @@ function targetShiftNotes(notes: string[]): HumanPlugin {
   };
 }
 
-/** Every `Human` a session uses is built here, so none is missing its plugin. */
-function createHumanFor(page: Page, settings: HumanSettings, notes: string[]): Promise<Human> {
-  return createHuman(page, { ...settings, plugins: [targetShiftNotes(notes)] });
+/**
+ * Every `Human` a session uses is built here, so none is missing its plugin.
+ * One that takes over from `previous` picks the cursor up where it was left;
+ * otherwise its first path starts in the corner of the page.
+ */
+function createHumanFor(
+  page: Page,
+  settings: HumanSettings,
+  notes: string[],
+  previous?: Human,
+): Promise<Human> {
+  return createHuman(page, {
+    ...settings,
+    plugins: [targetShiftNotes(notes)],
+    ...(previous ? { initialMousePosition: previous.cursorPosition } : {}),
+  });
 }
