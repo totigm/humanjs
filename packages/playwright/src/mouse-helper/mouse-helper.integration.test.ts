@@ -295,7 +295,13 @@ describe('installMouseHelper (integration)', () => {
                   'position:absolute;left:200px;top:200px;width:300px;height:200px;border:0';
                 return document.body.appendChild(frame);
               });
-              await expect.poll(() => showing(page), { timeout: 5000 }).not.toContain('page');
+              // Opening one takes the same extra frame. That is not what this is
+              // about, so here the test asks for it.
+              const opened = async () => {
+                await page.evaluate(() => new Promise((done) => requestAnimationFrame(done)));
+                return showing(page);
+              };
+              await expect.poll(opened, { timeout: 5000 }).not.toContain('page');
               await frame.evaluate(close);
               await expect.poll(() => showing(page), { timeout: 5000 }).toContain('page');
             }
