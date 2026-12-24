@@ -152,8 +152,10 @@ function revise(step: Step, action: CapturedAction): Step {
 
 function applyPatch(step: Step, patch: StepPatch): Step {
   const params: Record<string, unknown> = { ...step.params };
-  if (patch.target !== undefined) params.target = patch.target;
-  if (patch.label !== undefined) params.label = patch.label;
+  for (const name of ['target', 'from', 'to', 'label'] as const) {
+    if (patch[name] !== undefined) params[name] = patch[name];
+  }
+  if (patch.files !== undefined) resolveFiles(params, patch.files);
   if (patch.secret !== undefined) {
     if (patch.secret === null) delete params.secret;
     else params.secret = patch.secret;
@@ -169,4 +171,19 @@ function applyPatch(step: Step, patch: StepPatch): Step {
     inputValue: patch.inputValue,
     ...(kept ? { fieldValue: patch.inputValue } : {}),
   };
+}
+
+/**
+ * Put the paths the user gave in an upload. A file without one keeps its name,
+ * and the step stays marked until every file has a path.
+ */
+function resolveFiles(params: Record<string, unknown>, paths: readonly string[]): void {
+  const names = Array.isArray(params.names) ? params.names : [];
+  const isChosen = (path: string): boolean => path.trim() !== '';
+  params.files = paths.map((path, index) => (isChosen(path) ? path : (names[index] ?? '')));
+  if (paths.length > 0 && paths.length >= names.length && paths.every(isChosen)) {
+    delete params.unresolved;
+  } else {
+    params.unresolved = ['files'];
+  }
 }

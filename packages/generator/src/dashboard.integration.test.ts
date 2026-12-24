@@ -87,4 +87,62 @@ describe('dashboard', () => {
     for (const client of server.wss.clients) client.terminate();
     await page.getByText('The session has ended').waitFor();
   });
+
+  it('says on a step why it will not replay, and lets an upload be completed', async () => {
+    session.capture({
+      type: 'click',
+      params: { target: '#pay' },
+      outside: { place: 'iframe', url: 'https://pay.example/' },
+    });
+    const names = ['a.png', 'b.png'];
+    session.capture({
+      type: 'upload',
+      params: { target: '#f', names, files: names, unresolved: ['files'] },
+    });
+    await page.goto(server.url);
+    await page.locator('.step-note', { hasText: 'in an iframe (pay.example)' }).waitFor();
+
+    await page.getByText('2 steps are left out of a run').waitFor();
+    const note = page.locator('.step-note', { hasText: 'choose the file' });
+    await note.waitFor();
+    expect(await page.getByLabel('path to a.png').inputValue()).toBe('');
+    await page.getByLabel('path to a.png').fill('./a.png');
+    await page.getByLabel('path to b.png').fill('./b.png');
+    await page.getByLabel('path to b.png').blur();
+    await note.waitFor({ state: 'hidden' });
+    await page.getByText('One step is left out of a run').waitFor();
+    expect(session.steps[1]?.params.files).toEqual(['./a.png', './b.png']);
+    expect(session.steps[1]?.params).not.toHaveProperty('unresolved');
+  });
+
+  it('offers the selectors of both ends of a drag', async () => {
+    session.capture({
+      type: 'drag',
+      params: {
+        from: '#a',
+        to: '#b',
+        fromCandidates: ['#a', 'text="A"'],
+        toCandidates: ['#b', 'text="B"'],
+      },
+    });
+    await page.goto(server.url);
+    await page.getByRole('button', { name: 'drag to', exact: true }).click();
+    await page.getByRole('button', { name: 'text="B"' }).click();
+    await expect.poll(() => session.steps[0]?.params).toMatchObject({ from: '#a', to: 'text="B"' });
+  });
+
+  it('follows a value that is still being typed in the recording window', async () => {
+    const typed = (inputValue: string) =>
+      session.capture({ type: 'type', params: { target: '#a' }, inputValue, key: 'k1' });
+    typed('hel');
+    await page.goto(server.url);
+    const value = page.getByLabel('value', { exact: true });
+    await expect.poll(() => value.inputValue()).toBe('hel');
+
+    typed('hello');
+    await expect.poll(() => value.inputValue()).toBe('hello');
+    await value.focus();
+    await value.blur();
+    expect(commands).toEqual([]);
+  });
 });

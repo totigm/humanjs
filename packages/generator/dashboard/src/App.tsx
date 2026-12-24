@@ -3,8 +3,10 @@ import { useEffect, useRef, useState } from 'react';
 import type { AssertKind, ClientMessage, ReplayStatus, Step } from '../../src/protocol';
 import { type Generator, type ReplayResultState, useGenerator } from './api';
 import { CodePreview } from './components/CodePreview';
+import { FilePaths } from './components/FilePaths';
 import { RecordingNote } from './components/RecordingNote';
 import { Select } from './components/Select';
+import { LeftOutNote, StepNote } from './components/StepNote';
 
 const ASSERT_KINDS: AssertKind[] = ['visible', 'text', 'url'];
 
@@ -13,10 +15,17 @@ function strParam(step: Step, key: string): string {
   return typeof value === 'string' ? value : '';
 }
 
-function candidatesOf(step: Step): string[] {
-  const value = step.params.candidates;
+function listParam(step: Step, key: string): string[] {
+  const value = step.params[key];
   return Array.isArray(value) ? (value as string[]) : [];
 }
+
+/** The selectors a step has, and where the recorder's other candidates for each are. */
+const SELECTORS = [
+  { param: 'target', candidates: 'candidates', label: 'selector' },
+  { param: 'from', candidates: 'fromCandidates', label: 'drag from' },
+  { param: 'to', candidates: 'toCandidates', label: 'drag to' },
+] as const;
 
 function detailFor(step: Step): string {
   const p = step.params;
@@ -25,6 +34,8 @@ function detailFor(step: Step): string {
   if (typeof p.key === 'string') return p.key;
   if (typeof p.url === 'string') return p.url;
   if (Array.isArray(p.values)) return JSON.stringify(p.values);
+  if (Array.isArray(p.names)) return p.names.join(', ');
+  if (typeof p.within === 'string') return `${strParam(step, 'target')} in ${p.within}`;
   return strParam(step, 'target');
 }
 
@@ -106,8 +117,6 @@ function StepRow({
   onDragEnd: () => void;
 }) {
   const controls = useDragControls();
-  const candidates = candidatesOf(step);
-  const target = strParam(step, 'target');
   const isText = step.type === 'type' || step.type === 'paste';
   const secret = strParam(step, 'secret');
   const label = strParam(step, 'label');
@@ -147,20 +156,38 @@ function StepRow({
           ✕
         </button>
       </div>
+      <StepNote step={step} />
 
       <div className="step-edit">
-        {candidates.length > 1 && step.type !== 'assert' && (
-          <Select
-            className="picker"
-            ariaLabel="selector"
-            value={target}
-            options={candidates.map((c) => ({ value: c }))}
-            onChange={(v) => send({ type: 'update', id: step.id, patch: { target: v } })}
+        {SELECTORS.map(({ param, candidates, label: name }) => {
+          const options = listParam(step, candidates);
+          if (options.length < 2) return null;
+          return (
+            <Select
+              key={param}
+              className="picker"
+              ariaLabel={name}
+              value={strParam(step, param)}
+              options={options.map((value) => ({ value }))}
+              onChange={(value) => send({ type: 'update', id: step.id, patch: { [param]: value } })}
+            />
+          );
+        })}
+
+        {step.type === 'upload' && (
+          <FilePaths
+            names={listParam(step, 'names')}
+            files={listParam(step, 'files')}
+            unresolved={listParam(step, 'unresolved').includes('files')}
+            onChange={(files) => send({ type: 'update', id: step.id, patch: { files } })}
           />
         )}
 
         {isText && (
           <input
+            // The recorder goes on updating this step while the person types.
+            // A new value is a new input, or leaving it would send the old one.
+            key={step.inputValue}
             aria-label="value"
             className="value"
             defaultValue={step.inputValue ?? ''}
@@ -287,6 +314,7 @@ export function App() {
           </h1>
           <p className="muted target">Recording: {state.targetUrl}</p>
           <RecordingNote status={connected ? state.recording : 'ended'} />
+          <LeftOutNote steps={state.steps} />
           <div className="controls">
             <div className="field">
               <span>Personality</span>

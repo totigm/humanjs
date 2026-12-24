@@ -182,6 +182,29 @@ describe('TimelineStore', () => {
     expect(store.list().map((s) => s.params.target)).toEqual(['#a']);
   });
 
+  it('sets the endpoints of a drag', () => {
+    const store = seed('drag');
+    store.update(store.list()[0]?.id ?? '', { from: '#a', to: 'point(1, 2)' });
+    expect(store.list()[0]?.params).toMatchObject({ from: '#a', to: 'point(1, 2)' });
+  });
+
+  it('keeps an upload marked until every file has a path', () => {
+    const store = new TimelineStore();
+    const names = ['a.png', 'b.png'];
+    store.append(ev('upload', { target: '#f', names, files: names, unresolved: ['files'] }));
+    const id = store.list()[0]?.id ?? '';
+
+    store.update(id, { files: ['./a.png', ' '] });
+    expect(store.list()[0]?.params).toMatchObject({
+      files: ['./a.png', 'b.png'],
+      unresolved: ['files'],
+    });
+    store.update(id, { files: ['./a.png', './b.png'] });
+    expect(store.list()[0]?.params).toEqual({ target: '#f', names, files: ['./a.png', './b.png'] });
+    store.update(id, { files: ['./a.png', ''] });
+    expect(store.list()[0]?.params.unresolved).toEqual(['files']);
+  });
+
   it('keeps what a field held in step with the text that goes in', () => {
     const store = new TimelineStore();
     const typed = (key: string, inputValue: string, fieldValue: string) =>

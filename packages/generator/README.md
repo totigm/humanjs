@@ -29,11 +29,27 @@ It launches a real Chromium window and a local dashboard. You click through your
 
 Closing the Chromium window ends the recording, not the session: you can still edit, run and export from the dashboard. Press Ctrl+C in the terminal when you are done. Nothing is saved until you export.
 
+## What becomes a step
+
+The recorder keeps what you did, not every event it caused:
+
+- **Typing** is one step per field, holding what the field ended up with, however many pauses and corrections it took. A field that already had text is cleared first. A paste is a `paste`.
+- **Clicks** go to what you clicked, or to the button, link or control around it. Clicks the browser makes up (Enter on a button, a label's second click) are not recorded twice, and a checkbox is a `check` or an `uncheck`.
+- **Scrolling** a panel is recorded inside that panel, not on the page.
+- **Dragging** a slider or drawing on a canvas records where the pointer went.
+- **Web components** are recorded like the rest of the page, as long as their shadow root is open.
+
+Some steps are recorded and cannot be replayed yet. The dashboard says why on each, a run leaves them out, and the export writes them under a comment:
+
+- Anything in an iframe or another tab.
+- An upload, until you type the path of each file: a page never says where the file you picked is.
+- A date, time, month, week or color field. `human.type()` cannot set them, so the step holds the value for `page.locator(...).fill()`.
+
 ## The editor
 
 - **Reorder** by dragging a step's handle — the rest slide out of the way.
 - **Delete** junk steps, **relabel** any step (the label becomes a comment), and **edit captured values**.
-- **Pick a selector** per step from the ranked candidates (role + accessible name → label → text → test id → `#id` → CSS → XPath).
+- **Pick a selector** per step from the ranked candidates (role + accessible name → label → text → test id → `#id` → CSS → XPath), and one for each end of a drag. Selectors that find only that element come first.
 - **Add assertions** by pointing at a step: `toBeVisible`, `toHaveText`, or `toHaveURL`.
 - **Mark a field secret** so the exported code reads its value from an environment variable instead of carrying it. An unset variable fails by name on the line that needs it.
 - **Switch personality** (`careful` / `fast` / `distracted` / `precise`) — the same recording, re-shaped, no re-recording.

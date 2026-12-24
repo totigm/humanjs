@@ -24,6 +24,11 @@ export type AssertKind = 'visible' | 'text' | 'url';
 export interface StepPatch {
   /** Chosen selector (from the ranked candidates). */
   readonly target?: string;
+  /** Chosen endpoints of a drag (from their ranked candidates). */
+  readonly from?: string;
+  readonly to?: string;
+  /** Paths of the files an upload attaches, one for each that was recorded. */
+  readonly files?: readonly string[];
   /** Edited captured value (type / paste). */
   readonly inputValue?: string;
   /** Free-text annotation, emitted as a comment above the step. */

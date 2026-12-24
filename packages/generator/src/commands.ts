@@ -13,6 +13,7 @@ const MAX_VALUE = 100_000;
 /** Selectors, labels, variable names, URLs. */
 const MAX_TEXT = 4_000;
 const MAX_IDS = 10_000;
+const MAX_FILES = 200;
 
 const ASSERT_KINDS: readonly AssertKind[] = ['visible', 'text', 'url'];
 const EXPORT_FORMATS: readonly ExportFormat[] = ['spec', 'script', 'mp4', 'gif'];
@@ -31,18 +32,27 @@ function isOptionalText(value: unknown, limit = MAX_TEXT): value is string | und
   return value === undefined || isText(value, limit);
 }
 
+function isFileList(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= MAX_FILES && value.every((path) => isText(path));
+}
+
 function isOneOf<T extends string>(value: unknown, allowed: readonly T[]): value is T {
   return allowed.some((option) => option === value);
 }
 
 function parsePatch(value: unknown): StepPatch | null {
   if (!isRecord(value)) return null;
-  const { target, inputValue, label, secret } = value;
-  if (!isOptionalText(target) || !isOptionalText(label)) return null;
+  const { target, from, to, files, inputValue, label, secret } = value;
+  if (!isOptionalText(target) || !isOptionalText(from) || !isOptionalText(to)) return null;
+  if (!isOptionalText(label)) return null;
+  if (files !== undefined && !isFileList(files)) return null;
   if (!isOptionalText(inputValue, MAX_VALUE)) return null;
   if (secret !== null && !isOptionalText(secret)) return null;
   return {
     ...(target === undefined ? {} : { target }),
+    ...(from === undefined ? {} : { from }),
+    ...(to === undefined ? {} : { to }),
+    ...(files === undefined ? {} : { files }),
     ...(inputValue === undefined ? {} : { inputValue }),
     ...(label === undefined ? {} : { label }),
     ...(secret === undefined ? {} : { secret }),
