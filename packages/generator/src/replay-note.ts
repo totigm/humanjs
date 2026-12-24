@@ -28,6 +28,11 @@ export function replayNote(step: NotedStep): string | null {
   if (Array.isArray(unresolved) && unresolved.includes('files')) {
     return 'choose the file: a page never says where the one you picked is';
   }
+  const { modifiers } = step.params;
+  if (Array.isArray(modifiers) && modifiers.length > 0) {
+    const held = modifiers.map((name) => (name === 'Mod' ? 'Ctrl or Cmd' : name)).join(' and ');
+    return `done with ${held} held down, will not replay: human.${step.type}() holds no keys`;
+  }
   if (step.type === 'type' && typeof step.params.control === 'string') {
     return `will not replay: human.type() cannot set a ${step.params.control} field; use page.locator(...).fill() with this value`;
   }

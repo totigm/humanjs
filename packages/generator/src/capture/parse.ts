@@ -20,7 +20,7 @@ const MAX_LIST = 200;
 const MAX_CANDIDATES = 20;
 const MAX_KEY = 64;
 
-type ParamKind = 'selector' | 'selectors' | 'text' | 'texts' | 'axis' | 'control';
+type ParamKind = 'selector' | 'selectors' | 'text' | 'texts' | 'axis' | 'control' | 'modifiers';
 
 /** The values of the params that are one of a few words. */
 const WORDS: Readonly<Partial<Record<ParamKind, readonly string[]>>> = {
@@ -28,15 +28,18 @@ const WORDS: Readonly<Partial<Record<ParamKind, readonly string[]>>> = {
   control: ['date', 'time', 'datetime-local', 'month', 'week', 'color'],
 };
 
+const MODIFIERS = ['Mod', 'Shift', 'Alt'];
+
 /** Every action type the recorder emits, and the params it may carry. */
 const ACTIONS: Readonly<Record<string, Readonly<Record<string, ParamKind>>>> = {
-  click: { target: 'selector', candidates: 'selectors' },
+  click: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
+  doubleClick: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
   rightClick: { target: 'selector', candidates: 'selectors' },
   type: { target: 'selector', candidates: 'selectors', control: 'control' },
   paste: { target: 'selector', candidates: 'selectors' },
   clear: { target: 'selector', candidates: 'selectors' },
-  check: { target: 'selector', candidates: 'selectors' },
-  uncheck: { target: 'selector', candidates: 'selectors' },
+  check: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
+  uncheck: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
   selectOption: { target: 'selector', candidates: 'selectors', values: 'texts' },
   selectText: { target: 'selector', candidates: 'selectors', text: 'text' },
   press: { key: 'selector' },
@@ -60,6 +63,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseParam(value: unknown, kind: ParamKind): string | string[] | undefined {
   const words = WORDS[kind];
   if (words) return words.find((word) => word === value);
+  if (kind === 'modifiers') {
+    if (!Array.isArray(value)) return undefined;
+    const held = MODIFIERS.filter((name) => value.includes(name));
+    return held.length > 0 && held.length === value.length ? held : undefined;
+  }
   const limit = kind === 'text' ? MAX_VALUE : MAX_TEXT;
   if (kind === 'selectors' || kind === 'texts') {
     const longest = kind === 'selectors' ? MAX_CANDIDATES : MAX_LIST;
@@ -99,7 +107,7 @@ export function parseCapturedAction(value: unknown): CapturedAction | null {
   }
 
   const { inputValue, fieldValue, key } = value;
-  if (key !== undefined && (typeof key !== 'string' || key.length > MAX_KEY)) return null;
+  if (key !== undefined && (typeof key !== 'string' || !key || key.length > MAX_KEY)) return null;
   const action = {
     type: value.type,
     params: value.type === 'upload' ? asUpload(params) : params,
@@ -107,10 +115,12 @@ export function parseCapturedAction(value: unknown): CapturedAction | null {
   };
   const takesText = value.type === 'type' || value.type === 'paste';
   if (!takesText || inputValue === undefined) return action;
-  if (parseParam(inputValue, 'text') === undefined) return null;
+  if (typeof inputValue !== 'string') return null;
+  // Too long to keep, but it was typed: like a masked one, the step goes without.
+  if (inputValue.length > MAX_VALUE) return action;
   // What the field held is only as good to keep as the text that went in: a
   // masked step, which has no `inputValue`, never gets here.
-  if (fieldValue === undefined) return { ...action, inputValue: String(inputValue) };
-  if (parseParam(fieldValue, 'text') === undefined) return null;
-  return { ...action, inputValue: String(inputValue), fieldValue: String(fieldValue) };
+  if (fieldValue === undefined) return { ...action, inputValue };
+  if (typeof fieldValue !== 'string') return null;
+  return { ...action, inputValue, ...(fieldValue.length > MAX_VALUE ? {} : { fieldValue }) };
 }

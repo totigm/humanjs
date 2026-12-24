@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { MAX_VALUE } from '../protocol';
 import { parseCapturedAction } from './parse';
 import { NAV_INTENT, RETRACT } from './types';
 
@@ -19,6 +20,13 @@ describe('parseCapturedAction', () => {
       type: NAV_INTENT,
       params: {},
     });
+  });
+
+  it('keeps the keys that were held during a click, and only those', () => {
+    const click = (modifiers: unknown) =>
+      parseCapturedAction({ type: 'click', params: { target: '#a', modifiers } });
+    expect(click(['Mod', 'Shift'])?.params.modifiers).toEqual(['Mod', 'Shift']);
+    for (const other of [[], ['Hyper'], ['Mod', 'Mod'], 'Mod']) expect(click(other)).toBeNull();
   });
 
   it('keeps the key that ties the versions of a step together', () => {
@@ -76,6 +84,16 @@ describe('parseCapturedAction', () => {
     expect(parseCapturedAction({ ...typed, fieldValue: 7 })).toBeNull();
   });
 
+  it('keeps the step without its text when there is too much of it', () => {
+    const typed = { type: 'paste', params: { target: '#a' }, key: 'k1' };
+    const long = 'x'.repeat(MAX_VALUE + 1);
+    expect(parseCapturedAction({ ...typed, inputValue: long, fieldValue: long })).toEqual(typed);
+    expect(parseCapturedAction({ ...typed, inputValue: 'x', fieldValue: long })).toEqual({
+      ...typed,
+      inputValue: 'x',
+    });
+  });
+
   it('leaves it to the capture layer to say where an action happened', () => {
     const outside = { place: 'popup', url: 'https://example.com' };
     expect(parseCapturedAction({ type: 'click', params: { target: '#a' }, outside })).toEqual({
@@ -113,11 +131,11 @@ describe('parseCapturedAction', () => {
       { type: 'click', params: { target: 7 } },
       { type: 'click', params: { target: 'x'.repeat(5_000) } },
       { type: 'type', params: { target: '#a' }, inputValue: { length: 1 } },
-      { type: 'type', params: { target: '#a' }, inputValue: 'x'.repeat(100_001) },
       { type: 'selectOption', params: { target: '#a', values: Array(1_000).fill('x') } },
       { type: 'selectOption', params: { target: '#a', values: ['x'.repeat(5_000)] } },
       { type: 'click', params: { target: '#a', candidates: Array(50).fill('#a') } },
       { type: 'click', params: { target: '#a' }, key: 7 },
+      { type: 'click', params: { target: '#a' }, key: '' },
       { type: 'click', params: { target: '#a' }, key: 'x'.repeat(65) },
       { type: 'scroll', params: { target: 'to:1', axis: 'z' } },
       { type: 'type', params: { target: '#a', control: 'file' }, inputValue: 'x' },

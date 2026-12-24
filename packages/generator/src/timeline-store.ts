@@ -63,13 +63,17 @@ export class TimelineStore {
 
   /**
    * Add a captured action, or bring the step it is a new version of up to date.
-   * Returns false when it was not kept because the recording is full.
+   * Returns false when it was not kept, for want of room.
    */
   capture(action: CapturedAction): boolean {
     const { type, params, inputValue, fieldValue, key, outside } = action;
-    const existing = this.#steps.find((step) => step.id === this.#idByKey.get(key ?? ''));
+    const id = key === undefined ? undefined : this.#idByKey.get(key);
+    const existing = id === undefined ? undefined : this.#steps.find((step) => step.id === id);
     if (existing) {
-      this.#replace(existing, revise(existing, action));
+      const revised = revise(existing, action);
+      const growth = sizeOf(revised) - sizeOf(existing);
+      if (growth > 0 && this.#size + growth > MAX_SIZE) return false;
+      this.#replace(existing, revised);
       return true;
     }
     const added = this.append({

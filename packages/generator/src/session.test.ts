@@ -157,12 +157,20 @@ describe('Session', () => {
 
   it('stops at the step limit, says so, and goes on when there is room', async () => {
     await open();
-    for (let i = 0; i < MAX_STEPS + 5; i += 1) session.capture(click(`#s${i}`));
+    const typed = (inputValue: string) =>
+      session.capture({ type: 'type', params: { target: '#name' }, inputValue, key: 'name' });
+    typed('a');
+    for (let i = 1; i < MAX_STEPS + 5; i += 1) session.capture(click(`#s${i}`));
+    // A step that is there can go on changing. That is no news of the limit.
+    typed('ad');
+    typed('ada');
 
     const full = await dashboard.next('state', (state) => state.steps.length > 0);
     expect(full.steps).toHaveLength(MAX_STEPS);
     expect(full.recording).toBe('full');
-    expect(vi.mocked(console.warn).mock.calls.flat().join('\n')).toContain('The recording is full');
+    expect(full.steps[0]?.inputValue).toBe('ada');
+    const warnings = () => vi.mocked(console.warn).mock.calls.flat().join('\n');
+    expect(warnings().match(/The recording is full/g)).toHaveLength(1);
 
     dashboard.send({ type: 'delete', id: full.steps[0]?.id ?? '' });
     await dashboard.next('state', (state) => state.recording === 'live');

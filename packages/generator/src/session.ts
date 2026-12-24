@@ -79,15 +79,15 @@ export class Session {
       this.#stateChanged();
       return;
     }
-    const added = this.#store.capture(action);
-    if (added) this.#warnedFull = false;
+    if (!this.#store.full) this.#warnedFull = false;
+    const kept = this.#store.capture(action);
     if (this.#store.full && !this.#warnedFull) {
       this.#warnedFull = true;
       const steps = this.#store.list().length;
       console.warn(`  The recording is full, at ${steps} steps. New actions are not recorded.`);
       console.warn('  Delete steps in the dashboard to go on, or export what you have.');
     }
-    if (added) this.#stateChanged();
+    if (kept) this.#stateChanged();
   }
 
   /** What the browser is busy with. Dashboards offer to start something when it is null. */

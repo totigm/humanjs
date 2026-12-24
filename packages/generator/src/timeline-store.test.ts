@@ -184,6 +184,30 @@ describe('TimelineStore', () => {
     expect(store.list().map((s) => s.type)).toEqual(['click']);
   });
 
+  it('does not take two actions without a key for the same step', () => {
+    const store = new TimelineStore();
+    store.capture({ type: 'click', params: { target: '#a' } });
+    store.capture({ type: 'click', params: { target: '#b' } });
+    expect(store.list().map((s) => s.params.target)).toEqual(['#a', '#b']);
+  });
+
+  it('keeps a step as it was when there is no room for the new version', () => {
+    const store = new TimelineStore();
+    const typed = (key: string, inputValue: string) => ({
+      type: 'type',
+      params: { target: '#a' },
+      inputValue,
+      key,
+    });
+    store.capture(typed('k1', 'short'));
+    const long = 'x'.repeat(100_000);
+    for (let i = 0; !store.full; i += 1) store.capture(typed(`long-${i}`, long));
+
+    expect(store.capture(typed('k1', long))).toBe(false);
+    expect(store.list()[0]?.inputValue).toBe('short');
+    expect(store.capture(typed('k1', 'none'))).toBe(true);
+  });
+
   it('takes back a step the recorder retracts, and only that one', () => {
     const store = new TimelineStore();
     store.capture({ type: 'click', params: { target: '#a' }, key: 'k1' });
