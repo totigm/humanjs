@@ -33,6 +33,10 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `Locator from 'playwright'`
 - `MouseProfile from '@humanjs/core'`
 - `MouseTarget`
+- `MyBrowser`
+- `MyBrowserName`
+- `MyBrowserOptions`
+- `MyBrowserWindow`
 - `Page from 'playwright'`
 - `Personality from '@humanjs/core'`
 - `PersonalityConfig from '@humanjs/core'`
@@ -81,6 +85,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `careful from '@humanjs/core'`
 - `chromium from 'playwright'`
 - `computeReadingDwellMs from '@humanjs/core'`
+- `connectToMyBrowser`
 - `countWords from '@humanjs/core'`
 - `createHuman`
 - `createRng from '@humanjs/core'`
@@ -92,6 +97,8 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `generatePlaywrightTest`
 - `humanizePath from '@humanjs/core'`
 - `installMouseHelper`
+- `openInMyBrowser`
+- `parseMyBrowserName`
 - `parseTimeline`
 - `planScroll from '@humanjs/core'`
 - `planTypeKeystrokes from '@humanjs/core'`
@@ -113,7 +120,7 @@ Includes types that are not exported themselves and that an export mentions.
 
 ```ts
 import * as _humanjs_core from '@humanjs/core';
-import { BrowserContext, Locator, Page } from 'playwright';
+import { Browser, BrowserContext, Locator, Page } from 'playwright';
 import { HumanPlugin, Personality, PersonalityConfig, Point, Pointer, ReadKind, TargetShift } from '@humanjs/core';
 
 interface CaptureResult {
@@ -231,6 +238,28 @@ type KeyOrChord = KeyName | Lowercase<Letter> | `${KeyModifier}+${KeyName}` | `$
 type Letter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'N' | 'O' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'U' | 'V' | 'W' | 'X' | 'Y' | 'Z';
 
 type MouseTarget = Locator | string | Point;
+
+interface MyBrowser {
+    readonly name: string;
+    readonly browser: Browser;
+    openWindow(): Promise<MyBrowserWindow>;
+    disconnect(): Promise<void>;
+}
+
+type MyBrowserName = 'chrome' | 'chrome-beta' | 'chrome-dev' | 'chrome-canary' | 'edge' | 'brave' | 'arc' | 'dia' | 'vivaldi' | 'opera' | 'chromium';
+
+interface MyBrowserOptions {
+    readonly browser?: MyBrowserName;
+    readonly cdpUrl?: string;
+    readonly timeoutMs?: number;
+    readonly onWaiting?: (instruction: string) => void;
+    readonly cursor?: boolean | InstallMouseHelperOptions;
+}
+
+interface MyBrowserWindow {
+    readonly page: Page;
+    close(): Promise<void>;
+}
 
 interface PlaywrightTestOptions {
     readonly keepSleeps?: boolean;
@@ -404,6 +433,8 @@ interface ToVideoOptions {
 
 type UploadFiles = Parameters<Locator['setInputFiles']>[0];
 
+declare function connectToMyBrowser(options?: MyBrowserOptions): Promise<MyBrowser>;
+
 declare function createHuman(page: Page, options?: CreateHumanOptions): Promise<Human>;
 
 declare function describeTargetShifts(shifts: readonly TargetShift[]): string;
@@ -413,6 +444,12 @@ declare function generateHumanJS(timeline: Timeline, options?: HumanJSScriptOpti
 declare function generatePlaywrightTest(timeline: Timeline, options?: PlaywrightTestOptions): string;
 
 declare function installMouseHelper(target: BrowserContext | Page, options?: InstallMouseHelperOptions): Promise<void>;
+
+declare function openInMyBrowser(options?: MyBrowserOptions): Promise<MyBrowserWindow & {
+    readonly name: string;
+}>;
+
+declare function parseMyBrowserName(value: string): MyBrowserName;
 
 declare function parseTimeline(value: unknown): Timeline;
 

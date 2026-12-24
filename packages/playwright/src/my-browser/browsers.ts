@@ -13,13 +13,27 @@ interface ProfileFolders {
   readonly linux?: string;
 }
 
+/** A browser that HumanJS knows how to find. Each has an entry in the table below. */
+export type MyBrowserName =
+  | 'chrome'
+  | 'chrome-beta'
+  | 'chrome-dev'
+  | 'chrome-canary'
+  | 'edge'
+  | 'brave'
+  | 'arc'
+  | 'dia'
+  | 'vivaldi'
+  | 'opera'
+  | 'chromium';
+
 interface Browser {
-  readonly id: string;
+  readonly id: MyBrowserName;
   readonly name: string;
   readonly folders: ProfileFolders;
 }
 
-const BROWSERS = [
+const BROWSERS: readonly Browser[] = [
   {
     id: 'chrome',
     name: 'Google Chrome',
@@ -91,9 +105,7 @@ const BROWSERS = [
     name: 'Chromium',
     folders: { darwin: 'Chromium', win32: 'Chromium/User Data', linux: 'chromium' },
   },
-] as const satisfies readonly Browser[];
-
-export type MyBrowserName = (typeof BROWSERS)[number]['id'];
+];
 
 /** The system to look in. */
 export interface Machine {
@@ -105,9 +117,9 @@ export interface Machine {
 /** Every browser, in the order they are listed to people. */
 export const MY_BROWSER_NAMES: readonly MyBrowserName[] = BROWSERS.map((browser) => browser.id);
 
-function browserById(id: MyBrowserName): (typeof BROWSERS)[number] {
+function browserById(id: MyBrowserName): Browser {
   // Every MyBrowserName is the id of an entry.
-  return BROWSERS.find((browser) => browser.id === id) as (typeof BROWSERS)[number];
+  return BROWSERS.find((browser) => browser.id === id) as Browser;
 }
 
 /** What people call the browser. */
@@ -120,8 +132,7 @@ export function profileFolder(id: MyBrowserName, machine: Machine): string | nul
   const { platform, home, env } = machine;
   if (platform !== 'darwin' && platform !== 'win32' && platform !== 'linux') return null;
 
-  const folders: ProfileFolders = browserById(id).folders;
-  const folder = folders[platform];
+  const folder = browserById(id).folders[platform];
   if (folder === undefined) return null;
 
   if (platform === 'darwin') return join(home, 'Library', 'Application Support', folder);

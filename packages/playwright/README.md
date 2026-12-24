@@ -687,6 +687,72 @@ const quick = await createHuman(page, {
 
 The `cursorPosition` of a session is where it last left the cursor. Without it the first path of the new session starts from the top-left corner, and the cursor visibly jumps there.
 
+## Use the browser you already have open
+
+`openInMyBrowser()` opens a window in the browser you are using, with your logins and your extensions, and closes it at the end:
+
+```ts
+import { createHuman, openInMyBrowser } from '@humanjs/playwright';
+
+const { page, close } = await openInMyBrowser();
+const human = await createHuman(page);
+
+await human.goto('https://example.com');
+await close();
+```
+
+**What you do, the first time:** open `chrome://inspect/#remote-debugging` in your browser and tick the checkbox that lets programs connect to it. It stays ticked. **Every time something connects,** your browser asks for permission: choose Allow. HumanJS writes both steps to stderr when it is waiting for you, for up to two minutes each.
+
+> **Whoever connects can reach your whole profile**: every tab, every site you are signed in to. Your browser does not offer a smaller permission than that. HumanJS keeps to its own window, but the code you run on that page acts as you, so be wary of pages that try to manipulate an agent. Untick the checkbox when you do not need it.
+
+What to expect:
+
+- **Your own tabs are left alone.** They are not read, changed or closed, their dialogs wait for you, and the visible cursor is only in our window. Closing it also closes the tabs that were opened from it, and nothing else: a tab of yours that you moved there stays.
+- **The window opens in the profile you used last**, if you have several.
+- **The page belongs to a context that has all your tabs in it.** What you set on `page.context()`, such as a route or a dialog listener, applies to them as well, so set it on `page`. Do not use `page.clock` here: Playwright has one clock for the whole context.
+- **Answer the dialogs that are open before you connect.** Connecting waits for every tab, and one that shows a dialog does not answer. A dialog that opens in the moment it takes to connect, usually less than a second, is dismissed by Playwright.
+- **The page has the size of the window**, not a fixed viewport.
+
+It needs Chrome 144 or later, or a browser made from it, and Playwright 1.60 or later. Earlier versions of Playwright change your tabs when they connect, so they are refused.
+
+| Option | Default | |
+|---|---|---|
+| `browser` | the one that accepts connections, or the only one open | Which browser to use, by the names below. |
+| `cdpUrl` | | The address of a browser you started yourself with `--remote-debugging-port`. |
+| `timeoutMs` | `120_000` | How long to wait for the checkbox, and then again for permission. |
+| `onWaiting` | writes to stderr | Called with each thing you have to do, as text. |
+| `cursor` | `true` | As in `createHuman`. |
+
+| Browser | `browser` | |
+|---|---|---|
+| Google Chrome | `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary` | should work |
+| Microsoft Edge | `edge` | should work |
+| Brave | `brave` | should work |
+| Arc, on macOS | `arc` | should work |
+| Dia, on macOS | `dia` | should work |
+| Vivaldi | `vivaldi` | should work |
+| Opera | `opera` | should work |
+| Chromium | `chromium` | should work |
+
+"Should work" means that nobody has tried it by hand yet. Firefox and Safari do not offer this connection.
+
+To open several windows and be asked for permission once, keep the connection:
+
+```ts
+import { connectToMyBrowser, createHuman } from '@humanjs/playwright';
+
+const mine = await connectToMyBrowser({ browser: 'chrome' });
+
+const first = await mine.openWindow();
+const second = await mine.openWindow();
+const human = await createHuman(second.page);
+await human.goto('https://example.com');
+
+await mine.disconnect(); // closes both windows; your browser stays open
+```
+
+If you close one of the windows yourself, `mine.openWindow()` opens another.
+
 ## Using your own browser or a persistent profile
 
 `createHuman(page)` wraps **any** Playwright `Page` — so reusing a saved login, your installed Chrome, or an already-running browser is just a matter of how you create that page. HumanJS adds nothing special here; these are standard Playwright entry points, collected so you don't have to hunt for them.
@@ -717,6 +783,8 @@ const page = context.pages()[0] ?? (await context.newPage());
 
 const human = await createHuman(page, { personality: 'careful' });
 ```
+
+This takes the first tab that is there, and Playwright changes how every tab looks while it is connected. For a window of its own that leaves the others alone, pass the address to [`openInMyBrowser`](#use-the-browser-you-already-have-open) as `cdpUrl`.
 
 > **Heads up:** a persistent profile or a connected real browser carries whatever you're signed into. Driving it means the automation can act with those sessions' privileges — keep that in mind for anything sensitive, and be wary of pages that try to manipulate an agent into actions while logged in.
 
