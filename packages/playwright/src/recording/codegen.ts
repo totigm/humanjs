@@ -1,6 +1,6 @@
 import { type EmitContext, emitEvent, type GeneratedName, relativeUrl } from './actions';
 import type { Timeline, TimelineEvent } from './index';
-import { commentText, literal, quote } from './literals';
+import { asText, commentText, literal, quote } from './literals';
 import { asExtension, timelinePersonality, timelineSpeed } from './settings';
 
 /**
@@ -114,7 +114,9 @@ function sharedGotoOrigin(events: readonly TimelineEvent[]): string | undefined 
   for (const e of events) {
     if (e.type !== 'goto') continue;
     try {
-      const o = new URL(String(e.params.url ?? '')).origin;
+      const o = new URL(asText(e.params.url)).origin;
+      // What `file:` and `data:` addresses have instead of an origin.
+      if (o === 'null') return undefined;
       if (origin === undefined) origin = o;
       else if (origin !== o) return undefined;
     } catch {
@@ -136,7 +138,7 @@ function indentLines(block: string, pad: string): string {
 function stepLabel(event: TimelineEvent, index: number, baseOrigin?: string): string {
   switch (event.type) {
     case 'goto':
-      return `go to ${relativeUrl(String(event.params.url ?? ''), baseOrigin)}`;
+      return `go to ${relativeUrl(asText(event.params.url), baseOrigin)}`;
     case 'reload':
       return 'reload';
     case 'goBack':
@@ -219,7 +221,7 @@ export function generatePlaywrightTest(
     : `{ ${humanOptions} }`;
   return `${fixtureImport}
 ${rootImport([], used)}
-${used.has('fromEnv') ? `${FROM_ENV_HELPER}\n` : ''}test.use({ humanOptions: ${createHumanOptions(timeline, true)} });
+${used.has('fromEnv') ? `${FROM_ENV_HELPER}\n` : ''}test.use(${use});
 
 test(${quote(title)}, async (${args}) => {
 ${baseUrlNote}${body}

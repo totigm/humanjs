@@ -1,5 +1,6 @@
 import type { Point } from '@humanjs/core';
-import type { Locator, Page } from 'playwright';
+import type { ElementHandle, Locator, Page } from 'playwright';
+import type { FormTarget, SelectOptionValues, UploadFiles } from '../forms';
 import type { MouseTarget } from '../mouse';
 import type { ScrollTarget } from '../scroll';
 
@@ -61,6 +62,44 @@ export function describeTargets(
     }
   }
   return unresolved.length > 0 ? { ...params, unresolved } : params;
+}
+
+/**
+ * Like {@link describeTargets}, for an upload.
+ *
+ * Paths are kept. A file made in memory has only a name, and its contents do
+ * not belong in a timeline, so `files` is listed in `unresolved`: a file that
+ * happens to have that name is another file.
+ */
+export function describeUpload(
+  target: FormTarget,
+  files: UploadFiles,
+  page: Page,
+): Record<string, unknown> {
+  const { unresolved = [], ...params } = describeTargets({ target }, page);
+  const nameOf = (file: string | { readonly name: string }): string =>
+    typeof file === 'string' ? file : file.name;
+  const missing = [
+    ...(unresolved as string[]),
+    ...([files].flat().every((file) => typeof file === 'string') ? [] : ['files']),
+  ];
+  return {
+    ...params,
+    files: Array.isArray(files) ? files.map(nameOf) : nameOf(files as string),
+    ...(missing.length > 0 ? { unresolved: missing } : {}),
+  };
+}
+
+/** The options of a `selectOption`. One given as an element is described by its value. */
+export async function describeOptions(values: SelectOptionValues): Promise<unknown> {
+  const asData = async (option: unknown): Promise<unknown> => {
+    if (typeof option !== 'object' || option === null || !('evaluate' in option)) return option;
+    const element = option as ElementHandle<HTMLOptionElement>;
+    // An element that cannot be asked cannot be selected either. The action says so.
+    const value = await element.evaluate(({ value }) => value).catch(() => String(element));
+    return { value };
+  };
+  return Array.isArray(values) ? Promise.all(values.map(asData)) : asData(values);
 }
 
 /** Like {@link describeTargets}, for the target and options of a scroll. */

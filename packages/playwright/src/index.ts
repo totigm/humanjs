@@ -33,7 +33,12 @@ import {
 import { startCapture } from './recording/capture';
 import { readFieldValue } from './recording/field-value';
 import { describeSettings } from './recording/settings';
-import { describeScroll, describeTargets } from './recording/targets';
+import {
+  describeOptions,
+  describeScroll,
+  describeTargets,
+  describeUpload,
+} from './recording/targets';
 import { executeScroll, type ScrollOptions, type ScrollResult, type ScrollTarget } from './scroll';
 
 export type {
@@ -993,8 +998,9 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       });
     },
     async selectOption(target, values) {
+      const described = await describeOptions(values);
       return performAction(
-        { type: 'selectOption', params: { ...targetParams({ target }), values } },
+        { type: 'selectOption', params: { ...targetParams({ target }), values: described } },
         () => executeSelectOption(target, values, mouseCtx()),
       );
     },
@@ -1026,10 +1032,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     },
     async upload(target, files) {
       await performAction(
-        {
-          type: 'upload',
-          params: { ...targetParams({ target }), files: sanitizeUploadFiles(files) },
-        },
+        { type: 'upload', params: describeUpload(target, files, page) },
         async () => {
           await executeUpload(target, files, mouseCtx());
         },
@@ -1227,21 +1230,6 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       return page.pdf(opts);
     },
   };
-}
-
-/**
- * JSON-safe projection of upload files for the timeline / plugin params.
- * Paths pass through; in-memory `{ name, mimeType, buffer }` payloads collapse
- * to their `name` so a Buffer never bloats (or breaks) the serialized timeline.
- */
-function sanitizeUploadFiles(files: UploadFiles): string | string[] {
-  const one = (f: unknown): string =>
-    typeof f === 'string'
-      ? f
-      : f && typeof f === 'object' && 'name' in f
-        ? String((f as { name: unknown }).name)
-        : 'file';
-  return Array.isArray(files) ? files.map(one) : one(files);
 }
 
 /** `options` without the ones nobody set, so that a timeline holds only what was asked for. */

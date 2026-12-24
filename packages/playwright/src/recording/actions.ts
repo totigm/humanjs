@@ -2,7 +2,7 @@ import { type KnownActionType, sleep } from '@humanjs/core';
 import type { Page } from 'playwright';
 import type { Human, KeyOrChord, SelectOptionValues } from '../index';
 import type { TimelineEvent } from './index';
-import { commentText, literal, quote } from './literals';
+import { asText, commentText, literal, quote } from './literals';
 import { resolveMouseTarget, resolveScrollTarget } from './targets';
 
 /**
@@ -475,9 +475,13 @@ export function problemWith(event: TimelineEvent): string | null {
   const { unresolved } = event.params;
   if (!Array.isArray(unresolved) || unresolved.length === 0) return null;
   const described = unresolved
-    .map((name) => `${name} (${String(event.params[name])})`)
+    .map(asText)
+    .map((name) => `${name} (${asText(event.params[name])})`)
     .join(' and ');
-  return `no selector was recorded for its ${described}. Write one into the timeline and remove "unresolved"`;
+  // Every other param that can be missing is a selector. A page is never told
+  // where the files it was given are.
+  const missing = unresolved.every((name) => name === 'files') ? 'path' : 'selector';
+  return `no ${missing} was recorded for its ${described}. Write one into the timeline and remove "unresolved"`;
 }
 
 /** An event as source code, or as a comment when it cannot be written as a call. */

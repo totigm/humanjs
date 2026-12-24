@@ -48,7 +48,7 @@ export function parseTimeline(value: unknown): Timeline {
   const personality = timelinePersonality(recorded);
 
   return {
-    ...file,
+    ...rest,
     version: VERSION,
     name: typeof file.name === 'string' ? file.name : undefined,
     ...recorded,
@@ -102,6 +102,12 @@ function parseEvent(value: unknown, index: number): TimelineEvent {
 
   const problem = definition.problem(params);
   if (problem !== null) return fail(problem);
+  const { label: title, unresolved } = params as Readonly<Record<string, unknown>>;
+  if (title !== undefined && typeof title !== 'string')
+    return fail('params.label must be a string');
+  if (unresolved !== undefined && !isNames(unresolved)) {
+    return fail('params.unresolved must be a list of param names');
+  }
   if (!Number.isFinite(tMs) || !Number.isFinite(durationMs)) {
     return fail('tMs and durationMs must be numbers');
   }

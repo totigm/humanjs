@@ -109,9 +109,25 @@ export async function confineUploads(
     ...timeline,
     events: timeline.events.map((event) => {
       if (!isUpload(event)) return event;
-      const files = event.params.files as string | string[];
+      const {
+        files,
+        unresolved = [],
+        ...params
+      } = event.params as {
+        readonly files: string | string[];
+        readonly unresolved?: readonly string[];
+      };
       const located = Array.isArray(files) ? files.map(locate) : locate(files);
-      return { ...event, params: { ...event.params, files: located } };
+      // The folder answers for a file whose path the recording never had.
+      const missing = unresolved.filter((name) => name !== 'files');
+      return {
+        ...event,
+        params: {
+          ...params,
+          files: located,
+          ...(missing.length > 0 ? { unresolved: missing } : {}),
+        },
+      };
     }),
   };
 }

@@ -26,6 +26,12 @@ export function literal(value: unknown): string {
   return String(value);
 }
 
+/** Any value a JSON file can hold, as text. `String()` throws on an object like `{"toString": 1}`. */
+export function asText(value: unknown): string {
+  if (Array.isArray(value)) return value.map(asText).join(', ');
+  return typeof value === 'object' && value !== null ? JSON.stringify(value) : String(value ?? '');
+}
+
 /**
  * Text made safe to sit in a `//` comment: one line, bounded length.
  *
@@ -35,7 +41,7 @@ export function literal(value: unknown): string {
  * U+2028 / U+2029, which JavaScript also treats as line terminators.
  */
 export function commentText(value: unknown): string {
-  return String(value ?? '')
+  return asText(value)
     .replace(/[\p{Cc}\u2028\u2029]+/gu, ' ')
     .trim()
     .slice(0, 200);

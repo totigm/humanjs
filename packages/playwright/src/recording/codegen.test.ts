@@ -321,6 +321,13 @@ describe('generatePlaywrightTest', () => {
     expect(out).toContain("await human.goto('https://app.example.com:443/login');");
   });
 
+  it('keeps the address of a file, which has no origin to share', () => {
+    const events = [ev('goto', { url: 'file:///tmp/a.html' })];
+    const out = generatePlaywrightTest(timeline(events), { baseUrl: true });
+    expect(out).toContain("human.goto('file:///tmp/a.html')");
+    expect(out).not.toContain('baseURL');
+  });
+
   it('keeps absolute gotos when origins differ even with baseUrl', () => {
     const out = generatePlaywrightTest(
       timeline([

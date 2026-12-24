@@ -129,6 +129,12 @@ const VARIANTS: Readonly<Record<string, Act>> = {
   'a read that scrolls first': (human) =>
     human.read('#below', { scrollIntoView: true, withMotion: false }),
   'several options': (human) => human.selectOption('#many', ['a', 'c']),
+  'an option given as an element': async (human, page) => {
+    await human.selectOption('#size', await page.$('#size option:last-child'));
+  },
+  'several options given as elements': async (human, page) => {
+    await human.selectOption('#many', await page.$$('#many option:not(:first-child)'));
+  },
   'a very small coordinate': (human) => human.move({ x: 200, y: 1e-7 }),
   'a click on a Locator': (human, page) => human.click(page.getByRole('button', { name: 'Go' })),
   'a drag between Locators': (human, page) =>
@@ -209,6 +215,17 @@ describe('record, save, load, replay (integration)', () => {
       await expectSameEnding(act, 'instant');
     });
   }
+
+  it('an upload from memory asks for a file instead of attaching one of the same name', async () => {
+    const [name, mimeType, buffer] = [join(files, 'a.txt'), 'text/plain', Buffer.from('mine')];
+    const { timeline, replayed } = await roundTrip(
+      (human) => human.upload('#file', { name, mimeType, buffer }),
+      { speed: 'instant' },
+    );
+    expect(timeline.events[0]?.params).toMatchObject({ files: name, unresolved: ['files'] });
+    expect(replayed.result).toMatchObject({ status: 'fail', failedIndex: 0 });
+    expect(replayed.result.steps[0]?.error).toContain('no path was recorded for its files');
+  });
 
   it('assert holds or fails by itself', async () => {
     const check = (params: Record<string, unknown>) =>

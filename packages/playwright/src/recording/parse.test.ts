@@ -72,6 +72,12 @@ describe('parseTimeline', () => {
     expect(parsed.personalityProfile?.mouse).toEqual({ ...mouse, curvature: 0.9, clickSpread });
   });
 
+  it('reads a speed that is not one as the default', () => {
+    for (const speed of ['warp', 3, { toString: 1 }, null]) {
+      expect(parseTimeline({ speed, events: [click] }).speed).toBe('human');
+    }
+  });
+
   it('says when a file comes from a newer version', () => {
     expect(() => parseTimeline({ version: 2, events: [click] })).toThrow(
       /timeline version 2 is newer than this package reads.*update @humanjs\/playwright/,

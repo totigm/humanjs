@@ -98,6 +98,21 @@ describe('confineUploads', () => {
     expect(await filesOf(upload('alias.pdf'), uploads)).toBe(join(uploads, 'cv.pdf'));
   });
 
+  it('settles a file that was recorded without a path, and nothing else', async () => {
+    const unresolved = (names: string[]) => ({
+      params: { target: '#file', files: 'cv.pdf', unresolved: names },
+    });
+    const confined = async (names: string[]) =>
+      (await confineUploads(upload('', unresolved(names)), uploads, 'flow.json')).events[1]?.params;
+    const files = join(uploads, 'cv.pdf');
+    expect(await confined(['files'])).toEqual({ target: '#file', files });
+    expect(await confined(['target', 'files'])).toEqual({
+      target: '#file',
+      files,
+      unresolved: ['target'],
+    });
+  });
+
   it('attaches nothing from outside the folder', async () => {
     const names = ['../outside.txt', join(folder, 'outside.txt'), 'link.txt', '..', '.', '', 'x/'];
     for (const name of names) {

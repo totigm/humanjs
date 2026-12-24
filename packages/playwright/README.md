@@ -476,7 +476,7 @@ await human.record({ captureInputs: false }, fn);
 
 > Captured input values land in the timeline JSON and any exported code — treat those artifacts with the same care as the values themselves. So do the URLs you pass to `goto`, whole: a user and password in one (`https://user:password@…`) or a token in its query are written down with it. Set `httpCredentials` on the browser context instead.
 
-Three limits, by design: a raw `point(x, y)` has no selector, so it is emitted verbatim with a flag comment; reads driven by word-count or raw text emit a note instead of code; and a `Locator` made from an iframe's `Frame` object (`frame.getByRole(…)`) has no selector that works from the page, so its step is marked `unresolved`, fails when replayed and is exported as a comment. `page.frameLocator(…)` has one, and works.
+Four limits, by design: a raw `point(x, y)` has no selector, so it is emitted verbatim with a flag comment; reads driven by word-count or raw text emit a note instead of code; a `Locator` made from an iframe's `Frame` object (`frame.getByRole(…)`) has no selector that works from the page, so its step is marked `unresolved`, fails when replayed and is exported as a comment. `page.frameLocator(…)` has one, and works. An upload made in memory (`{ name, mimeType, buffer }`) is marked the same way, because the timeline has its name and not its contents.
 
 **Quality presets** trade off file size, encoding time, and visual fidelity. Defaults to `'high'`:
 
