@@ -52,8 +52,9 @@ export function useGenerator(): Generator {
   const socketRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
-    const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    const socket = new WebSocket(scheme + location.host);
+    // The CLI puts this run's token in the fragment of the link it opens.
+    const token = location.hash.slice(1);
+    const socket = new WebSocket(`ws://${location.host}/?token=${token}`);
     socketRef.current = socket;
     socket.onopen = () => setConnected(true);
     socket.onclose = () => setConnected(false);

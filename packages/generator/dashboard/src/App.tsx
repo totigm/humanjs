@@ -261,7 +261,11 @@ export function App() {
         <h1>
           <span className="accent">HumanJS</span> Generator
         </h1>
-        <p className="muted">{connected ? 'Waiting for the session…' : 'Connecting…'}</p>
+        <p className="muted">
+          {connected
+            ? 'Waiting for the session…'
+            : 'Not connected. Open this dashboard with the link the generator printed in your terminal.'}
+        </p>
       </main>
     );
   }
