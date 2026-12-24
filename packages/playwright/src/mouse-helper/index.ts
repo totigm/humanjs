@@ -208,13 +208,36 @@ function installScript(config: HelperConfig) {
       'transition: transform 110ms ease-out, opacity 0.18s ease-out',
       'will-change: transform',
     ].join('; ');
-    const haloRadius = Math.round(config.size * 0.6);
-    cursor.innerHTML = `
-      <svg width="${config.size}" height="${config.size + 4}" viewBox="0 0 22 24" style="overflow: visible;">
-        <circle cx="0" cy="0" r="${haloRadius}" fill="${config.color}" opacity="${config.haloOpacity}" />
-        <path d="${config.path}" fill="${config.color}" stroke="${config.stroke}" stroke-width="0.7" stroke-linejoin="round" />
-      </svg>
-    `;
+    // Built one element at a time, and styled and animated from here, because
+    // a page can forbid the shorter ways: `innerHTML` with Trusted Types, and
+    // `style` attributes and `<style>` elements with its content security
+    // policy.
+    const draw = (parent: Element, name: string, attributes: Record<string, string | number>) => {
+      const shape = document.createElementNS('http://www.w3.org/2000/svg', name);
+      for (const [key, value] of Object.entries(attributes)) shape.setAttribute(key, `${value}`);
+      parent.appendChild(shape);
+      return shape;
+    };
+    const svg = draw(cursor, 'svg', {
+      width: config.size,
+      height: config.size + 4,
+      viewBox: '0 0 22 24',
+    });
+    svg.style.overflow = 'visible';
+    draw(svg, 'circle', {
+      cx: 0,
+      cy: 0,
+      r: Math.round(config.size * 0.6),
+      fill: config.color,
+      opacity: config.haloOpacity,
+    });
+    draw(svg, 'path', {
+      d: config.path,
+      fill: config.color,
+      stroke: config.stroke,
+      'stroke-width': 0.7,
+      'stroke-linejoin': 'round',
+    });
     document.body.appendChild(cursor);
 
     // The finger's contact point. Sized off the cursor (about a fingertip at
@@ -284,17 +307,17 @@ function installScript(config: HelperConfig) {
         `border: 1.5px solid ${config.color}`,
         'pointer-events: none',
         'z-index: 2147483646',
-        'animation: humanjs-ripple 0.45s ease-out forwards',
       ].join('; ');
       document.body.appendChild(el);
+      el.animate(
+        [
+          { transform: 'translate(-50%, -50%) scale(0.4)', opacity: 0.9 },
+          { transform: 'translate(-50%, -50%) scale(2)', opacity: 0 },
+        ],
+        { id: 'humanjs-ripple', duration: 450, easing: 'ease-out', fill: 'forwards' },
+      );
       window.setTimeout(() => el.remove(), 500);
     };
-    if (config.showClicks) {
-      const styleEl = document.createElement('style');
-      styleEl.textContent =
-        '@keyframes humanjs-ripple { 0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0.9; } 100% { transform: translate(-50%, -50%) scale(2); opacity: 0; } }';
-      document.head.appendChild(styleEl);
-    }
 
     // After a touch the browser replays it as mouse events (`mousemove`,
     // `mousedown`, `mouseup`) for pages that only listen for a mouse. Those
