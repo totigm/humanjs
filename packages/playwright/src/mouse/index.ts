@@ -11,6 +11,7 @@ import type { Speed } from '../index';
 import { walkMouseAlongPath } from '../internal/mouse-walk';
 import { computeDwellTime, sleep, speedModeFactor } from '../internal/timing';
 import { executeScroll } from '../scroll';
+import { type Aim, type BoundingBox, inspectSpot, LOOK_TIMEOUT_MS } from './spot';
 
 /** Runtime dependencies for a humanized mouse action. */
 export interface MouseContext {
@@ -132,18 +133,12 @@ export async function executeClick(
       ctx.setMousePosition(target);
       return { target };
     }
-    // Playwright's `locator.click()` auto-scrolls the element into view as
-    // part of its actionability checks, so we don't need a manual scroll
-    // here. Read the box BEFORE the click — the click may navigate away or
-    // remove the element, after which `boundingBox()` returns null.
     const locator = toLocator(target, ctx);
-    const box = await locator.boundingBox();
+    const landing = await locateInstantClick(locator);
     await locator.click(clickOpts);
-    const center = box
-      ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
-      : ctx.getMousePosition();
-    ctx.setMousePosition(center);
-    return { target: center };
+    const landed = landing ?? ctx.getMousePosition();
+    ctx.setMousePosition(landed);
+    return { target: landed };
   }
 
   // Resolve to a point (+ box for element targets, null for raw Points).
@@ -174,9 +169,16 @@ export async function executeClick(
     await ctx.page.mouse.click(targetPoint.x, targetPoint.y, clickOpts);
   } else {
     const locator = toLocator(target, ctx);
-    const aim = await followTarget(locator, { box, point: aimedPoint }, ctx);
-    targetPoint = aim.point;
-    await locator.click({ ...clickOpts, position: await positionWithin(locator, aim) });
+    const rested = await restOn(
+      locator,
+      await followTarget(locator, { box, point: aimedPoint }, ctx),
+      ctx,
+    );
+    await locator.click({ ...clickOpts, position: rested.position });
+    // Playwright scrolls to get a target out from under something. The click
+    // may also have changed the page, but where the element is now is closer
+    // to the truth than where it was before the scroll.
+    targetPoint = rested.isCovered ? await catchUp(locator, rested, ctx) : rested.point;
   }
 
   // Post-action dwell — a beat after the click before the next action.
@@ -223,18 +225,17 @@ export async function executeHover(
     // briefly, and without insisting: a hover can make its own target go
     // away, and that must not turn a hover that worked into a timeout.
     await locator.hover();
-    const box = await locator.boundingBox({ timeout: 1000 }).catch(() => null);
+    const box = await measure(locator);
     const center = box
-      ? { x: box.x + box.width / 2, y: box.y + box.height / 2 }
+      ? (await ontoElement(locator, { box, point: centerOf(box) })).point
       : ctx.getMousePosition();
     ctx.setMousePosition(center);
     return { target: center };
   }
 
   const arrived = await approach(target, ctx, { waitForVisible: true });
-  const aim = await followTarget(locator, arrived, ctx);
-  await locator.hover({ position: await positionWithin(locator, aim) });
-  return { target: aim.point };
+  const hovered = await hoverSpot(locator, await followTarget(locator, arrived, ctx), ctx);
+  return { target: hovered.point };
 }
 
 /**
@@ -268,7 +269,7 @@ async function approach(
   options: { readonly waitForVisible: boolean },
 ): Promise<Aim> {
   const box = await readBoxWithAutoScroll(target, ctx, 'hover', options);
-  const point = pickClickPoint(box, ctx.rng, ctx.personality.mouse.clickSpread);
+  const { point } = await pickAim(toLocator(target, ctx), box, ctx);
   await walkBezierTo(point, ctx);
   ctx.setMousePosition(point);
 
@@ -289,14 +290,15 @@ async function approach(
 /**
  * Executes a humanized drag from one location to another.
  *
- *  0. **Curve-aware viewport check** (element×element drags only): the
- *     drag's main walk uses a Bezier curve whose perpendicular extent
- *     can reach `distance × curvature`. If that worst-case path would
- *     extrude past a viewport edge with the mouse button held, Chrome
- *     engages native edge-scroll-during-drag and walks the page wildly.
- *     We pre-scroll just enough plus a small margin so the worst-case
- *     curve fits. Skipped for raw-`Point` endpoints because scrolling
- *     would shift the element relative to the caller's explicit point.
+ *  0. **Both ends on screen.** `from` is scrolled to if needed. Then, if `to`
+ *     is off screen but close enough to fit next to it, one scroll shows both.
+ *     The same step makes room for the drag's own path (element×element drags
+ *     only): it is a Bezier curve whose perpendicular extent can reach
+ *     `distance × curvature`, and if that worst case would extrude past a
+ *     viewport edge with the mouse button held, Chrome engages native
+ *     edge-scroll-during-drag and walks the page wildly. Making room is
+ *     skipped for raw-`Point` endpoints because scrolling would shift the
+ *     element relative to the caller's explicit point.
  *  1. Optionally near-miss the grab — with probability
  *     `personality.mouse.misclickProbability`, the cursor first walks to a
  *     point just outside the `from` target (or near it, for raw-Point
@@ -312,7 +314,9 @@ async function approach(
  *     under the cursor is the element being dragged, so a "does the drop
  *     target receive events here" check fails on exactly the interfaces
  *     drag exists for. The drop point is only re-measured once, right
- *     after the press, to pick up a reflow that happened on the way in.
+ *     after the press, to pick up a reflow that happened on the way in, and
+ *     scrolled to, button held, when the two are too far apart to be on
+ *     screen together ({@link findDropTarget}).
  *  4. Optionally near-miss the drop — independent probability roll, same
  *     visual-only shape: cursor walks to a near-miss point with the
  *     button still held, dwells, then continues to the real drop point.
@@ -328,6 +332,8 @@ async function approach(
  * isn't a DOM element. The grab and drop endpoints roll for misclick
  * independently, so a single drag may near-miss either, both, or neither.
  *
+ * Whatever goes wrong after the press, the button does not stay down.
+ *
  * In `speed: 'instant'`, dispatches a single `mouse.down → move → up`
  * sequence at the resolved endpoints without humanized motion.
  */
@@ -336,151 +342,209 @@ export async function executeDrag(
   to: MouseTarget,
   ctx: MouseContext,
 ): Promise<DragResult> {
-  // Resolve `from` first, scrolling if needed. Then resolve `to` — if the
-  // destination is also off-viewport, this triggers a second scroll. That's
-  // the right shape for cross-viewport drags: a real user scrolls to grab,
-  // then scrolls again to drop, rather than dragging through invisible space.
+  const isInstant = ctx.speed === 'instant';
+  const viewport = ctx.page.viewportSize();
+
+  // What to grab comes first, scrolling to it if needed.
   //
-  // We bracket the resolves with `scrollY` reads to detect any auto-scroll
-  // that happened for an element-bound endpoint, then shift raw `Point`
-  // endpoints by the same delta. That preserves the *visual relationship*
+  // We bracket that with `scrollY` reads to detect the scroll, then shift a
+  // raw `to` by the same delta. That preserves the *visual relationship*
   // a raw Point has to the view at the time of call — callers typically
   // compute raw Points from element positions they see right now, so when
   // the page scrolls during resolution, the Point should follow. Otherwise
   // a horizontal slider drag ('#thumb' → { x, y }) silently becomes
   // diagonal as soon as the thumb auto-scrolls and the raw Point stays put.
-  //
-  // `let` because both endpoints may shift during the curve-aware check
-  // below.
-  const scrollYBeforeResolve = await readScrollY(ctx.page);
+  const scrollYBeforeGrab = await readScrollY(ctx.page);
   let { point: fromPoint, box: fromBox } = await resolveTargetPointAndBox(from, ctx, 'drag');
-  let { point: toPoint, box: toBox } = await resolveTargetPointAndBox(to, ctx, 'drag');
-  const resolveScrollDelta = (await readScrollY(ctx.page)) - scrollYBeforeResolve;
-  if (resolveScrollDelta !== 0) {
-    if (isPoint(from)) fromPoint = { x: fromPoint.x, y: fromPoint.y - resolveScrollDelta };
-    if (isPoint(to)) toPoint = { x: toPoint.x, y: toPoint.y - resolveScrollDelta };
+  let toPoint: Point;
+  let toBox: BoundingBox | null = null;
+  if (isPoint(to)) {
+    const scrolled = (await readScrollY(ctx.page)) - scrollYBeforeGrab;
+    toPoint = scrolled === 0 ? to : { x: to.x, y: to.y - scrolled };
+  } else {
+    // Measured, not scrolled to: that could take `from` off screen again.
+    ({ point: toPoint, box: toBox } = await aimAt(to, ctx, 'drag'));
   }
 
-  if (ctx.speed === 'instant') {
-    if (isPoint(from) || !fromBox) {
-      await ctx.page.mouse.move(fromPoint.x, fromPoint.y);
-    } else {
-      // Same move, through the locator, so the grab is actionability-checked
-      // exactly as it is in the humanized path below.
-      const locator = toLocator(from, ctx);
-      await locator.hover({
-        position: await positionWithin(locator, { box: fromBox, point: fromPoint }),
-      });
-    }
-    await ctx.page.mouse.down();
-    await ctx.page.mouse.move(toPoint.x, toPoint.y);
-    await ctx.page.mouse.up();
-    ctx.setMousePosition(toPoint);
-    return { from: fromPoint, to: toPoint };
-  }
-
-  // 0. Curve-aware viewport headroom. Both endpoints might be individually
-  // in-viewport (so per-endpoint auto-scroll didn't fire), yet the Bezier
-  // curve between them — control points perpendicular-offset by up to
-  // `distance × curvature` — can extrude outside the viewport while the
-  // mouse button is held. When that happens Chrome engages its native
-  // edge-scroll-during-drag behavior and walks the page wildly.
-  //
-  // Pre-scroll just enough plus a small margin so the worst-case curve
-  // fits. Only applies when both endpoints are element-bound: a page
-  // scroll moves both together and preserves their relative geometry.
-  // For mixed endpoints, the resolve-time scroll above already shifted
-  // any raw Point by the auto-scroll delta — if a curve still wouldn't
-  // fit after that, scrolling more would chase its own tail (each scroll
-  // shifts the raw Point but lengthens the drag), so we don't.
-  if (fromBox && toBox) {
-    const scrollDelta = computeCurveScrollDelta(
-      fromPoint,
-      toPoint,
-      ctx.page.viewportSize(),
-      ctx.personality.mouse.curvature,
+  // 0. Both ends on screen, with headroom for the curve between them.
+  if (viewport && toBox && !isPoint(to)) {
+    const scrollDelta = computeDragScrollDelta(
+      { point: fromPoint, box: fromBox },
+      { point: toPoint, box: toBox },
+      viewport,
+      isInstant ? null : ctx.personality.mouse.curvature,
     );
     if (scrollDelta !== 0) {
+      const scrollYBefore = await readScrollY(ctx.page);
       await executeScroll({ by: scrollDelta }, ctx, {});
-      const refreshedFrom = await resolveTargetPointAndBox(from, ctx, 'drag');
-      fromPoint = refreshedFrom.point;
-      fromBox = refreshedFrom.box;
-      const refreshedTo = await resolveTargetPointAndBox(to, ctx, 'drag');
-      toPoint = refreshedTo.point;
-      toBox = refreshedTo.box;
+      if (isPoint(from)) {
+        const scrolled = (await readScrollY(ctx.page)) - scrollYBefore;
+        fromPoint = { x: fromPoint.x, y: fromPoint.y - scrolled };
+      } else {
+        ({ point: fromPoint, box: fromBox } = await aimAt(from, ctx, 'drag'));
+      }
+      ({ point: toPoint, box: toBox } = await aimAt(to, ctx, 'drag'));
     }
   }
 
-  // 1. Maybe near-miss the grab. Same shape as click's misclick beat;
-  // `from` commits an action (mousedown), so the misclick principle applies.
-  await maybeMisclickBeat(ctx, fromBox, fromPoint);
+  if (!isInstant) {
+    // 1. Maybe near-miss the grab. Same shape as click's misclick beat;
+    // `from` commits an action (mousedown), so the misclick principle applies.
+    await maybeMisclickBeat(ctx, fromBox, fromPoint);
 
-  // 2. Move to the start of the drag.
-  await walkBezierTo(fromPoint, ctx);
-  ctx.setMousePosition(fromPoint);
+    // 2. Move to the start of the drag.
+    await walkBezierTo(fromPoint, ctx);
+    ctx.setMousePosition(fromPoint);
 
-  // 3. Press down. Beat between settling on the source and starting to drag
-  // — real users don't grab the same frame they arrive.
-  const preDragMs = computeDwellTime(
-    ctx.personality.dwell.preClickMs,
-    ctx.personality.dwell.preClickJitter,
-    ctx.personality,
-    ctx.speed,
-    ctx.rng,
-  );
-  if (preDragMs > 0) await sleep(preDragMs);
+    // Beat between settling on the source and starting to drag — real users
+    // don't grab the same frame they arrive.
+    const preDragMs = computeDwellTime(
+      ctx.personality.dwell.preClickMs,
+      ctx.personality.dwell.preClickJitter,
+      ctx.personality,
+      ctx.speed,
+      ctx.rng,
+    );
+    if (preDragMs > 0) await sleep(preDragMs);
+  }
 
+  // 3. Press down.
   if (!isPoint(from) && fromBox) {
     const locator = toLocator(from, ctx);
-    const aim = await followTarget(locator, { box: fromBox, point: fromPoint }, ctx);
-    fromPoint = aim.point;
-    fromBox = aim.box;
-    await locator.hover({ position: await positionWithin(locator, aim) });
+    const aim = { box: fromBox, point: fromPoint };
+    const grabbed = await hoverSpot(
+      locator,
+      isInstant ? aim : await followTarget(locator, aim, ctx),
+      ctx,
+    );
+    fromPoint = grabbed.point;
+  } else if (isInstant) {
+    await ctx.page.mouse.move(fromPoint.x, fromPoint.y);
+    ctx.setMousePosition(fromPoint);
   }
   await ctx.page.mouse.down();
 
-  // The approach is over and nothing has been dragged yet, so this is the
-  // one moment the drop target can be re-measured without mistaking the
-  // drag's own reflow (a sortable list making room) for the page moving.
-  if (!isPoint(to) && toBox) {
-    const refreshed = await remeasure(toLocator(to, ctx), { box: toBox, point: toPoint }, ctx);
-    if (refreshed) {
-      toPoint = refreshed.point;
-      toBox = refreshed.box;
+  try {
+    if (!isPoint(to) && toBox) {
+      const drop = await findDropTarget(to, { box: toBox, point: toPoint }, ctx);
+      toPoint = drop.point;
+      toBox = drop.box;
     }
+
+    if (isInstant) {
+      await ctx.page.mouse.move(toPoint.x, toPoint.y);
+    } else {
+      // 4. Maybe near-miss the drop. Independent roll from the grab — a drag
+      // may near-miss the grab, the drop, both, or neither. Same visual-only
+      // safety: the cursor wanders near `to` and dwells, but mouseup only
+      // fires once the cursor has walked to the real drop point in step 5.
+      // Dragover events fire on neighbors during the detour, but they were
+      // already firing along the natural drag path — the misclick adds a
+      // small extra loop, which is exactly what an exploratory drop attempt
+      // looks like in real human use.
+      await maybeMisclickBeat(ctx, toBox, toPoint);
+
+      // 5. Walk to the destination with the button still held. `walkBezierTo`
+      // generates a fresh humanized path from the cursor's current position
+      // (which may be the misclick point from step 4, or `fromPoint` if no
+      // misclick fired) to `toPoint`.
+      await walkBezierTo(toPoint, ctx);
+    }
+  } catch (error) {
+    await letGo(ctx);
+    throw error;
   }
-
-  // 4. Maybe near-miss the drop. Independent roll from the grab — a drag
-  // may near-miss the grab, the drop, both, or neither. Same visual-only
-  // safety: the cursor wanders near `to` and dwells, but mouseup only
-  // fires once the cursor has walked to the real drop point in step 5.
-  // Dragover events fire on neighbors during the detour, but they were
-  // already firing along the natural drag path — the misclick adds a
-  // small extra loop, which is exactly what an exploratory drop attempt
-  // looks like in real human use.
-  await maybeMisclickBeat(ctx, toBox, toPoint);
-
-  // 5. Walk to the destination with the button still held. `walkBezierTo`
-  // generates a fresh humanized path from the cursor's current position
-  // (which may be the misclick point from step 4, or `fromPoint` if no
-  // misclick fired) to `toPoint`.
-  await walkBezierTo(toPoint, ctx);
 
   // 6. Release. Post-action dwell so the next action doesn't fire in the
   // same frame as the drop.
   await ctx.page.mouse.up();
   ctx.setMousePosition(toPoint);
 
-  const postActionMs = computeDwellTime(
-    ctx.personality.dwell.postActionMs,
-    ctx.personality.dwell.postActionJitter,
-    ctx.personality,
-    ctx.speed,
-    ctx.rng,
-  );
-  if (postActionMs > 0) await sleep(postActionMs);
+  if (!isInstant) {
+    const postActionMs = computeDwellTime(
+      ctx.personality.dwell.postActionMs,
+      ctx.personality.dwell.postActionJitter,
+      ctx.personality,
+      ctx.speed,
+      ctx.rng,
+    );
+    if (postActionMs > 0) await sleep(postActionMs);
+  }
 
   return { from: fromPoint, to: toPoint };
+}
+
+/**
+ * Where to drop, now that the button is down and nothing has been dragged yet.
+ * This is the one moment the target can be measured again without mistaking
+ * the drag's own reflow (a sortable list making room) for the page moving.
+ *
+ * Interfaces react to being grabbed: "Drag files here" becomes "Release to
+ * drop", a placeholder that looks the same appears next to the target. A
+ * target that no longer answers to its name is still where it was measured.
+ *
+ * One that is off screen is scrolled to with the button held, which is what
+ * the wheel is for when the thing in your hand has to go further than you can
+ * see. In your hand first: a browser decides what is being dragged by looking
+ * under the spot that was pressed when the cursor first moves, and after a
+ * scroll something else is there.
+ */
+async function findDropTarget(target: Locator | string, aim: Aim, ctx: MouseContext): Promise<Aim> {
+  const locator = toLocator(target, ctx);
+  const { aim: found } = await lookAgain(locator, aim, ctx);
+  const viewport = ctx.page.viewportSize();
+  if (!viewport || isInViewport(found.point, viewport)) return found;
+
+  const { x, y } = found.point;
+  const held = ctx.getMousePosition();
+  const lifted = {
+    x: held.x + Math.sign(x - held.x) * DRAG_START_PX,
+    y: held.y + Math.sign(y - held.y) * DRAG_START_PX,
+  };
+  if (ctx.speed === 'instant') await ctx.page.mouse.move(lifted.x, lifted.y);
+  else await walkBezierTo(lifted, ctx);
+  ctx.setMousePosition(lifted);
+
+  const before = await readScroll(ctx.page);
+  if (y < 0 || y > viewport.height) {
+    await executeScroll({ by: y - viewport.height / 2 }, ctx, {});
+  }
+  if (x < 0 || x > viewport.width) {
+    await executeScroll({ by: x - viewport.width / 2 }, ctx, { axis: 'x' });
+  }
+  const after = await readScroll(ctx.page);
+  const box = (await measure(locator)) ?? {
+    ...found.box,
+    x: found.box.x - (after.x - before.x),
+    y: found.box.y - (after.y - before.y),
+  };
+  const drop = await ontoElement(locator, { box, point: reproject(found.point, found.box, box) });
+  if (!isInViewport(drop.point, viewport)) {
+    throw new Error(
+      `Cannot drag: the drop target could not be brought into view (target: ${describeTarget(target)})`,
+    );
+  }
+  return drop;
+}
+
+/** Past the few pixels a browser, or a drag library, takes for a shaky click. */
+const DRAG_START_PX = 12;
+
+/**
+ * Releases the button of a drag that cannot go on. Off the page, where nothing
+ * takes the drop, and where letting go does not add up to a click on whatever
+ * was grabbed. Failing here would hide what went wrong in the first place.
+ */
+async function letGo(ctx: MouseContext): Promise<void> {
+  const { mouse } = ctx.page;
+  const at = ctx.getMousePosition();
+  try {
+    await mouse.move(-1, -1);
+    await mouse.up();
+    await mouse.move(at.x, at.y);
+  } catch {
+    // The page is gone, and the button with it.
+  }
 }
 
 /**
@@ -521,6 +585,22 @@ export async function executeMove(target: MouseTarget, ctx: MouseContext): Promi
   return { target: aim.point };
 }
 
+/**
+ * Where a plain `locator.click()` is about to land, for the caller to know
+ * afterwards. Has to be found out before: the click may navigate away or
+ * remove the element. Playwright scrolls an element into view before clicking
+ * it, so that has to happen before as well, or the answer is a place that is
+ * not on the screen. `null` when there is nothing to measure yet.
+ */
+async function locateInstantClick(locator: Locator): Promise<Point | null> {
+  const box = await locator.boundingBox();
+  if (!box) return null;
+  const aim = { box, point: centerOf(box) };
+  const spot = await inspectSpot(locator, aim);
+  if (spot?.isOnElement !== false) return spot?.point ?? aim.point;
+  return (await scrollSpotIntoView(locator, aim)).point;
+}
+
 /** Walks a humanized Bezier path from the current mouse position to `to`. */
 async function walkBezierTo(to: Point, ctx: MouseContext): Promise<void> {
   const startPoint = ctx.getMousePosition();
@@ -531,6 +611,9 @@ async function walkBezierTo(to: Point, ctx: MouseContext): Promise<void> {
   const travelMs = computeTravelTime(path, ctx.personality, ctx.speed, ctx.rng);
   await walkMouseAlongPath(ctx.page, path, travelMs);
 }
+
+/** What was being done, for an error to say. */
+type PointerAction = 'click' | 'hover' | 'drag' | 'move';
 
 /** Element-bound actions take a selector or a ready-made `Locator`. */
 function toLocator(target: Locator | string, ctx: MouseContext): Locator {
@@ -554,12 +637,32 @@ function toLocator(target: Locator | string, ctx: MouseContext): Locator {
 async function resolveTargetPointAndBox(
   target: MouseTarget,
   ctx: MouseContext,
-  action: 'drag' | 'click' | 'move',
+  action: PointerAction,
 ): Promise<{ point: Point; box: BoundingBox | null }> {
   if (isPoint(target)) return { point: target, box: null };
   const box = await readBoxWithAutoScroll(target, ctx, action);
+  return pickAim(toLocator(target, ctx), box, ctx);
+}
+
+/** Like {@link resolveTargetPointAndBox}, for an element, leaving the page where it is. */
+async function aimAt(
+  target: Locator | string,
+  ctx: MouseContext,
+  action: PointerAction,
+): Promise<Aim> {
+  return pickAim(toLocator(target, ctx), await readBox(target, ctx, action), ctx);
+}
+
+/** Picks the spot of an element to aim at, on the element itself — see {@link inspectSpot}. */
+async function pickAim(locator: Locator, box: BoundingBox, ctx: MouseContext): Promise<Aim> {
   const point = pickClickPoint(box, ctx.rng, ctx.personality.mouse.clickSpread);
-  return { point, box };
+  return ontoElement(locator, { box, point });
+}
+
+/** The same aim, moved onto the element if the spot was beside it. */
+async function ontoElement(locator: Locator, aim: Aim): Promise<Aim> {
+  const spot = await inspectSpot(locator, aim);
+  return spot ? { box: aim.box, point: spot.point } : aim;
 }
 
 /**
@@ -592,17 +695,11 @@ async function resolveTargetPointAndBox(
 async function readBoxWithAutoScroll(
   target: Locator | string,
   ctx: MouseContext,
-  action: 'click' | 'hover' | 'drag' | 'move',
+  action: PointerAction,
   options: { readonly waitForVisible: boolean } = { waitForVisible: true },
 ): Promise<BoundingBox> {
   const locator = toLocator(target, ctx);
-  if (options.waitForVisible) await locator.waitFor({ state: 'visible' });
-  let box = await locator.boundingBox();
-  if (!box) {
-    throw new Error(
-      `Cannot ${action}: element not found or has no bounding box (target: ${describeTarget(target)})`,
-    );
-  }
+  let box: BoundingBox | null = await readBox(target, ctx, action, options);
 
   // Playwright returns null from `viewportSize()` when no explicit viewport
   // is set (rare — requires omitting `viewport` from newContext options).
@@ -632,10 +729,22 @@ async function readBoxWithAutoScroll(
   return box;
 }
 
-/** Where the cursor is headed: a spot, and the box it was chosen inside. */
-interface Aim {
-  readonly box: BoundingBox;
-  readonly point: Point;
+/** The first half of {@link readBoxWithAutoScroll}: wait and measure, without scrolling. */
+async function readBox(
+  target: Locator | string,
+  ctx: MouseContext,
+  action: PointerAction,
+  options: { readonly waitForVisible: boolean } = { waitForVisible: true },
+): Promise<BoundingBox> {
+  const locator = toLocator(target, ctx);
+  if (options.waitForVisible) await locator.waitFor({ state: 'visible' });
+  const box = await locator.boundingBox();
+  if (!box) {
+    throw new Error(
+      `Cannot ${action}: element not found or has no bounding box (target: ${describeTarget(target)})`,
+    );
+  }
+  return box;
 }
 
 /**
@@ -673,17 +782,19 @@ const MAX_REAIMS = 3;
 async function followTarget(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Aim> {
   let current = aim;
   for (let reaims = 0; reaims < MAX_REAIMS; reaims++) {
-    const moved = await remeasure(locator, current, ctx);
-    if (!moved) return current;
-    current = moved;
+    const look = await lookAgain(locator, current, ctx);
+    current = look.aim;
+    if (!look.hasShifted) return current;
 
     // A shift can push the target out of view altogether.
     const viewport = ctx.page.viewportSize();
     if (viewport && !isBoxCenterInViewport(current.box, viewport)) {
       await executeScroll(locator, ctx, { block: 'center' });
-      const scrolled = await locator.boundingBox();
-      if (scrolled)
-        current = { box: scrolled, point: reproject(current.point, current.box, scrolled) };
+      const scrolled = await measure(locator);
+      if (scrolled) {
+        const point = reproject(current.point, current.box, scrolled);
+        current = await ontoElement(locator, { box: scrolled, point });
+      }
     }
 
     await walkBezierTo(current.point, ctx);
@@ -702,21 +813,111 @@ async function followTarget(locator: Locator, aim: Aim, ctx: MouseContext): Prom
 }
 
 /**
- * Measures the target again and, if the aim point is no longer where it
- * was, reports the shift and returns the corrected aim. Returns `null` when
- * nothing moved — or when the element currently has no box at all, which is
- * left for the action's own actionability wait to sort out rather than
- * guessed at here.
+ * Measures the target again. If it is no longer under the spot that was aimed
+ * at, reports the shift and returns the corrected aim.
+ *
+ * A target that moved and is still under that spot has not shifted: pressing
+ * there presses it, for a person as well. That is every button that lifts a
+ * few pixels when the cursor reaches it, and there is nothing to correct.
+ *
+ * One that currently has no box is left for the action's own actionability
+ * wait to sort out, rather than guessed at here.
  */
-async function remeasure(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Aim | null> {
-  const box = await locator.boundingBox();
-  if (!box) return null;
-  const point = reproject(aim.point, aim.box, box);
-  const dx = point.x - aim.point.x;
-  const dy = point.y - aim.point.y;
-  if (Math.hypot(dx, dy) < TARGET_SHIFT_TOLERANCE_PX) return null;
-  ctx.onTargetShift?.({ dx: roundToHundredths(dx), dy: roundToHundredths(dy) });
-  return { box, point };
+async function lookAgain(
+  locator: Locator,
+  aim: Aim,
+  ctx: MouseContext,
+): Promise<{ readonly aim: Aim; readonly hasShifted: boolean }> {
+  const box = await measure(locator);
+  if (!box) return { aim, hasShifted: false };
+  const moved = reproject(aim.point, aim.box, box);
+  const dx = moved.x - aim.point.x;
+  const dy = moved.y - aim.point.y;
+  if (Math.hypot(dx, dy) < TARGET_SHIFT_TOLERANCE_PX) return { aim, hasShifted: false };
+
+  if (isInside(aim.point, box)) {
+    const held = await ontoElement(locator, { box, point: aim.point });
+    if (distanceBetween(held.point, aim.point) < TARGET_SHIFT_TOLERANCE_PX) {
+      return { aim: held, hasShifted: false };
+    }
+  }
+
+  // Instant mode has no approach to be overtaken during, so there is no news in it.
+  if (ctx.speed !== 'instant') {
+    ctx.onTargetShift?.({ dx: roundToHundredths(dx), dy: roundToHundredths(dy) });
+  }
+  return { aim: await ontoElement(locator, { box, point: moved }), hasShifted: true };
+}
+
+/** The element's box right now, or `null`. Never waits for one: see {@link LOOK_TIMEOUT_MS}. */
+async function measure(locator: Locator): Promise<BoundingBox | null> {
+  return locator.boundingBox({ timeout: LOOK_TIMEOUT_MS }).catch(() => null);
+}
+
+/** An aim the cursor is resting on, ready for Playwright to act at. */
+interface Rested extends Aim {
+  /** The spot, as the `position` option of `locator.click()` / `locator.hover()`. */
+  readonly position: Point;
+  /** Something is on top of it, so Playwright will wait, and scroll, before it acts. */
+  readonly isCovered: boolean;
+}
+
+/**
+ * The last step before Playwright takes over: makes sure the spot can be seen.
+ * An element inside a panel can be in the viewport by its coordinates and
+ * scrolled out of the panel. Playwright would scroll it into view as part of
+ * the action, leaving the cursor behind; doing it first lets the cursor go to
+ * where the action will be.
+ */
+async function restOn(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Rested> {
+  let box = aim.box;
+  let spot = await inspectSpot(locator, aim);
+  const viewport = ctx.page.viewportSize();
+  if (spot && !(spot.isOnElement && (!viewport || isInViewport(spot.point, viewport)))) {
+    const shown = await scrollSpotIntoView(locator, { box, point: spot.point });
+    box = shown.box;
+    spot = await inspectSpot(locator, shown);
+  }
+  if (!spot) {
+    // Gone since a moment ago. The action will wait for it, or say so.
+    const position = { x: aim.point.x - aim.box.x, y: aim.point.y - aim.box.y };
+    return { ...aim, position, isCovered: true };
+  }
+
+  const { point, position, isCovered } = spot;
+  if (distanceBetween(point, ctx.getMousePosition()) >= TARGET_SHIFT_TOLERANCE_PX) {
+    // In instant mode the action itself is what brings the cursor over.
+    if (ctx.speed !== 'instant') await walkBezierTo(point, ctx);
+    ctx.setMousePosition(point);
+  }
+  return { box, point, position, isCovered };
+}
+
+/** Scrolls an element into view the way Playwright would, and finds the spot again. */
+async function scrollSpotIntoView(locator: Locator, aim: Aim): Promise<Aim> {
+  await locator.scrollIntoViewIfNeeded({ timeout: LOOK_TIMEOUT_MS }).catch(() => undefined);
+  const box = await measure(locator);
+  if (!box) return aim;
+  return ontoElement(locator, { box, point: reproject(aim.point, aim.box, box) });
+}
+
+/** `locator.hover()` at the spot the cursor is resting on, and where that left it. */
+async function hoverSpot(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Aim> {
+  const rested = await restOn(locator, aim, ctx);
+  await locator.hover({ position: rested.position });
+  if (!rested.isCovered) return rested;
+  return { box: rested.box, point: await catchUp(locator, rested, ctx) };
+}
+
+/**
+ * Finds the cursor after an action that Playwright may have scrolled for. The
+ * action landed on the same spot of the element, wherever that is by now.
+ */
+async function catchUp(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Point> {
+  const box = await measure(locator);
+  const point = box ? reproject(aim.point, aim.box, box) : aim.point;
+  ctx.setMousePosition(point);
+  return point;
 }
 
 /**
@@ -730,35 +931,28 @@ function reproject(point: Point, from: BoundingBox, to: BoundingBox): Point {
   return { x: to.x + fx * to.width, y: to.y + fy * to.height };
 }
 
-/**
- * Converts an aim into the `position` option of `locator.click()` /
- * `locator.hover()`, so Playwright lands on exactly the pixel the cursor is
- * resting on.
- *
- * `position` is measured from the element's padding box while
- * `boundingBox()` describes its border box, so the border width has to come
- * off. It is read the way Playwright itself reads it when it turns
- * `position` back into a point — `parseInt` of the computed width — which
- * makes the two conversions cancel exactly instead of drifting by a
- * fractional border.
- *
- * If the element cannot be read (detached between two calls), fall back to
- * no border: the action that follows will report what is actually wrong.
- */
-async function positionWithin(locator: Locator, aim: Aim): Promise<Point> {
-  const border = await locator
-    .evaluate((element) => {
-      const style = getComputedStyle(element);
-      return {
-        left: Number.parseInt(style.borderLeftWidth, 10) || 0,
-        top: Number.parseInt(style.borderTopWidth, 10) || 0,
-      };
-    })
-    .catch(() => ({ left: 0, top: 0 }));
-  return {
-    x: aim.point.x - aim.box.x - border.left,
-    y: aim.point.y - aim.box.y - border.top,
-  };
+function centerOf(box: BoundingBox): Point {
+  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+}
+
+function distanceBetween(a: Point, b: Point): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+function isInside(point: Point, box: BoundingBox): boolean {
+  return (
+    point.x >= box.x &&
+    point.x <= box.x + box.width &&
+    point.y >= box.y &&
+    point.y <= box.y + box.height
+  );
+}
+
+function isInViewport(
+  point: Point,
+  viewport: { readonly width: number; readonly height: number },
+): boolean {
+  return isInside(point, { x: 0, y: 0, ...viewport });
 }
 
 function roundToHundredths(value: number): number {
@@ -779,9 +973,7 @@ function isBoxCenterInViewport(
   box: BoundingBox,
   viewport: { readonly width: number; readonly height: number },
 ): boolean {
-  const cx = box.x + box.width / 2;
-  const cy = box.y + box.height / 2;
-  return cx >= 0 && cx <= viewport.width && cy >= 0 && cy <= viewport.height;
+  return isInViewport(centerOf(box), viewport);
 }
 
 /**
@@ -798,6 +990,11 @@ async function readScrollY(page: Page): Promise<number> {
   return page.evaluate(() => window.scrollY);
 }
 
+/** Both axes, for a drop target that has to be scrolled to with the button held. */
+async function readScroll(page: Page): Promise<Point> {
+  return page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
+}
+
 /**
  * Safety margin (in CSS pixels) between the predicted drag-curve bounds
  * and the viewport edge. Small enough that the pre-scroll stays close to
@@ -805,6 +1002,44 @@ async function readScrollY(page: Page): Promise<number> {
  * still push the curve past the edge.
  */
 const CURVE_VIEWPORT_MARGIN = 20;
+
+/**
+ * How far to scroll before a drag (positive = down) so that both of its ends
+ * are on screen, whole. With a `curvature`, also so that the curve between two
+ * elements has room; `null` is the straight line of instant mode.
+ *
+ * Returns `0` when there is nothing to do, and also when the ends are too far
+ * apart to be seen together: then the drag starts from here, and the drop
+ * target is scrolled to once the source is in hand.
+ */
+function computeDragScrollDelta(
+  from: { readonly point: Point; readonly box: BoundingBox | null },
+  to: Aim,
+  viewport: { readonly width: number; readonly height: number },
+  curvature: number | null,
+): number {
+  const areBothInView = isInViewport(from.point, viewport) && isInViewport(to.point, viewport);
+  if (areBothInView && (curvature === null || !from.box)) return 0;
+
+  const wanted = computeCurveScrollDelta(from.point, to.point, viewport, curvature ?? 0);
+  if (areBothInView && wanted === 0) return 0;
+
+  // Room for the curve is worth having, and not worth losing sight of an end
+  // for. All of both elements if they fit, or else the two spots.
+  const aimedAt = ({ point }: Aim | { readonly point: Point }) => ({ y: point.y, height: 0 });
+  const ranges = [
+    [from.box ?? aimedAt(from), to.box],
+    [aimedAt(from), aimedAt(to)],
+  ].map((ends) => ({
+    least:
+      Math.max(...ends.map(({ y, height }) => y + height)) +
+      CURVE_VIEWPORT_MARGIN -
+      viewport.height,
+    most: Math.min(...ends.map(({ y }) => y)) - CURVE_VIEWPORT_MARGIN,
+  }));
+  const range = ranges.find(({ least, most }) => least <= most);
+  return range ? clamp(wanted, range.least, range.most) : 0;
+}
 
 /**
  * Computes how far to scroll the page (positive = down, negative = up) so
@@ -831,11 +1066,9 @@ const CURVE_VIEWPORT_MARGIN = 20;
 function computeCurveScrollDelta(
   from: Point,
   to: Point,
-  viewport: { readonly width: number; readonly height: number } | null,
+  viewport: { readonly width: number; readonly height: number },
   curvature: number,
 ): number {
-  if (!viewport) return 0;
-
   const distance = Math.hypot(to.x - from.x, to.y - from.y);
   const perpendicularExtent = distance * curvature;
 
@@ -861,14 +1094,6 @@ function isPoint(target: MouseTarget): target is Point {
     typeof (target as Point).x === 'number' &&
     typeof (target as Point).y === 'number'
   );
-}
-
-/** Bounding box returned by Playwright's `Locator.boundingBox()`. */
-interface BoundingBox {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
 }
 
 /** Range, in CSS pixels, that a misclick lands outside the target's bounding box. */

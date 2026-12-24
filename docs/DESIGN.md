@@ -91,7 +91,7 @@ The reason is time. A plain `locator.click()` measures and clicks in one step. A
 
 Before committing, the cursor looks again and follows a target that moved, so the correction is a visible walk rather than a jump at the moment of the press. Each correction is reported (`ActionResult.targetShifts`). The report matters more than the correction: the person this motion stands in for cannot re-aim mid-reach, so every reported shift is a place where a real user would have clicked the wrong thing. It is the one class of bug that only real-pace automation can observe.
 
-Two deliberate exceptions. Raw `Point` targets are clicked as given — there is no element to check against, and the caller owns the coordinates. And the *drop* of a drag is not checked, because mid-drag the element under the cursor is the one being dragged; a "does the drop target receive events here" check would fail on precisely the interfaces drag exists for.
+Two deliberate exceptions. Raw `Point` targets are clicked as given — there is no element to check against, and the caller owns the coordinates. And the *drop* of a drag is not checked, because mid-drag the element under the cursor is the one being dragged; a "does the drop target receive events here" check would fail on precisely the interfaces drag exists for. What a drag does guarantee is that it ends: whatever goes wrong after the press, the button is released, away from the page's elements, so a failed drag is neither a click on its source nor a button held through the next action.
 
 ## AI agent integrations
 
