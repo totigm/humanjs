@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BrowserConfig, McpEnv } from './env';
+import { type BrowserConfig, DEFAULT_PERSIST_DIR, type McpEnv, namedProfileDir } from './env';
 
 // Fakes + mock fns, hoisted so the vi.mock factories below can use them.
 const m = vi.hoisted(() => {
@@ -54,6 +54,7 @@ function makeEnv(browser: BrowserConfig = { mode: 'ephemeral' }, channel?: strin
     headless: true,
     outputDir: '/tmp/out',
     uploadDir: '/tmp/uploads',
+    allowFileUrls: false,
     viewport: { width: 1440, height: 900 },
     autoInstall: true,
     actionTimeoutMs: 5000,
@@ -173,18 +174,18 @@ describe('SessionManager — runtime persistence override', () => {
   it('flips effective mode to persistent and reports it via browserInfo', async () => {
     const mgr = new SessionManager(makeEnv());
     expect(mgr.browserInfo().mode).toBe('ephemeral');
-    mgr.setPersistOverride('/runtime-profile');
+    mgr.enablePersistence('work');
     const info = mgr.browserInfo();
     expect(info.mode).toBe('persistent');
-    expect(info.userDataDir).toBe('/runtime-profile');
+    expect(info.userDataDir).toBe(namedProfileDir('work'));
   });
 
   it('applies the override on the next browser start', async () => {
     const mgr = new SessionManager(makeEnv());
-    mgr.setPersistOverride('/runtime-profile');
+    mgr.enablePersistence();
     const s = await mgr.get();
     expect(s.mode).toBe('persistent');
-    expect(m.launchPersistentContext).toHaveBeenCalledWith('/runtime-profile', expect.any(Object));
+    expect(m.launchPersistentContext).toHaveBeenCalledWith(DEFAULT_PERSIST_DIR, expect.any(Object));
   });
 });
 

@@ -27,7 +27,7 @@ import {
   type Speed,
 } from '@humanjs/playwright';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
-import { type BrowserConfig, DEFAULT_PERSIST_DIR, type McpEnv } from './env';
+import { type BrowserConfig, DEFAULT_PERSIST_DIR, type McpEnv, namedProfileDir } from './env';
 import { attachObservers, type SessionObservers } from './observability';
 
 export const DEFAULT_SESSION_ID = 'default';
@@ -416,8 +416,10 @@ export class SessionManager {
    * `human_enable_persistence`). Takes effect on the next browser launch —
    * call {@link restartBrowser} to apply it to an already-running browser.
    */
-  setPersistOverride(userDataDir?: string): void {
-    this.persistOverride = { userDataDir: userDataDir ?? DEFAULT_PERSIST_DIR };
+  enablePersistence(profile?: string): void {
+    this.persistOverride = {
+      userDataDir: profile === undefined ? DEFAULT_PERSIST_DIR : namedProfileDir(profile),
+    };
   }
 
   /** Read-only snapshot of the browser configuration (backs `human_browser_info`). */

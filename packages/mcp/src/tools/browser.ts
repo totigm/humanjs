@@ -56,10 +56,12 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
       description:
         'Switches HumanJS to a persistent browser profile so logins/cookies survive across runs. Takes effect on the next browser start; pass restartNow:true to apply immediately (restarting discards the current page — re-navigate after). For a permanent default, set HUMANJS_PERSIST=true in the MCP config instead. Note: this does NOT use your real Chrome profile (that stays an env-only, opt-in setting).',
       inputSchema: {
-        userDataDir: z
+        profile: z
           .string()
           .optional()
-          .describe('Optional profile directory. Defaults to ~/.humanjs/profile.'),
+          .describe(
+            'Optional profile name, to keep separate logins apart, e.g. "work". A name, not a path. Omit for the default profile.',
+          ),
         restartNow: z
           .boolean()
           .optional()
@@ -68,8 +70,8 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
           ),
       },
     },
-    async ({ userDataDir, restartNow }) => {
-      sessions.setPersistOverride(userDataDir);
+    async ({ profile, restartNow }) => {
+      sessions.enablePersistence(profile);
       const info = sessions.browserInfo();
       let text = `Persistence enabled (profile: ${info.userDataDir}).`;
       if (info.persistPendingRestart) {

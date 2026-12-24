@@ -16,7 +16,7 @@ import { writeFile } from 'node:fs/promises';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
-import { resolveOutputPath } from '../output';
+import { assertCanWrite, resolveImageType, resolveOutputPath, writeOutput } from '../output';
 import {
   HTML_SWEEP_LIMIT,
   SWEEP_READ_TIMEOUT_MS,
@@ -25,6 +25,7 @@ import {
   sweepSummary,
   TEXT_SWEEP_LIMIT,
 } from '../sweep';
+import { overwriteArg } from './define';
 
 const sessionArg = z
   .string()
@@ -56,7 +57,7 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
     {
       title: 'Screenshot the current page',
       description:
-        'Captures the current page (or a specific element if `selector` is given) as a PNG and returns it as image content the AI can view directly. Pass `filename` to also save it to disk (HUMANJS_OUTPUT_DIR); omit it for an ephemeral look-at-the-page capture.',
+        'Captures the current page (or a specific element if `selector` is given) and returns it as image content the AI can view directly. Pass `filename` to also save it to disk (HUMANJS_OUTPUT_DIR); omit it for an ephemeral look-at-the-page capture.',
       inputSchema: {
         selector: z
           .string()
@@ -72,36 +73,39 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
           .string()
           .optional()
           .describe(
-            'Optional plain filename (e.g. "homepage.png"). When set, the screenshot is saved to HUMANJS_OUTPUT_DIR. Path components are rejected for safety.',
+            'Optional plain filename ending in .png or .jpg (e.g. "homepage.png"), which also sets the image format. When set, the screenshot is saved to HUMANJS_OUTPUT_DIR.',
           ),
+        overwrite: overwriteArg,
         session: sessionArg,
       },
     },
-    async ({ selector, fullPage, filename, session }) => {
+    async ({ selector, fullPage, filename, overwrite = false, session }) => {
+      // Resolved and checked first: a name that cannot be used should say so
+      // before the page is captured, not after.
+      const path = filename === undefined ? null : resolveOutputPath(ctx.env.outputDir, filename);
+      if (path) await assertCanWrite(path, overwrite);
+      const type = filename === undefined ? 'png' : resolveImageType(filename);
       const { human, page } = await ctx.sessions.get(session);
       const buffer = selector
-        ? await page.locator(selector).screenshot()
-        : await human.screenshot({ fullPage: fullPage ?? false });
+        ? await page.locator(selector).screenshot({ type })
+        : await human.screenshot({ fullPage: fullPage ?? false, type });
 
       // Always pair the image with a line of text. An image-only result is
       // rendered as "Tool ran without output or errors" by MCP clients that
       // key their summary off text content, which reads as a failure even
       // though the capture succeeded.
       const scope = selector ? `element ${selector}` : fullPage ? 'full page' : 'viewport';
-      const content: Array<
-        { type: 'image'; data: string; mimeType: string } | { type: 'text'; text: string }
-      > = [
-        { type: 'image', data: buffer.toString('base64'), mimeType: 'image/png' },
-        { type: 'text', text: `captured ${scope} of ${page.url()}` },
-      ];
-
-      if (filename) {
-        const path = resolveOutputPath(ctx.env.outputDir, filename);
-        await writeFile(path, buffer);
-        content.push({ type: 'text', text: `saved screenshot to ${path}` });
+      const lines = [`captured ${scope} of ${page.url()}`];
+      if (path) {
+        await writeOutput(path, overwrite, (staged) => writeFile(staged, buffer));
+        lines.push(`saved screenshot to ${path}`);
       }
-
-      return { content };
+      return {
+        content: [
+          { type: 'image', data: buffer.toString('base64'), mimeType: `image/${type}` },
+          { type: 'text', text: lines.join('\n') },
+        ],
+      };
     },
   );
 

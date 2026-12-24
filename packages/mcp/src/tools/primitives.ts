@@ -13,6 +13,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
+import { assertNavigable } from '../navigation';
 import { resolveUploadPath } from '../output';
 import { withNotes } from '../session';
 import { resolveTarget, targetFields } from './targets';
@@ -30,13 +31,14 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
     {
       title: 'Navigate to URL',
       description:
-        'Navigates the session\'s page to a URL. Plugins observe a "goto" action. Equivalent to a user typing a URL in the address bar.',
+        "Navigates the session's page to a URL. Equivalent to a user typing a URL in the address bar. Takes http and https URLs, and about:blank.",
       inputSchema: {
         url: z.string().url().describe('Absolute URL to navigate to.'),
         session: sessionArg,
       },
     },
     async ({ url, session }) => {
+      assertNavigable(url, env.allowFileUrls);
       const { human } = await sessions.get(session);
       await human.goto(url);
       return { content: [{ type: 'text', text: `navigated to ${url}` }] };
@@ -304,21 +306,19 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
     {
       title: 'Upload file(s) (humanized)',
       description:
-        'Attaches file(s) to a file input — moves the cursor to the control, then sets the files (never opens the OS dialog, which would hang). For safety, files are read by basename from HUMANJS_UPLOAD_DIR (default: the server working dir) — subdirectories, "../", and absolute paths are rejected, so the agent can\'t read and exfiltrate arbitrary local files. Pass the <input type="file"> selector and the filename(s).',
+        'Attaches file(s) to a file input — moves the cursor to the control, then sets the files (never opens the OS dialog, which would hang). Files are read from HUMANJS_UPLOAD_DIR, the one folder the user set aside for uploads; without it this tool explains how to set it. Pass the <input type="file"> selector and the filename(s).',
       inputSchema: {
         selector: z.string().describe('Selector of the file input.'),
         files: z
           .union([z.string(), z.array(z.string())])
-          .describe('Filename(s) inside HUMANJS_UPLOAD_DIR — a basename only, no path components.'),
+          .describe('Name(s) of files in HUMANJS_UPLOAD_DIR: plain names, no path components.'),
         session: sessionArg,
       },
     },
     async ({ selector, files, session }) => {
       const { human } = await sessions.get(session);
       const names = Array.isArray(files) ? files : [files];
-      // Confine reads to HUMANJS_UPLOAD_DIR — upload can read+send local files,
-      // so a prompt-injected path must not escape the configured directory.
-      const paths = names.map((name) => resolveUploadPath(env.uploadDir, name));
+      const paths = await Promise.all(names.map((name) => resolveUploadPath(env.uploadDir, name)));
       await human.upload(selector, paths);
       return {
         content: [{ type: 'text', text: `uploaded ${paths.length} file(s) to ${selector}` }],
