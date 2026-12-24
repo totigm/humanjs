@@ -47,7 +47,7 @@ Open as a stack of PRs, each building on the last.
 
 ## Next
 
-- **npm Trusted Publishing.** The release pipeline authenticates with a token that expires. When it lapses the release fails with an opaque `E404`, which has already cost one outage. Trusted Publishing removes the credential entirely.
+- **npm Trusted Publishing, package by package.** The release workflow publishes without a stored credential wherever npm knows it as a trusted publisher. Each package still has to be told so on npmjs.com. When all of them are, the `NPM_TOKEN` secret can go, and with it the token that expires and has already cost one outage.
 
 ## Later
 
