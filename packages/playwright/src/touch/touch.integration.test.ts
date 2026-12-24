@@ -340,6 +340,162 @@ describe('the touch pointer (integration)', () => {
     });
   });
 
+  describe('a drag that does not go to plan', () => {
+    const CARD = (more = '') =>
+      `<a id="card" href="#opened" style="position:absolute;left:40px;top:100px;width:90px;height:80px;background:#ccc;touch-action:none" ${more}>card</a>`;
+    const ZONE = (top: number, text = 'zone') =>
+      `<div id="zone" style="position:absolute;left:200px;top:${top}px;width:120px;height:80px;background:#ccd">${text}</div>`;
+    const page = (body: string) =>
+      `<head>${VIEWPORT_META}</head><body style="margin:0">${body}<script>${TRACK}
+        window.ended = [];
+        for (const type of ['touchend', 'touchcancel']) {
+          addEventListener(type, (e) => {
+            const t = e.changedTouches[0];
+            const under = document.elementsFromPoint(t.clientX, t.clientY).some((el) => el.id === 'zone');
+            window.ended.push(type + ':' + (under ? 'zone' : 'elsewhere'));
+          }, true);
+        }
+      </script></body>`;
+    const ended = (session: Session) => session.page.evaluate('window.ended');
+
+    for (const speed of ['fast', 'instant'] as const) {
+      it(`drops on a target that changes its name once something is held (speed: ${speed})`, async () => {
+        const session = await open(
+          page(`${CARD()}${ZONE(400, 'Drag here')}
+            <script>card.addEventListener('touchstart', () => { zone.textContent = 'Drop'; });</script>`),
+          { speed },
+        );
+        await session.human.drag('#card', session.page.getByText('Drag here'));
+        expect(await ended(session)).toEqual(['touchend:zone']);
+      });
+
+      it(`cancels the touch, instead of tapping the source, when it cannot go on (speed: ${speed})`, async () => {
+        const session = await open(
+          page(`${CARD()}${ZONE(400)}
+            <script>card.addEventListener('touchstart', () => { zone.style.top = '3000px'; });</script>`),
+          { speed },
+        );
+        await expect(session.human.drag('#card', '#zone')).rejects.toThrow(/Cannot drag/);
+        expect(await ended(session)).toEqual(['touchcancel:elsewhere']);
+        expect(await session.hits()).toEqual([]);
+        expect(session.page.url()).not.toContain('#opened');
+        // And the finger is off the glass: the next tap is a tap.
+        await session.human.click('#card');
+        expect(await session.hits()).toEqual(['card']);
+      });
+
+      it(`shows both ends before grabbing (speed: ${speed})`, async () => {
+        const session = await open(page(`<div style="height:2000px"></div>${CARD()}${ZONE(620)}`), {
+          speed,
+        });
+        await session.human.drag('#card', '#zone');
+        expect((await ended(session)) as string[]).toContain('touchend:zone');
+      });
+
+      it(`says so before touching anything when they cannot both be shown (speed: ${speed})`, async () => {
+        const session = await open(
+          page(`<div style="height:3000px"></div>${CARD()}${ZONE(2000)}`),
+          { speed },
+        );
+        await expect(session.human.drag('#card', '#zone')).rejects.toThrow(/fit on the screen/);
+        expect(inputs(await session.events())).toEqual([]);
+      });
+
+      it(`puts the finger down once, with no trial before it (speed: ${speed})`, async () => {
+        const session = await open(BUTTONS, { speed });
+        // Counted by a listener that is there before anybody else's.
+        await session.page.addInitScript(() => {
+          const counter = window as unknown as { downs: number };
+          counter.downs = 0;
+          window.addEventListener('touchstart', () => void counter.downs++, true);
+        });
+        const html = page(`${CARD()}${ZONE(400)}`);
+        await session.page.goto(`data:text/html,${encodeURIComponent(html)}`);
+        await session.human.drag('#card', '#zone');
+        expect(await session.page.evaluate('window.downs')).toBe(1);
+      });
+    }
+
+    it('refuses to grab a covered source', async () => {
+      const session = await open(
+        page(`${CARD()}${ZONE(400)}<div style="position:fixed;inset:0"></div>`),
+      );
+      await expect(session.human.drag('#card', '#zone')).rejects.toThrow(
+        /intercepts pointer events/,
+      );
+      expect(inputs(await session.events())).toEqual([]);
+    });
+
+    it('refuses to grab a source in a frame that the page has covered', async () => {
+      const session = await open(
+        page(
+          '<iframe id="f" style="border:0;width:390px;height:600px"></iframe><div style="position:fixed;inset:0"></div>',
+        ),
+      );
+      const frame = session.page.frames()[1];
+      if (!frame) throw new Error('iframe did not attach');
+      await frame.setContent(page(`${CARD()}${ZONE(400)}`));
+      const inside = session.page.frameLocator('#f');
+      await expect(
+        session.human.drag(inside.locator('#card'), inside.locator('#zone')),
+      ).rejects.toThrow(/intercepts pointer events/);
+    });
+  });
+
+  describe('on a page laid out wider than the phone', () => {
+    // No viewport meta tag: laid out at 980px and zoomed out to fit in 390.
+    const WIDE = (body: string) =>
+      `<body style="margin:0;height:4000px">${body}<script>${TRACK}
+        window.path = [];
+        addEventListener('touchmove', (e) => window.path.push(e.touches[0].clientX), true);
+      </script></body>`;
+
+    it('taps what is on screen without scrolling to it first', async () => {
+      const { human, events, hits } = await open(
+        WIDE(
+          '<button id="low" style="position:absolute;left:700px;top:1300px;width:200px;height:80px">Low</button>',
+        ),
+      );
+      await human.click('#low');
+      expect(await hits()).toEqual(['low']);
+      expect(await events()).not.toContain('touchmove');
+    });
+
+    it('slides across the whole width instead of stopping at the size of the phone', async () => {
+      const { page, human } = await open(
+        WIDE(`<div id="a" style="position:absolute;left:60px;top:300px;width:120px;height:120px;background:#ccc;touch-action:none"></div>
+          <div id="b" style="position:absolute;left:760px;top:300px;width:120px;height:120px;background:#ccd"></div>`),
+      );
+      await human.drag('#a', '#b');
+      const path = (await page.evaluate('window.path')) as number[];
+      const steps = path.slice(1).map((x, i) => Math.abs(x - (path[i] ?? x)));
+      expect(Math.max(...path)).toBeGreaterThan(760);
+      expect(Math.max(...steps)).toBeLessThan(200);
+    });
+  });
+
+  it('takes the time to get there on move, and that plus a beat on hover', async () => {
+    const { human } = await open(BUTTONS, {
+      speed: 'human',
+      personality: {
+        extends: 'precise',
+        mouse: { travelTimeMs: 1000, travelTimeJitter: 0 },
+        dwell: { preClickMs: 400, preClickJitter: 0 },
+      },
+    });
+    const timed = async (action: () => Promise<void>) => {
+      const started = Date.now();
+      await action();
+      return Date.now() - started;
+    };
+    await human.move('#save');
+    const moving = await timed(() => human.move('#other'));
+    const hovering = await timed(() => human.hover('#save'));
+    // The two buttons are 300px apart, at a second for every thousand.
+    expect(moving).toBeGreaterThan(200);
+    expect(hovering).toBeGreaterThan(moving + 200);
+  });
+
   describe('the overlay', () => {
     it('draws a contact point where the finger lands, and no arrow', async () => {
       const { page, human } = await open(BUTTONS, { cursor: true });
