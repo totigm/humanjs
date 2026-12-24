@@ -1,16 +1,14 @@
-import { type Personality, planScroll, type Rng, type ScrollSegment } from '@humanjs/core';
+/// <reference lib="dom" />
+
+import { planScroll, type ScrollSegment } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
-import type { Speed } from '../index';
-import { sleep, speedModeFactor } from '../internal/timing';
+import { type CursorContext, walkCursorTo } from '../internal/mouse-walk';
+import { createPacer, sleep, speedModeFactor } from '../internal/timing';
 import type { TouchGestures } from '../touch/gestures';
 import { type SwipeArea, swipeScroll } from '../touch/swipe';
 
 /** Runtime dependencies for a humanized scroll. */
-export interface ScrollContext {
-  readonly page: Page;
-  readonly personality: Personality;
-  readonly rng: Rng;
-  readonly speed: Speed;
+export interface ScrollContext extends CursorContext {
   /**
    * Set when the session's pointer is a finger: the scroll is swiped instead
    * of wheeled. `gestures()` resolves to `null` on browsers that cannot
@@ -73,15 +71,18 @@ export interface ScrollOptions {
    * semantic (`'natural'`, `'top'`, `'end'`, `{ by }`, `{ to }`, element
    * targets, `block` alignment) applies relative to the container.
    *
-   * In humanized speed modes, the cursor parks over the container's
-   * center so the visible cursor reads as "human hand on the wheel"
+   * A selector target is looked up inside the container, so it does not have
+   * to be unique on the page. A `Locator` target is used as it is, and has to
+   * resolve to an element inside the container.
+   *
+   * In humanized speed modes, the cursor walks to the center of the
+   * container so the visible cursor reads as "human hand on the wheel"
    * (when paired with `installMouseHelper`), and each planned segment
-   * advances the container's `scrollLeft` / `scrollTop` directly. Direct
-   * property assignment is more reliable than dispatching wheel events
-   * into nested overflow containers — Playwright's synthetic wheel
-   * events don't always route past the cursor element. In `'instant'`
-   * mode, the container's scroll position is set with a single
-   * `scrollTo` call.
+   * advances the container's own scroll position. That is more reliable
+   * than dispatching wheel events into nested overflow containers —
+   * Playwright's synthetic wheel events don't always route past the cursor
+   * element. In `'instant'` mode, the container's scroll position is set
+   * with a single `scrollTo` call.
    *
    * Common use: chat threads, modal bodies, infinite-scroll feeds, any
    * `<div style="overflow-y: auto">` that owns its own scrollbar.
@@ -104,16 +105,17 @@ export interface ScrollOptions {
 export interface ScrollResult {
   /** Starting scroll position along the chosen axis (scrollY or scrollX). */
   readonly from: number;
-  /** Final scroll position the scroll aimed for, along the chosen axis. */
+  /**
+   * Scroll position the surface ended at, along the chosen axis. Read back
+   * from the page, so a scroll that something cut short (a snap point, an edge
+   * that moved) says so here.
+   */
   readonly to: number;
   /** Signed pixel distance (`to - from`). */
   readonly distance: number;
   /** Total elapsed dwell + motion time in ms. Zero in `speed: 'instant'`. */
   readonly durationMs: number;
 }
-
-/** Reserved string targets that select a behavior rather than an element. */
-const RESERVED_TARGETS = new Set(['natural', 'end', 'top']);
 
 /**
  * Generic axis description — the planner doesn't care whether it's driving
@@ -128,13 +130,26 @@ interface ScrollGeometry {
   readonly viewport: number;
   /** Total scrollable extent (docHeight for window, scrollHeight for container). */
   readonly total: number;
-  /**
-   * For container scrolls: viewport-relative center coordinates the cursor
-   * should park at so an `installMouseHelper` overlay reads as "human hand
-   * on the wheel" during the scroll. Undefined for window scrolls (no
-   * cursor parking — the page scrolls without a per-target hover).
-   */
-  readonly hover?: { x: number; y: number };
+}
+
+/**
+ * Where a scroll is headed, and what that position still means if the page
+ * changes size on the way — see {@link settle}.
+ *
+ *  - `'position'`: a place on the surface (`{ to }`, `'top'`).
+ *  - `'distance'`: a stretch to travel (`{ by }`, `'natural'`, `'end'`).
+ *  - `'element'`: wherever that element is by then.
+ */
+interface Destination {
+  readonly position: number;
+  readonly kind: 'position' | 'distance' | 'element';
+}
+
+/** The surface being scrolled: a container, or the page when `container` is null. */
+interface Surface {
+  readonly page: Page;
+  readonly container: Locator | null;
+  readonly axis: 'x' | 'y';
 }
 
 /**
@@ -144,146 +159,51 @@ interface ScrollGeometry {
  * Flow:
  *  1. Resolve the scope: page (default) or a container if `within` is set.
  *  2. Read current position + viewport + total geometry for the chosen axis.
- *  3. Resolve target → final position on that axis.
- *  4. Plan segments via `planScroll`.
+ *  3. Resolve target → final position on that axis. A target that is missing,
+ *     or matches several elements, fails here with Playwright's own error.
+ *  4. Plan segments via `planScroll`, inside the range the surface has.
  *  5. Walk the segments — for page scrolls, dispatch `page.mouse.wheel`
- *     events on the chosen axis. For containers, advance the element's
- *     `scrollLeft` / `scrollTop` directly (wheel events don't always
- *     route into nested overflow containers). Containers also park the
- *     cursor at their center so an `installMouseHelper` overlay reads
- *     as "hand on the wheel."
+ *     events on the chosen axis. For containers, walk the cursor over (so an
+ *     `installMouseHelper` overlay reads as "hand on the wheel") and advance
+ *     the element's scroll position directly: wheel events don't always route
+ *     into nested overflow containers.
+ *  6. Read where that ended, and make up whatever is missing — {@link settle}.
  *
- * On a touch pointer (`ctx.touch`) steps 4–5 are a swipe instead: there is
+ * On a touch pointer (`ctx.touch`) steps 4–6 are a swipe instead: there is
  * no wheel on a phone. See {@link scrollByTouch}.
  *
- * In `speed: 'instant'`, all humanization is bypassed:
- *  - Page scrolls call `window.scrollTo(...)` with the new position on the
- *    chosen axis and the existing position on the other.
- *  - Container scrolls evaluate `el.scrollTo(...)` with the same shape.
+ * In `speed: 'instant'`, all humanization is bypassed: the position is set
+ * with one `scrollTo(...)`, leaving the other axis where it is.
  */
 export async function executeScroll(
   target: ScrollTarget | undefined,
   ctx: ScrollContext,
   options: ScrollOptions = {},
 ): Promise<ScrollResult> {
-  const { page, personality, rng, speed } = ctx;
-  const speedFactor = speedModeFactor(speed);
-  const axis: 'x' | 'y' = options.axis ?? 'y';
+  const { personality, rng, speed } = ctx;
+  const surface: Surface = {
+    page: ctx.page,
+    container: resolveWithin(options.within, ctx),
+    axis: options.axis ?? 'y',
+  };
 
-  const container = resolveWithin(options.within, ctx);
-  const geom = container
-    ? await readContainerGeometry(container, axis)
-    : await readWindowGeometry(page, axis);
-  if (!geom) {
-    // Container not found / not scrollable — nothing to do.
-    return { from: 0, to: 0, distance: 0, durationMs: 0 };
-  }
-
+  const geom = await readGeometry(surface);
   const from = geom.current;
-  const targetPos = await resolveTarget(target, ctx, geom, container, axis, options.block);
-  const to = clamp(targetPos, 0, Math.max(0, geom.total - geom.viewport));
-  const distance = to - from;
-
-  if (distance === 0) {
-    return { from, to, distance: 0, durationMs: 0 };
-  }
+  const destination = await resolveTarget(target, surface, geom, options.block);
+  const to = destination.position;
+  if (to === from) return { from, to, distance: 0, durationMs: 0 };
 
   if (speed === 'instant') {
-    if (container) {
-      await container.evaluate(
-        (el, args) => {
-          const a = args as { axis: 'x' | 'y'; pos: number };
-          if (a.axis === 'x') el.scrollTo(a.pos, el.scrollTop);
-          else el.scrollTo(el.scrollLeft, a.pos);
-        },
-        { axis, pos: to },
-      );
-    } else {
-      await page.evaluate(
-        (args) => {
-          if (args.axis === 'x') window.scrollTo(args.pos, window.scrollY);
-          else window.scrollTo(window.scrollX, args.pos);
-        },
-        { axis, pos: to },
-      );
-    }
-    return { from, to, distance, durationMs: 0 };
+    const landed = await setPosition(surface, to);
+    return { from, to: landed, distance: landed - from, durationMs: 0 };
   }
 
   if (ctx.touch) {
     const startedAt = Date.now();
-    await scrollByTouch(ctx, ctx.touch, { axis, container, from, to, geom, options });
-    return { from, to, distance, durationMs: Date.now() - startedAt };
-  }
-
-  const segments = planScroll(from, to, personality.scroll, rng, {
-    forceOvershoot: options.overshoot,
-    withPauses: options.withPauses,
-    personalitySpeed: personality.speed,
-    speedFactor,
-  });
-
-  // For container scrolls, park the cursor over the container so the
-  // visible cursor (when `installMouseHelper` is in use) reads as "human
-  // hand on the wheel." Actual scrolling goes through direct
-  // `scrollLeft` / `scrollTop` assignment in `walkSegments` — Playwright's
-  // synthetic wheel events don't reliably route into nested overflow
-  // containers.
-  if (container && geom.hover) {
-    await page.mouse.move(geom.hover.x, geom.hover.y);
-  }
-
-  const startedAt = Date.now();
-  await walkSegments(page, segments, axis, container, 'wheel');
-  const durationMs = Date.now() - startedAt;
-
-  return { from, to, distance, durationMs };
-}
-
-/**
- * Scrolls the way a finger does. Where the browser can dispatch a real touch
- * drag (Chromium), the page or container is swiped: finger down, drag, lift,
- * as many strokes as it takes, reading the position back after each. The
- * page's touch handlers run and the browser does the scrolling.
- *
- * Elsewhere there is no touch gesture to dispatch, and a wheel is not a
- * substitute — a phone has none, and mobile WebKit refuses wheel input
- * outright. The scroll position is stepped directly instead, on the planned
- * cadence: the page ends in the right place and sees `scroll` events, and no
- * input event that a touch screen could not have produced.
- */
-async function scrollByTouch(
-  ctx: ScrollContext,
-  touch: NonNullable<ScrollContext['touch']>,
-  scroll: {
-    readonly axis: 'x' | 'y';
-    readonly container: Locator | null;
-    readonly from: number;
-    readonly to: number;
-    readonly geom: ScrollGeometry;
-    readonly options: ScrollOptions;
-  },
-): Promise<void> {
-  const { page, personality, rng, speed } = ctx;
-  const { axis, container, from, to, geom, options } = scroll;
-
-  const gestures = await touch.gestures();
-  const area = gestures ? await readSwipeArea(page, container) : null;
-  if (gestures && area) {
-    const swiped = await swipeScroll({
-      gestures,
-      area,
-      axis,
-      readPosition: () => readPosition(page, container, axis),
-      to,
-      max: Math.max(0, geom.total - geom.viewport),
-      personality,
-      rng,
-      speed,
-      overshoot: options.overshoot,
-      withPauses: options.withPauses,
-    });
-    if (swiped) return;
+    if (await scrollByTouch(ctx, ctx.touch, surface, { to, geom, options })) {
+      const landed = (await readGeometry(surface)).current;
+      return { from, to: landed, distance: landed - from, durationMs: Date.now() - startedAt };
+    }
   }
 
   const segments = planScroll(from, to, personality.scroll, rng, {
@@ -291,24 +211,75 @@ async function scrollByTouch(
     withPauses: options.withPauses,
     personalitySpeed: personality.speed,
     speedFactor: speedModeFactor(speed),
+    bounds: { min: 0, max: scrollRange(geom) },
   });
-  await walkSegments(page, segments, axis, container, 'assign');
+
+  if (surface.container && !ctx.touch) await walkCursorOver(surface.container, ctx);
+
+  const startedAt = Date.now();
+  await walkSegments(surface, segments, ctx);
+  const landed = await settle(surface, destination, geom, ctx, async (now) => {
+    const again = await resolveTarget(target, surface, now, options.block);
+    return again.position;
+  });
+  return { from, to: landed, distance: landed - from, durationMs: Date.now() - startedAt };
 }
 
 /**
- * The on-screen rectangle a swipe can happen in: the whole viewport for a
- * page scroll, or the visible part of a container. In CSS pixels of the
- * viewport as the page sees it (`innerWidth` × `innerHeight`), which is what
- * touch coordinates are measured in — on a zoomed-out mobile page that is
- * larger than the device viewport Playwright reports.
+ * Scrolls the way a finger does, and says whether it did. Where the browser
+ * can dispatch a real touch drag (Chromium), the page or container is swiped:
+ * finger down, drag, lift, as many strokes as it takes, reading the position
+ * back after each. The page's touch handlers run and the browser does the
+ * scrolling.
+ *
+ * Elsewhere there is no touch gesture to dispatch, and a wheel is not a
+ * substitute — a phone has none, and mobile WebKit refuses wheel input
+ * outright. The caller steps the scroll position directly instead, on the
+ * planned cadence: the page ends in the right place and sees `scroll` events,
+ * and no input event that a touch screen could not have produced.
  */
-async function readSwipeArea(page: Page, container: Locator | null): Promise<SwipeArea | null> {
+async function scrollByTouch(
+  ctx: ScrollContext,
+  touch: NonNullable<ScrollContext['touch']>,
+  surface: Surface,
+  scroll: {
+    readonly to: number;
+    readonly geom: ScrollGeometry;
+    readonly options: ScrollOptions;
+  },
+): Promise<boolean> {
+  const gestures = await touch.gestures();
+  const area = gestures ? await visibleArea(surface) : null;
+  if (!gestures || !area) return false;
+  return swipeScroll({
+    gestures,
+    area,
+    axis: surface.axis,
+    readPosition: async () => (await readGeometry(surface)).current,
+    to: scroll.to,
+    max: scrollRange(scroll.geom),
+    personality: ctx.personality,
+    rng: ctx.rng,
+    speed: ctx.speed,
+    overshoot: scroll.options.overshoot,
+    withPauses: scroll.options.withPauses,
+  });
+}
+
+/**
+ * The part of the surface that is on screen: the whole viewport for a page
+ * scroll, or the visible part of a container. In CSS pixels of the viewport
+ * as the page sees it (`innerWidth` × `innerHeight`), which is what touch
+ * coordinates are measured in — on a zoomed-out mobile page that is larger
+ * than the device viewport Playwright reports.
+ */
+async function visibleArea({ page, container }: Surface): Promise<SwipeArea | null> {
   const viewport = await page.evaluate(() => ({
     width: window.innerWidth,
     height: window.innerHeight,
   }));
   if (!container) return { x: 0, y: 0, ...viewport };
-  const box = await container.boundingBox().catch(() => null);
+  const box = await container.boundingBox();
   if (!box) return null;
   const left = Math.max(0, box.x);
   const top = Math.max(0, box.y);
@@ -318,16 +289,19 @@ async function readSwipeArea(page: Page, container: Locator | null): Promise<Swi
   return { x: left, y: top, width: right - left, height: bottom - top };
 }
 
-/** Reads the live scroll position of the page or a container on one axis. */
-async function readPosition(
-  page: Page,
-  container: Locator | null,
-  axis: 'x' | 'y',
-): Promise<number> {
-  if (container) {
-    return container.evaluate((el, a) => (a === 'x' ? el.scrollLeft : el.scrollTop), axis);
-  }
-  return page.evaluate((a) => (a === 'x' ? window.scrollX : window.scrollY), axis);
+/**
+ * Walks the cursor to the middle of what can be seen of a container, the way
+ * a hand goes to the list it is about to scroll. Drawn from the side stream:
+ * the scroll itself makes the draws it always made.
+ */
+async function walkCursorOver(container: Locator, ctx: ScrollContext): Promise<void> {
+  const area = await visibleArea({ page: ctx.page, container, axis: 'y' });
+  if (!area) return;
+  const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
+  const at = ctx.getMousePosition();
+  if (Math.hypot(middle.x - at.x, middle.y - at.y) < 1) return;
+  await walkCursorTo(middle, ctx, ctx.sideRng);
+  ctx.setMousePosition(middle);
 }
 
 /** Coerces the `within` option into a Locator (or null when unset). */
@@ -336,180 +310,140 @@ function resolveWithin(within: ScrollOptions['within'], ctx: ScrollContext): Loc
   return typeof within === 'string' ? ctx.page.locator(within) : within;
 }
 
-/** Reads the page's current scroll geometry for the chosen axis. */
-async function readWindowGeometry(page: Page, axis: 'x' | 'y'): Promise<ScrollGeometry> {
-  const g = await page.evaluate((a: 'x' | 'y') => {
-    if (a === 'x') {
-      return {
-        current: window.scrollX,
-        viewport: window.innerWidth,
-        total: Math.max(document.documentElement.scrollWidth, document.body?.scrollWidth ?? 0),
-      };
-    }
-    return {
-      current: window.scrollY,
-      viewport: window.innerHeight,
-      total: Math.max(document.documentElement.scrollHeight, document.body?.scrollHeight ?? 0),
-    };
+/** Reads the surface's current scroll geometry. A missing container throws. */
+async function readGeometry({ page, container, axis }: Surface): Promise<ScrollGeometry> {
+  if (container) {
+    return container.evaluate(
+      (el, a) =>
+        a === 'x'
+          ? { current: el.scrollLeft, viewport: el.clientWidth, total: el.scrollWidth }
+          : { current: el.scrollTop, viewport: el.clientHeight, total: el.scrollHeight },
+      axis,
+    );
+  }
+  return page.evaluate((a) => {
+    const root = document.documentElement;
+    return a === 'x'
+      ? {
+          current: window.scrollX,
+          viewport: window.innerWidth,
+          total: Math.max(root.scrollWidth, document.body?.scrollWidth ?? 0),
+        }
+      : {
+          current: window.scrollY,
+          viewport: window.innerHeight,
+          total: Math.max(root.scrollHeight, document.body?.scrollHeight ?? 0),
+        };
   }, axis);
-  return { current: g.current, viewport: g.viewport, total: g.total };
+}
+
+/** The furthest position the surface can be scrolled to. */
+function scrollRange(geom: ScrollGeometry): number {
+  return Math.max(0, geom.total - geom.viewport);
 }
 
 /**
- * Reads container scroll geometry for the chosen axis plus the center of
- * its viewport-relative bounding box (for cursor parking). Returns `null`
- * if the element resolves to nothing.
- */
-async function readContainerGeometry(
-  container: Locator,
-  axis: 'x' | 'y',
-): Promise<ScrollGeometry | null> {
-  return container
-    .evaluate((el, a: 'x' | 'y') => {
-      const rect = el.getBoundingClientRect();
-      const isX = a === 'x';
-      return {
-        current: isX ? el.scrollLeft : el.scrollTop,
-        viewport: isX ? el.clientWidth : el.clientHeight,
-        total: isX ? el.scrollWidth : el.scrollHeight,
-        hover: {
-          x: rect.left + rect.width / 2,
-          y: rect.top + rect.height / 2,
-        },
-      } as const;
-    }, axis)
-    .catch(() => null);
-}
-
-/**
- * Resolves a `ScrollTarget` to an absolute scroll position on the active
- * axis (window scroll or container scroll, vertical or horizontal).
+ * Resolves a `ScrollTarget` to a position the surface can reach on its axis.
  */
 async function resolveTarget(
   target: ScrollTarget | undefined,
-  ctx: ScrollContext,
+  surface: Surface,
   geom: ScrollGeometry,
-  container: Locator | null,
-  axis: 'x' | 'y',
-  block: 'start' | 'center' | 'end' | 'nearest' = 'start',
-): Promise<number> {
-  if (target === undefined || target === 'natural') return geom.current + geom.viewport;
-  if (target === 'end') return geom.total;
-  if (target === 'top') return 0;
-  if (typeof target === 'object' && 'by' in target) return geom.current + target.by;
-  if (typeof target === 'object' && 'to' in target) return target.to;
-
-  // Element target — selector string or Locator.
-  const elementLocator =
-    typeof target === 'string' && !RESERVED_TARGETS.has(target)
-      ? ctx.page.locator(target)
-      : typeof target === 'string'
-        ? null
-        : target;
-  if (!elementLocator) return geom.current + geom.viewport;
-
-  return container
-    ? resolveElementWithinContainer(elementLocator, container, geom, axis, block)
-    : resolveElementInWindow(elementLocator, geom, axis, block);
-}
-
-/**
- * Computes the scroll position needed to align a window-level element per
- * `block` along the chosen axis. `rect.x` / `rect.y` are viewport-relative;
- * absolute position is `geom.current + rect.{axis}`.
- */
-async function resolveElementInWindow(
-  elementLocator: Locator,
-  geom: ScrollGeometry,
-  axis: 'x' | 'y',
-  block: 'start' | 'center' | 'end' | 'nearest',
-): Promise<number> {
-  const rect = await elementLocator.boundingBox().catch(() => null);
-  if (!rect) return geom.current;
-  const relStart = axis === 'x' ? rect.x : rect.y;
-  const length = axis === 'x' ? rect.width : rect.height;
-  const absoluteStart = geom.current + relStart;
-  const absoluteEnd = absoluteStart + length;
-  if (block === 'start') return absoluteStart;
-  if (block === 'end') return absoluteEnd - geom.viewport;
-  if (block === 'nearest') {
-    if (relStart >= 0 && relStart + length <= geom.viewport) return geom.current;
-    if (relStart < 0) return absoluteStart;
-    return absoluteEnd - geom.viewport;
+  block: ScrollOptions['block'] = 'start',
+): Promise<Destination> {
+  const at = (position: number, kind: Destination['kind']): Destination => ({
+    position: Math.max(0, Math.min(scrollRange(geom), position)),
+    kind,
+  });
+  if (target === undefined || target === 'natural') {
+    return at(geom.current + geom.viewport, 'distance');
   }
-  return absoluteStart - (geom.viewport - length) / 2;
+  if (target === 'end') return at(geom.total, 'distance');
+  if (target === 'top') return at(0, 'position');
+  if (typeof target === 'object' && 'by' in target) return at(geom.current + target.by, 'distance');
+  if (typeof target === 'object' && 'to' in target) return at(target.to, 'position');
+
+  const { page, container, axis } = surface;
+  const element = typeof target === 'string' ? (container ?? page).locator(target) : target;
+  const span = container
+    ? await measureInContainer(element, container, axis)
+    : await measureInWindow(element, axis);
+  // Attached but not rendered: there is nowhere to go, and nothing is wrong.
+  if (!span) return at(geom.current, 'element');
+  return at(geom.current + alignSpan(span, geom.viewport, block), 'element');
+}
+
+/** An element's extent along the axis, from the leading edge of the visible area. */
+interface Span {
+  readonly start: number;
+  readonly length: number;
+}
+
+/** How far to scroll so that `span` sits in the visible area the way `block` asks. */
+function alignSpan(
+  { start, length }: Span,
+  viewport: number,
+  block: NonNullable<ScrollOptions['block']>,
+): number {
+  const toEnd = start + length - viewport;
+  if (block === 'start') return start;
+  if (block === 'end') return toEnd;
+  if (block === 'center') return start - (viewport - length) / 2;
+  // 'nearest'
+  if (start >= 0 && toEnd <= 0) return 0;
+  return start < 0 ? start : toEnd;
+}
+
+/** Measures an element against the viewport. `null` when it has no box. */
+async function measureInWindow(element: Locator, axis: 'x' | 'y'): Promise<Span | null> {
+  const box = await element.boundingBox();
+  if (!box) return null;
+  return axis === 'x' ? { start: box.x, length: box.width } : { start: box.y, length: box.height };
 }
 
 /**
- * Computes the container's `scrollTop` / `scrollLeft` needed to align an
- * element per `block` along the chosen axis. Element offset from the
- * container's content origin =
- *   `(element.rect.{axis} - container.rect.{axis}) + container.scroll{axis}`
- * regardless of whether the container is the element's positioning ancestor.
+ * Measures an element against the container it scrolls in: from the inside of
+ * the container's border, which is where its content starts. `null` when the
+ * element has no box. Both are measured in one step, so nothing can move in
+ * between.
  */
-async function resolveElementWithinContainer(
-  elementLocator: Locator,
+async function measureInContainer(
+  element: Locator,
   container: Locator,
-  geom: ScrollGeometry,
   axis: 'x' | 'y',
-  block: 'start' | 'center' | 'end' | 'nearest',
-): Promise<number> {
-  const rects = await container
-    .evaluate(
-      (containerEl, args: { sel: string | null; axis: 'x' | 'y' }) => {
-        const elementEl = args.sel ? document.querySelector(args.sel) : null;
-        // The element may not be a child of the container — handle that too.
-        const targetEl = elementEl ?? (containerEl.querySelector(':scope > *') as Element | null);
-        if (!targetEl) return null;
-        const cRect = containerEl.getBoundingClientRect();
-        const eRect = targetEl.getBoundingClientRect();
+): Promise<Span | null> {
+  const handle = await element.elementHandle();
+  try {
+    const measured = await container.evaluate(
+      (root, args) => {
+        const el = args.handle as Element;
+        // Up through what is rendered around the element, shadow roots and
+        // slots included, which `contains()` does not see across.
+        let node: Node | null = el;
+        while (node && node !== root) {
+          node =
+            (node as Element).assignedSlot ?? node.parentNode ?? (node as ShadowRoot).host ?? null;
+        }
+        if (!node) return 'outside' as const;
+        if (el.getClientRects().length === 0) return null;
+        const outer = root.getBoundingClientRect();
+        const inner = el.getBoundingClientRect();
         return args.axis === 'x'
-          ? { relStart: eRect.left - cRect.left, length: eRect.width }
-          : { relStart: eRect.top - cRect.top, length: eRect.height };
+          ? { start: inner.left - outer.left - root.clientLeft, length: inner.width }
+          : { start: inner.top - outer.top - root.clientTop, length: inner.height };
       },
-      { sel: await locatorSelector(elementLocator), axis },
-    )
-    .catch(() => null);
-  if (!rects) return geom.current;
-  // Offset from container's content origin = (visual delta) + scroll position.
-  const offsetStart = rects.relStart + geom.current;
-  const offsetEnd = offsetStart + rects.length;
-  if (block === 'start') return offsetStart;
-  if (block === 'end') return offsetEnd - geom.viewport;
-  if (block === 'nearest') {
-    if (rects.relStart >= 0 && rects.relStart + rects.length <= geom.viewport) {
-      return geom.current;
+      { handle, axis },
+    );
+    if (measured === 'outside') {
+      throw new Error(
+        `Cannot scroll: ${element} is not inside ${container}, so scrolling that container ` +
+          'cannot bring it into view.',
+      );
     }
-    if (rects.relStart < 0) return offsetStart;
-    return offsetEnd - geom.viewport;
+    return measured;
+  } finally {
+    await handle?.dispose();
   }
-  return offsetStart - (geom.viewport - rects.length) / 2;
-}
-
-/**
- * Best-effort recovery of the selector string a Locator wraps. Playwright's
- * `Locator.toString()` returns something like `locator('css=#foo')` — we
- * strip the wrapper to get the inner selector. Falls back to `null` when
- * the format isn't recognized; the caller treats that as "no element."
- *
- * Fragile by design: depends on Playwright's internal `toString()` shape,
- * which isn't a stable public API. Used only when resolving element
- * targets *inside* a `within` container, since the executor needs to
- * `querySelector` from the container's perspective rather than the
- * document's. For chained Locators (e.g. `page.locator('foo').first()`)
- * the regex grabs the first quoted selector and ignores chained
- * refinements — good enough for the common case, but worth a richer
- * approach if Playwright ever changes the shape.
- */
-async function locatorSelector(locator: Locator): Promise<string | null> {
-  const s = locator.toString?.();
-  if (typeof s !== 'string') return null;
-  const match = /locator\(['"](.+?)['"]/.exec(s);
-  if (!match) return null;
-  const raw = match[1] ?? '';
-  // Strip an "engine=" prefix when present (Playwright sometimes prepends one).
-  const eq = raw.indexOf('=');
-  return eq > 0 && /^[a-z]+$/.test(raw.slice(0, eq)) ? raw.slice(eq + 1) : raw;
 }
 
 /**
@@ -518,58 +452,216 @@ async function locatorSelector(locator: Locator): Promise<string | null> {
  * handler, which is part of HumanJS's "dispatch what a human dispatches"
  * promise.
  *
- * For container scrolls, advances `scrollLeft` / `scrollTop` directly via
- * `container.evaluate`. Playwright's `page.mouse.wheel` doesn't reliably
- * route into nested overflow containers (the event hits the element under
- * the cursor but may scroll a parent or no element instead). Direct
- * property assignment is deterministic — it always scrolls the target —
- * and the brand promise stays intact because the planner still owns the
- * bell-curve cadence, mid-scroll pauses, and overshoot.
+ * The scroll position is stepped directly instead, on the same cadence, when
+ * a wheel would not get there: for a container, on a touch pointer (which has
+ * no wheel to turn), and for a page whose cursor is resting on something that
+ * would scroll in its place. The brand promise stays intact because the
+ * planner still owns the bell-curve cadence, mid-scroll pauses, and overshoot.
  *
- * `pageInput: 'assign'` steps the page's own scroll position the same way
- * instead of dispatching wheel events — for touch pointers, which have no
- * wheel to turn.
+ * Steps are whole pixels, with the fraction carried to the next one: the
+ * browser drops fractions of a pixel from every step, and dozens of steps
+ * would add up to a scroll that ends several pixels short.
  */
 async function walkSegments(
-  page: Page,
+  surface: Surface,
   segments: readonly ScrollSegment[],
-  axis: 'x' | 'y',
-  container: Locator | null,
-  pageInput: 'wheel' | 'assign',
+  ctx: ScrollContext,
 ): Promise<void> {
+  const { page, container, axis } = surface;
+  const hasWheel = !container && !ctx.touch;
+  let planned = 0;
+  let sent = 0;
+  // Whether something else would take the next turn. Asked for every one,
+  // because the page is moving and the cursor is not: a list further down can
+  // arrive under it at any step. The question goes out along with the turn
+  // before, so it costs no time.
+  let isTaken: boolean | undefined;
+  const pace = createPacer();
   for (const segment of segments) {
-    if (segment.delayBeforeMs > 0) await sleep(segment.delayBeforeMs);
-    if (segment.delta === 0) continue;
-    if (container) {
-      await container.evaluate(
-        (el, args) => {
-          const a = args as { axis: 'x' | 'y'; delta: number };
-          // Direct property assignment is more reliable than `scrollBy()`
-          // — some flex/grid layouts have edge cases where scrollBy
-          // becomes a no-op despite the element being scrollable.
-          if (a.axis === 'x') el.scrollLeft += a.delta;
-          else el.scrollTop += a.delta;
-        },
-        { axis, delta: segment.delta },
-      );
-    } else if (pageInput === 'assign') {
-      await page.evaluate(
-        (args) => {
-          // 'instant' so a page with `scroll-behavior: smooth` does not turn
-          // each small step into its own animation.
-          const by = args.axis === 'x' ? { left: args.delta } : { top: args.delta };
-          window.scrollBy({ ...by, behavior: 'instant' });
-        },
-        { axis, delta: segment.delta },
-      );
-    } else if (axis === 'x') {
-      await page.mouse.wheel(segment.delta, 0);
-    } else {
-      await page.mouse.wheel(0, segment.delta);
+    await pace(segment.delayBeforeMs);
+    // After a pause an overshoot turns back, and other things lie ahead.
+    if (segment.delta === 0) isTaken = undefined;
+    planned += segment.delta;
+    const delta = Math.round(planned) - sent;
+    if (delta === 0) continue;
+    sent += delta;
+
+    if (!hasWheel) {
+      await moveBy(surface, delta);
+      continue;
     }
+    isTaken ??= await wheelWouldBeTaken(ctx, axis, delta);
+    const turn = isTaken
+      ? moveBy(surface, delta)
+      : page.mouse.wheel(axis === 'x' ? delta : 0, axis === 'y' ? delta : 0);
+    [isTaken] = await Promise.all([wheelWouldBeTaken(ctx, axis, delta), turn]);
   }
 }
 
-function clamp(value: number, min: number, max: number): number {
-  return Math.max(min, Math.min(max, value));
+/**
+ * Whether something other than the page would take a wheel turn of `delta` for
+ * itself: a list or panel with its own scrollbar, or an embedded document,
+ * that the cursor is resting on.
+ *
+ * Looks a few turns ahead too: at what the ones that have not reached the
+ * screen yet, and the one being asked about, bring under the cursor.
+ */
+async function wheelWouldBeTaken(
+  ctx: ScrollContext,
+  axis: 'x' | 'y',
+  delta: number,
+): Promise<boolean> {
+  return ctx.page.evaluate(
+    ({ x, y, axis, delta }) => {
+      const scrollerAt = (px: number, py: number): boolean => {
+        let at = document.elementFromPoint(px, py);
+        while (at?.shadowRoot) {
+          const inner = at.shadowRoot.elementFromPoint(px, py);
+          if (!inner || inner === at) break;
+          at = inner;
+        }
+        let node: Node | null = at;
+        while (node && node !== document.body && node !== document.documentElement) {
+          if (node instanceof Element) {
+            if (/^i?frame$/i.test(node.tagName)) return true;
+            const style = getComputedStyle(node);
+            const overflow = axis === 'x' ? style.overflowX : style.overflowY;
+            const room =
+              axis === 'x'
+                ? node.scrollWidth - node.clientWidth
+                : node.scrollHeight - node.clientHeight;
+            if (room > 0 && /auto|scroll|overlay/.test(overflow)) return true;
+          }
+          node =
+            (node as Element).assignedSlot ?? node.parentNode ?? (node as ShadowRoot).host ?? null;
+        }
+        return false;
+      };
+      return [0, delta, 2 * delta, 3 * delta].some((ahead) =>
+        axis === 'x' ? scrollerAt(x + ahead, y) : scrollerAt(x, y + ahead),
+      );
+    },
+    { ...ctx.getMousePosition(), axis, delta },
+  );
+}
+
+/** Closer than this is there: positions are fractional on high-density screens. */
+const POSITION_TOLERANCE_PX = 1;
+
+/** A page counts as at rest once its position has held for this many reads. */
+const STILL_READS = 5;
+const STILL_POLL_MS = 16;
+/** Stop waiting for a page that never settles (an animation, a ticker). */
+const MAX_SETTLE_MS = 1500;
+
+/**
+ * Looks at where a scroll ended and puts right whatever is missing. Returns
+ * the position the surface is left at.
+ *
+ * Input can fall short of the plan without failing: a wheel handler keeps
+ * some of it, a snap point pulls the position back, another scroller takes a
+ * turn. What is left is made up by stepping the position, without drawing any
+ * randomness — how much is missing depends on the page, and must not decide
+ * what the rest of a seeded session does.
+ *
+ * A page that changed size on the way is a different matter: images loaded
+ * above, a feed added rows, and the browser moved the position to keep what is
+ * on screen in place. A number worked out before that no longer points at the
+ * same content. An element is measured again; a distance has been travelled
+ * and is left alone, so a feed that grows is not chased; a position is still
+ * the position that was asked for.
+ */
+async function settle(
+  surface: Surface,
+  destination: Destination,
+  before: ScrollGeometry,
+  ctx: ScrollContext,
+  measureAgain: (now: ScrollGeometry) => Promise<number>,
+): Promise<number> {
+  let now = await readGeometry(surface);
+  let goal = destination.position;
+  const isThere = () => Math.abs(now.current - goal) < POSITION_TOLERANCE_PX;
+
+  // The last of the wheel may still be on its way to the screen, or animating.
+  let still = 1;
+  for (let waited = 0; still < STILL_READS && waited < MAX_SETTLE_MS; waited += STILL_POLL_MS) {
+    if (now.total === before.total && isThere()) return now.current;
+    await sleep(STILL_POLL_MS);
+    const last = now.current;
+    now = await readGeometry(surface);
+    still = Math.abs(now.current - last) < 0.5 ? still + 1 : 1;
+  }
+
+  if (now.total !== before.total) {
+    if (destination.kind === 'distance') return now.current;
+    if (destination.kind === 'element') goal = await measureAgain(now);
+  }
+  if (isThere()) return now.current;
+
+  const steady = { ...ctx.personality.scroll, segmentDelayJitter: 0 };
+  const steps = planScroll(now.current, goal, steady, ctx.rng, {
+    forceOvershoot: false,
+    withPauses: false,
+    personalitySpeed: ctx.personality.speed,
+    speedFactor: speedModeFactor(ctx.speed),
+  });
+  const pace = createPacer();
+  for (const step of steps) {
+    await pace(step.delayBeforeMs);
+    await moveBy(surface, step.delta);
+  }
+  return setPosition(surface, goal);
+}
+
+/**
+ * Steps the scroll position by `delta`. `'instant'` because a surface with
+ * `scroll-behavior: smooth` would otherwise turn each small step into an
+ * animation of its own, and the next step would start from wherever that one
+ * had got to.
+ */
+async function moveBy({ page, container, axis }: Surface, delta: number): Promise<void> {
+  if (container) {
+    await container.evaluate(
+      (el, args) => {
+        // Reading the position and setting it works in flex and grid layouts
+        // where `scrollBy()` has been seen to do nothing.
+        el.scrollTo(
+          args.axis === 'x'
+            ? { left: el.scrollLeft + args.delta, behavior: 'instant' }
+            : { top: el.scrollTop + args.delta, behavior: 'instant' },
+        );
+      },
+      { axis, delta },
+    );
+    return;
+  }
+  await page.evaluate(
+    (args) => {
+      const by = args.axis === 'x' ? { left: args.delta } : { top: args.delta };
+      window.scrollBy({ ...by, behavior: 'instant' });
+    },
+    { axis, delta },
+  );
+}
+
+/** Puts the surface at `pos` in one go, and returns the position it took. */
+async function setPosition({ page, container, axis }: Surface, pos: number): Promise<number> {
+  if (container) {
+    return container.evaluate(
+      (el, args) => {
+        const to = args.axis === 'x' ? { left: args.pos } : { top: args.pos };
+        el.scrollTo({ ...to, behavior: 'instant' });
+        return args.axis === 'x' ? el.scrollLeft : el.scrollTop;
+      },
+      { axis, pos },
+    );
+  }
+  return page.evaluate(
+    (args) => {
+      const to = args.axis === 'x' ? { left: args.pos } : { top: args.pos };
+      window.scrollTo({ ...to, behavior: 'instant' });
+      return args.axis === 'x' ? window.scrollX : window.scrollY;
+    },
+    { axis, pos },
+  );
 }

@@ -355,6 +355,8 @@ await human.scroll();           // ~one viewport down, humanized
 
 `human.scroll()` produces multi-segment scroll motion with a bell-curve velocity profile (slow start, fast middle, slow end), optional mid-scroll micro-pauses, and — for the `distracted` personality — occasional overshoot + correction. Page scrolls dispatch real `wheel` events; container scrolls advance the element's scroll position directly (more reliable inside nested overflow containers).
 
+A page scroll moves the page. Where the cursor is resting on a list or an iframe that would take the wheel for itself, the page's position is stepped directly until that is out of the way.
+
 **Target options:**
 
 ```ts
@@ -383,7 +385,7 @@ await human.scroll('#newest-item', { within: '.feed', block: 'end' });
 await human.scroll({ by: -200 }, { within: modalBody });          // scroll up inside a modal
 ```
 
-Every target shape (`'natural'`, `'top'`, `'end'`, selectors, `{ by }`, `{ to }`) applies relative to the container. In humanized mode the cursor parks over the container's center (so an `installMouseHelper` overlay reads as "human hand on the wheel") and each segment advances the container's `scrollLeft` / `scrollTop` directly — more reliable than wheel events inside nested overflow containers. In `'instant'` mode the container's scroll position is set with a single `scrollTo` call.
+Every target shape (`'natural'`, `'top'`, `'end'`, selectors, `{ by }`, `{ to }`) applies relative to the container. A selector is looked up inside the container, so it does not have to be unique on the page; a `Locator` is used as it is. In humanized mode the cursor walks over to the container's center (so an `installMouseHelper` overlay reads as "human hand on the wheel") and each segment advances the container's `scrollLeft` / `scrollTop` directly — more reliable than wheel events inside nested overflow containers. In `'instant'` mode the container's scroll position is set with a single `scrollTo` call.
 
 **Horizontal scroll** via `axis: 'x'` — same target shapes apply to the X axis:
 
@@ -407,6 +409,10 @@ await human.scroll('#footer', { overshoot: true });
 ```ts
 const { from, to, distance, durationMs } = await human.scroll('end');
 ```
+
+`to` is where the surface ended, read back from the page. Whatever the motion left undone is made up before returning, so `'human'` and `'instant'` end in the same place; a snap point can still pull the position to the nearest slide, and `to` then says so. If the page changed size on the way, an element target is measured again and followed, and a feed that grew is not chased.
+
+A target or container that is missing, or that matches several elements, fails with Playwright's own error. An element that is on the page but not rendered (`display: none`) has nowhere to scroll to, and the scroll stays put.
 
 In `speed: 'instant'`, the page jumps directly via `window.scrollTo` — no wheel events — but the action still fires for observability.
 

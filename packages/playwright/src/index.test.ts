@@ -3,6 +3,7 @@ import type { Locator, Page } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
 import { createHuman, type KeyOrChord } from './index';
 import { actionablePage } from './internal/mock-actions';
+import { mockScroller } from './internal/mock-scroll';
 
 interface MockLocator {
   focus: ReturnType<typeof vi.fn>;
@@ -15,16 +16,11 @@ interface MockLocator {
 }
 
 /**
- * Page mock for scroll tests. Returns geometry (`{ current, viewport, total }`)
- * from a geometry-read evaluate, captures `window.scrollTo` positions in
- * `scrollToCalls`, and records `page.mouse.wheel` deltas separately by
- * axis (`wheelDeltas` for Y, `wheelDeltasX` for X) so horizontal-scroll
- * tests can assert on the right axis.
- *
- * Note: the evaluate-call discrimination relies on internal arg shapes
- * from the executor (`'pos' in arg` → scrollTo; otherwise → geometry).
- * If you rename `pos` in `executeScroll`, update this mock too — the
- * tests would otherwise silently stop tracking the calls they claim to.
+ * Page mock for scroll tests, over a {@link mockScroller}. Captures the
+ * positions the page is put at in `scrollToCalls`, and records
+ * `page.mouse.wheel` deltas separately by axis (`wheelDeltas` for Y,
+ * `wheelDeltasX` for X) so horizontal-scroll tests can assert on the right
+ * axis.
  */
 function makeScrollMockPage(
   options: {
@@ -42,9 +38,12 @@ function makeScrollMockPage(
   wheelDeltasX: number[];
   scrollToCalls: number[];
 } {
-  const scrollY = options.scrollY ?? 0;
   const viewport = options.viewport ?? 800;
-  const docHeight = options.docHeight ?? 5000;
+  const scroller = mockScroller({
+    position: options.scrollY ?? 0,
+    viewport,
+    total: options.docHeight ?? 5000,
+  });
   const defaultElementBox = {
     x: 0,
     y: options.elementY ?? 1500,
@@ -60,33 +59,23 @@ function makeScrollMockPage(
   };
   const wheelDeltas: number[] = [];
   const wheelDeltasX: number[] = [];
-  const scrollToCalls: number[] = [];
   const page = {
     goto: vi.fn().mockResolvedValue(null),
     locator: vi.fn().mockReturnValue(locator as unknown as Locator),
     keyboard: { press: vi.fn().mockResolvedValue(undefined) },
-    evaluate: vi.fn().mockImplementation((_fn: unknown, arg?: unknown) => {
-      // Arg form → window.scrollTo(...) in the executor's instant path.
-      // The executor passes `{ axis, pos }` so it can pick the right axis;
-      // we only care about `pos` for the assertion.
-      if (arg && typeof arg === 'object' && 'pos' in arg) {
-        scrollToCalls.push((arg as { pos: number }).pos);
-        return Promise.resolve(undefined);
-      }
-      // Single-arg form → page geometry read (axis as a string).
-      return Promise.resolve({ current: scrollY, viewport, total: docHeight });
-    }),
+    evaluate: scroller.evaluate,
     mouse: {
       wheel: vi.fn().mockImplementation((dx: number, dy: number) => {
         wheelDeltas.push(dy);
         wheelDeltasX.push(dx);
+        scroller.position += dx + dy;
         return Promise.resolve();
       }),
     },
     viewportSize: () => ({ width: 1280, height: viewport }),
   } as unknown as Page;
   actionablePage(page);
-  return { page, locator, wheelDeltas, wheelDeltasX, scrollToCalls };
+  return { page, locator, wheelDeltas, wheelDeltasX, scrollToCalls: scroller.jumps };
 }
 
 interface MockPage {
@@ -1465,24 +1454,13 @@ describe('createHuman', () => {
     });
 
     describe('within (scrollable container)', () => {
-      /**
-       * Container mock for `within`-scroll tests. Routes container.evaluate
-       * by inspecting the second arg's shape:
-       *   - `{ axis, pos }`   → `el.scrollTo(...)` in instant mode
-       *   - `{ axis, delta }` → `el.scrollLeft += delta` / `scrollTop += delta`
-       *                          per humanized segment
-       *   - axis-only string  → geometry read
-       *
-       * Tightly coupled to the executor's internal arg field names (`pos`,
-       * `delta`). Rename either side without updating both and tests pass
-       * silently while no calls are recorded.
-       */
+      /** A container that scrolls, on a page that does not. */
       function makeWithinMockPage(
         options: {
           scrollTop?: number;
           clientHeight?: number;
           scrollHeight?: number;
-          containerRect?: { left: number; top: number; width: number; height: number };
+          containerRect?: { x: number; y: number; width: number; height: number };
         } = {},
       ): {
         page: Page;
@@ -1492,38 +1470,23 @@ describe('createHuman', () => {
         wheelDeltas: number[];
         mouseMoves: Array<{ x: number; y: number }>;
       } {
-        const scrollTop = options.scrollTop ?? 0;
-        const clientHeight = options.clientHeight ?? 400;
-        const scrollHeight = options.scrollHeight ?? 2000;
-        const rect = options.containerRect ?? { left: 100, top: 100, width: 600, height: 400 };
-        const containerScrollToCalls: number[] = [];
-        const containerScrollByCalls: number[] = [];
+        const scroller = mockScroller({
+          position: options.scrollTop ?? 0,
+          viewport: options.clientHeight ?? 400,
+          total: options.scrollHeight ?? 2000,
+        });
         const wheelDeltas: number[] = [];
         const mouseMoves: Array<{ x: number; y: number }> = [];
 
         const container: MockLocator = {
           focus: vi.fn().mockResolvedValue(undefined),
           pressSequentially: vi.fn().mockResolvedValue(undefined),
-          evaluate: vi.fn().mockImplementation((_fn: unknown, arg?: unknown) => {
-            // Arg form distinguishes the three container.evaluate paths:
-            //  - `{ axis, pos }`  → container.scrollTo (instant mode)
-            //  - `{ axis, delta }` → container.scrollBy (humanized walk)
-            //  - axis-only string  → container geometry read
-            if (arg && typeof arg === 'object' && 'pos' in arg) {
-              containerScrollToCalls.push((arg as { pos: number }).pos);
-              return Promise.resolve(undefined);
-            }
-            if (arg && typeof arg === 'object' && 'delta' in arg) {
-              containerScrollByCalls.push((arg as { delta: number }).delta);
-              return Promise.resolve(undefined);
-            }
-            return Promise.resolve({
-              current: scrollTop,
-              viewport: clientHeight,
-              total: scrollHeight,
-              hover: { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 },
-            });
-          }),
+          evaluate: scroller.evaluate,
+          boundingBox: vi
+            .fn()
+            .mockResolvedValue(
+              options.containerRect ?? { x: 100, y: 100, width: 600, height: 400 },
+            ),
         };
         const page = {
           goto: vi.fn().mockResolvedValue(null),
@@ -1539,14 +1502,15 @@ describe('createHuman', () => {
               return Promise.resolve();
             }),
           },
+          evaluate: vi.fn().mockResolvedValue({ width: 1280, height: 720 }),
           viewportSize: () => ({ width: 1280, height: 720 }),
         } as unknown as Page;
         actionablePage(page);
         return {
           page,
           container,
-          containerScrollToCalls,
-          containerScrollByCalls,
+          containerScrollToCalls: scroller.jumps,
+          containerScrollByCalls: scroller.steps,
           wheelDeltas,
           mouseMoves,
         };
@@ -1609,22 +1573,25 @@ describe('createHuman', () => {
         await human.scroll({ to: 500 }, { within: '#log' });
         expect(containerScrollToCalls).toEqual([500]);
         // The window evaluate should not have been touched for this scroll.
-        expect((page as unknown as { evaluate?: unknown }).evaluate).toBeUndefined();
+        expect(page.evaluate).not.toHaveBeenCalled();
       });
 
-      it('parks the cursor over the container center and applies scrollBy per segment', async () => {
+      it('walks the cursor to the container center and steps the container per segment', async () => {
         const { page, mouseMoves, containerScrollByCalls } = makeWithinMockPage({
           scrollTop: 0,
           clientHeight: 400,
           scrollHeight: 2000,
-          containerRect: { left: 100, top: 100, width: 600, height: 400 },
+          containerRect: { x: 100, y: 100, width: 600, height: 400 },
         });
         const human = await createHuman(page, { speed: 'human', seed: 'within-1' });
         await human.scroll({ by: 300 }, { within: '#log' });
-        // First mouse move is the cursor parking at the container center.
-        expect(mouseMoves[0]).toEqual({ x: 400, y: 300 });
-        // Each non-pause segment dispatches a container.scrollBy. The sum
-        // approximates the requested distance (excludes any pause segments).
+        // From where it was, along a path, to the container center.
+        expect(mouseMoves[0]).toEqual({ x: 0, y: 0 });
+        expect(mouseMoves.length).toBeGreaterThan(10);
+        expect(mouseMoves.at(-1)).toEqual({ x: 400, y: 300 });
+        expect(human.cursorPosition).toEqual({ x: 400, y: 300 });
+        // Each non-pause segment steps the container. They add up to the
+        // requested distance.
         expect(containerScrollByCalls.length).toBeGreaterThan(0);
         const totalDelta = containerScrollByCalls.reduce((s, d) => s + d, 0);
         expect(totalDelta).toBeCloseTo(300, 0);

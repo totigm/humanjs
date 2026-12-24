@@ -738,6 +738,7 @@ export interface HumanRecordOptions {
 export async function createHuman(page: Page, options: CreateHumanOptions = {}): Promise<Human> {
   const personality = resolvePersonality(options.personality ?? 'careful');
   const rng = createRng(options.seed);
+  const sideRng = createRng(options.seed === undefined ? undefined : `${options.seed}/side`);
   const speed = options.speed ?? 'human';
   const plugins = options.plugins ?? [];
   const pointer = await resolvePointer(page, options.pointer ?? 'auto');
@@ -851,6 +852,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     page,
     personality,
     rng,
+    sideRng,
     speed,
     getMousePosition: () => lastMousePosition,
     setMousePosition: (point: Point) => {
@@ -1116,12 +1118,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           type: 'scroll',
           params: { target: description },
         },
-        () =>
-          executeScroll(
-            target,
-            { page, personality, rng, speed, ...(touch ? { touch } : {}) },
-            options,
-          ),
+        () => executeScroll(target, mouseCtx(), options),
       );
     },
     async sleep(ms) {

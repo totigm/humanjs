@@ -8,6 +8,12 @@ export interface CursorContext {
   readonly page: Page;
   readonly personality: Personality;
   readonly rng: Rng;
+  /**
+   * A second stream, derived from the same seed, for motion that comes on top
+   * of the sequence `rng` produces. Drawing it from `rng` would shift every
+   * draw after it, and with them the rest of a seeded session.
+   */
+  readonly sideRng: Rng;
   readonly speed: Speed;
   /** Last known mouse position — used as the path start. */
   readonly getMousePosition: () => Point;
@@ -19,8 +25,11 @@ export interface CursorContext {
  * Walks a humanized Bezier path from the current mouse position to `to`.
  * Always makes the same number of draws from `rng`, whatever the distance.
  */
-export async function walkCursorTo(to: Point, ctx: CursorContext): Promise<void> {
-  const { rng } = ctx;
+export async function walkCursorTo(
+  to: Point,
+  ctx: CursorContext,
+  rng: Rng = ctx.rng,
+): Promise<void> {
   const rawPath = bezierPath(ctx.getMousePosition(), to, rng, {
     curvature: ctx.personality.mouse.curvature,
   });
