@@ -167,7 +167,7 @@ const context = await browser.newContext({ ...devices['Pixel 7'] });
 const page = await context.newPage();
 const human = await createHuman(page); // human.pointer === 'touch'
 
-await human.click('Menu');      // a tap
+await human.click(page.getByRole('button', { name: 'Menu' }));      // a tap
 await human.scroll('#pricing'); // a swipe
 await human.type('#email', 'ana@example.com'); // tap to focus, then type
 ```
