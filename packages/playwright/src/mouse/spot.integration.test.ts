@@ -62,6 +62,7 @@ describe('the spot an action lands on (integration)', () => {
       }),
       rng: createRng('spot'),
       sideRng: createRng('spot/side'),
+      reaimRng: createRng('spot/reaim'),
       getMousePosition: () => known,
       setMousePosition: (point) => {
         known = point;
@@ -156,6 +157,30 @@ describe('the spot an action lands on (integration)', () => {
       expect(await hits()).toEqual(['b']);
       expect(results[0]).not.toHaveProperty('targetShifts');
     });
+  });
+
+  it('does the same after a target that moved as after one that did not', async () => {
+    // The second click of a seeded run, with and without a shift in the first.
+    const secondClick = async (shifts: boolean) => {
+      const human = await open(
+        `<div id="top" style="height:100px"></div>
+        <button id="save" style="display:block;width:240px;height:60px">Save</button>
+        <button id="next" style="position:absolute;left:400px;top:400px;width:240px;height:60px">Next</button>
+        <script>
+          let moves = 0;
+          addEventListener('mousemove', () => {
+            if (${shifts} && ++moves === 8) document.getElementById('top').style.height = '200px';
+          }, true);
+        </script>`,
+        'fast',
+      );
+      await human.click('#save');
+      await human.click('#next');
+      expect(await hits()).toEqual(['save', 'next']);
+      expect(results[0]?.targetShifts?.length ?? 0).toBe(shifts ? 1 : 0);
+      return cursor();
+    };
+    expect(await secondClick(true)).toEqual(await secondClick(false));
   });
 
   it('move() has arrived even if the element goes away when it is reached', async () => {

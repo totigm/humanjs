@@ -9,6 +9,12 @@ import { type Aim, type BoundingBox, inspectSpot, LOOK_TIMEOUT_MS } from './spot
 /** Runtime dependencies for a humanized mouse action. */
 export interface MouseContext extends CursorContext {
   /**
+   * The stream corrections are drawn from. How many there are is up to the
+   * page and to when it moves, and must not decide what the rest of a seeded
+   * session does.
+   */
+  readonly reaimRng: Rng;
+  /**
    * Called each time the cursor has to re-aim because its target moved
    * during the approach. Optional: the action is corrected either way, this
    * only lets the host report it.
@@ -801,8 +807,8 @@ const MAX_REAIMS = 3;
  * time it takes for a finger.
  *
  * Each correction is reported through `ctx.onTargetShift`. On a page that
- * holds still this costs one extra measurement and consumes no randomness,
- * so seeded runs are unchanged.
+ * holds still this costs one extra measurement. Corrections are drawn from a
+ * stream of their own, so a seeded run does the same after them as without.
  */
 export async function followTarget(
   locator: Locator,
@@ -810,6 +816,7 @@ export async function followTarget(
   ctx: MouseContext,
   travel: (to: Point, ctx: MouseContext) => Promise<void> = walkCursorTo,
 ): Promise<Aim> {
+  const aside = { ...ctx, rng: ctx.reaimRng };
   let current = aim;
   for (let reaims = 0; reaims < MAX_REAIMS; reaims++) {
     const look = await lookAgain(locator, current, ctx);
@@ -819,7 +826,7 @@ export async function followTarget(
     // A shift can push the target out of view altogether.
     const viewport = await readViewport(ctx);
     if (viewport && !isBoxCenterInViewport(current.box, viewport)) {
-      await executeScroll(locator, ctx, { block: 'center' });
+      await executeScroll(locator, aside, { block: 'center' });
       const scrolled = await measure(locator);
       if (scrolled) {
         const point = reproject(current.point, current.box, scrolled);
@@ -827,7 +834,7 @@ export async function followTarget(
       }
     }
 
-    await travel(current.point, ctx);
+    await travel(current.point, aside);
     ctx.setMousePosition(current.point);
 
     const settleMs = computeDwellTime(
@@ -835,7 +842,7 @@ export async function followTarget(
       ctx.personality.dwell.preClickJitter,
       ctx.personality,
       ctx.speed,
-      ctx.rng,
+      aside.rng,
     );
     if (settleMs > 0) await sleep(settleMs);
   }
@@ -920,7 +927,7 @@ export async function restOn(locator: Locator, aim: Aim, ctx: MouseContext): Pro
   if (distanceBetween(point, ctx.getMousePosition()) >= TARGET_SHIFT_TOLERANCE_PX) {
     // In instant mode the action itself is what brings the cursor over, and a
     // finger is not on the glass yet.
-    if (ctx.speed !== 'instant' && !ctx.touch) await walkCursorTo(point, ctx);
+    if (ctx.speed !== 'instant' && !ctx.touch) await walkCursorTo(point, ctx, ctx.reaimRng);
     ctx.setMousePosition(point);
   }
   return { box, point, position, isCovered, isEmbedded };
