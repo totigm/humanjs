@@ -1,10 +1,11 @@
 'use client';
 
 import { type Point, type PresetName, resolvePersonality } from '@humanjs/core';
-import { motion, useInView, useReducedMotion } from 'framer-motion';
+import { motion, useInView } from 'framer-motion';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { IN_VIEW_MARGIN } from '../../lib/motion';
 import { makeHumanizedPath, pointAt, toSvgPathD } from '../../lib/path';
+import { useReducedMotion } from '../../lib/use-reduced-motion';
 import { HUMAN_CURSOR_PATH } from './HumanCursorIcon';
 
 const WIDTH = 480;

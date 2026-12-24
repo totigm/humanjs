@@ -6,10 +6,11 @@ import {
   type PresetName,
   resolvePersonality,
 } from '@humanjs/core';
-import { motion, useInView, useReducedMotion } from 'framer-motion';
+import { motion, useInView } from 'framer-motion';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { IN_VIEW_MARGIN } from '../../lib/motion';
+import { useReducedMotion } from '../../lib/use-reduced-motion';
 import { DemoStatusBar } from './DemoStatusBar';
 import { HumanCursorIcon } from './HumanCursorIcon';
 

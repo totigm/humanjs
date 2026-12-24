@@ -9,11 +9,14 @@
     "build": "next build",
     "start": "next start",
     "lint": "biome check .",
+    "test:integration": "vitest run -c vitest.integration.config.ts",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf .next .turbo"
   },
   "dependencies": {
+    "@humanjs/cli": "workspace:^",
     "@humanjs/core": "workspace:^",
+    "@humanjs/playwright": "workspace:^",
     "@vercel/analytics": "^2.0.1",
     "@vercel/speed-insights": "^2.0.0",
     "clsx": "^2.1.1",
@@ -28,6 +31,7 @@
     "@types/node": "^26.6.11",
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
+    "playwright": "^1.65.0",
     "postcss": "^8.5.33",
     "tailwindcss": "^4.3.5",
     "typescript": "^6.0.3"

@@ -7,10 +7,11 @@ import {
   resolvePersonality,
   type ScrollSegment,
 } from '@humanjs/core';
-import { useInView, useReducedMotion } from 'framer-motion';
+import { useInView } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { IN_VIEW_MARGIN } from '../../lib/motion';
+import { useReducedMotion } from '../../lib/use-reduced-motion';
 import { DemoStatusBar } from './DemoStatusBar';
 
 /**

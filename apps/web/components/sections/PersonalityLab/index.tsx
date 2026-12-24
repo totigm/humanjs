@@ -21,7 +21,7 @@ import { Slider } from './Slider';
 
 interface Overrides {
   curvature?: number;
-  jitterPx?: number;
+  travelMs?: number;
 }
 
 export function PersonalityLab() {
@@ -33,8 +33,8 @@ export function PersonalityLab() {
   if (!preset) return null;
 
   const effectiveCurvature = overrides.curvature ?? preset.curvature;
-  const effectiveJitter = overrides.jitterPx ?? 0.7;
-  const dirty = overrides.curvature !== undefined || overrides.jitterPx !== undefined;
+  const effectiveTravel = overrides.travelMs ?? preset.travelMs;
+  const dirty = overrides.curvature !== undefined || overrides.travelMs !== undefined;
   const activeIndex = personalityPresets.findIndex((p) => p.key === active);
 
   const selectAt = (index: number) => {
@@ -115,12 +115,13 @@ export function PersonalityLab() {
               <div className="border-b border-hairline p-5 md:p-6 lg:col-span-3 lg:border-b-0 lg:border-r">
                 <PersonalityCursor
                   personality={active}
-                  overrides={{ curvature: effectiveCurvature, jitterPx: effectiveJitter }}
+                  overrides={{ curvature: effectiveCurvature, travelMs: effectiveTravel }}
                 />
               </div>
 
               <motion.div
                 key={active}
+                data-reveal
                 initial={{ opacity: 0, y: 8 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.4, ease: EASE_EXPO }}
@@ -171,20 +172,20 @@ export function PersonalityLab() {
                   />
 
                   <Slider
-                    label="Jitter (px)"
-                    value={effectiveJitter}
-                    min={0}
-                    max={2}
-                    step={0.1}
-                    format={(v) => v.toFixed(1)}
-                    onChange={(v) => setOverrides((o) => ({ ...o, jitterPx: v }))}
+                    label="Travel (ms per 1000px)"
+                    value={effectiveTravel}
+                    min={100}
+                    max={1200}
+                    step={50}
+                    format={(v) => v.toFixed(0)}
+                    onChange={(v) => setOverrides((o) => ({ ...o, travelMs: v }))}
                   />
                 </div>
 
                 <ConfigSnippet
                   personality={preset.key}
                   curvature={effectiveCurvature}
-                  jitterPx={effectiveJitter}
+                  travelMs={effectiveTravel}
                   dirty={dirty}
                 />
               </motion.div>
