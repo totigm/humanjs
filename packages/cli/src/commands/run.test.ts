@@ -18,6 +18,12 @@ describe('selectFlow', () => {
     expect(selectFlow({ default: flow, run: other }, 'f.ts')).toBe(flow);
   });
 
+  it('finds the flow of a script that was loaded as CommonJS', () => {
+    // All of its exports arrive as one default export.
+    expect(selectFlow({ default: { default: flow } }, 'f.ts')).toBe(flow);
+    expect(selectFlow({ default: { run: flow }, run: flow }, 'f.ts')).toBe(flow);
+  });
+
   it('explains the expected shape instead of failing later on a call', () => {
     expect(() => selectFlow({}, 'flow.ts')).toThrow(UsageError);
     expect(() => selectFlow({}, 'flow.ts')).toThrow(

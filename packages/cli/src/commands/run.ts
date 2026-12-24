@@ -39,7 +39,11 @@ interface FlowModule {
  * shape was expected instead of failing with `x is not a function`.
  */
 export function selectFlow(module: FlowModule, path: string): Flow {
-  const candidate = module.default ?? module.run;
+  // A script loaded as CommonJS arrives with all of its exports under
+  // `default`, so the flow may be one level further in.
+  const wrapped = module.default;
+  const inner = typeof wrapped === 'object' && wrapped !== null ? (wrapped as FlowModule) : module;
+  const candidate = inner.default ?? inner.run ?? module.run;
   if (typeof candidate !== 'function') {
     throw new UsageError(
       `${path} does not export a flow. Export an async function as the default export (or as \`run\`):\n\n` +
@@ -59,15 +63,15 @@ async function loadFlow(path: string): Promise<Flow> {
     throw new UsageError(`Script not found: ${absolute}`);
   }
 
+  const url = pathToFileURL(absolute).href;
   if (/\.[cm]?tsx?$/.test(absolute)) {
-    // tsx registers a loader hook for the rest of the process; only paid
-    // for when the script actually is TypeScript.
-    const { register } = await import('tsx/esm/api');
-    register();
+    // `tsImport` rather than registering tsx's loader: outside a package
+    // marked `"type": "module"`, which is where a loose script usually is,
+    // Node takes a `.ts` for CommonJS and the ESM loader alone cannot run it.
+    const { tsImport } = await import('tsx/esm/api');
+    return selectFlow((await tsImport(url, import.meta.url)) as FlowModule, path);
   }
-
-  const module = (await import(pathToFileURL(absolute).href)) as FlowModule;
-  return selectFlow(module, path);
+  return selectFlow((await import(url)) as FlowModule, path);
 }
 
 export async function runScript(path: string, options: CliOptions): Promise<void> {
