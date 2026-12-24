@@ -134,8 +134,10 @@ describe('record lifecycle (integration)', { timeout: 60_000 }, () => {
         return connection;
       });
 
+      const overlay = '[data-humanjs-cursor], [data-humanjs-touch]';
       await record({ cdpUrl, speed: 'instant' }, async (_human, page) => {
         expect(await page.title()).toBe('theirs');
+        expect(await page.locator(overlay).count()).toBe(2);
       });
 
       // Ours to give up: an open connection keeps the caller's process alive.
@@ -143,6 +145,12 @@ describe('record lifecycle (integration)', { timeout: 60_000 }, () => {
       // Theirs to keep: same process, same tab.
       const tabs = (await (await fetch(`${cdpUrl}/json/list`)).json()) as { title: string }[];
       expect(tabs.map((tab) => tab.title)).toContain('theirs');
+      // Without our cursor in it, or the ring it draws around a click.
+      const again = await connect(cdpUrl);
+      const page = again.contexts()[0]?.pages()[0];
+      await page?.mouse.click(40, 40);
+      expect(await page?.locator('body *').count()).toBe(0);
+      await again.close();
     } finally {
       await quit();
     }

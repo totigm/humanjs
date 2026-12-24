@@ -302,7 +302,12 @@ async function acquireRecordingContext(
         const context = browser.contexts()[0] ?? (await browser.newContext({ ...opts.context }));
         return openPage(context, opts.cursor);
       },
-      () => browser.close(),
+      async () => {
+        // `cursor: false` put none in, so one that is there is somebody else's.
+        const [context] = browser.contexts();
+        if (context && opts.cursor !== false) await removeOverlay(context);
+        await browser.close();
+      },
     );
   }
 
@@ -338,6 +343,30 @@ async function acquireRecordingContext(
       await browser.close();
     },
   );
+}
+
+/** Longest wait for the tabs of a borrowed browser, one of which may be stuck. */
+const TIDY_UP_MS = 1000;
+
+/**
+ * Takes our cursor overlay out of a context that goes on without us. What puts
+ * it into new pages ends with the connection, but not what is in one already.
+ */
+async function removeOverlay(context: BrowserContext): Promise<void> {
+  const frames = context.pages().flatMap((page) => page.frames());
+  const removed = frames.map((frame) =>
+    frame
+      .evaluate(
+        "document.querySelectorAll('[data-humanjs-cursor], [data-humanjs-touch]').forEach((node) => node.remove())",
+      )
+      .catch(() => undefined),
+  );
+  let timer: NodeJS.Timeout | undefined;
+  const longEnough = new Promise((resolve) => {
+    timer = setTimeout(resolve, TIDY_UP_MS);
+  });
+  await Promise.race([Promise.all(removed), longEnough]);
+  clearTimeout(timer);
 }
 
 /** The page to record in a context, with the cursor overlay already installed. */

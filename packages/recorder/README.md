@@ -127,7 +127,7 @@ await record({ output: 'flow.mp4', cdpUrl: 'http://localhost:9222' }, async (hum
 ```
 
 - **`userDataDir`** keeps cookies/logins across runs (a dedicated profile, starts empty).
-- **`cdpUrl`** records a browser you launched yourself — its existing session. HumanJS **never closes** a browser it attached to; it disconnects when the recording is done and leaves its tabs open. Takes precedence over `userDataDir`.
+- **`cdpUrl`** records a browser you launched yourself — its existing session. HumanJS **never closes** a browser it attached to; it disconnects when the recording is done, takes its cursor off the page and leaves the tabs open. Takes precedence over `userDataDir`.
 - **`channel`** (`'chrome'` / `'msedge'`) swaps the binary but, on its own, still uses a fresh profile — pair it with `userDataDir` or `cdpUrl` for real logins.
 
 > You can't attach to your everyday Chrome — it only exposes a CDP port when launched with `--remote-debugging-port`, and Chrome refuses that on the default profile. Use a dedicated `--user-data-dir` (you sign in once there), or `userDataDir` to let HumanJS manage one.
