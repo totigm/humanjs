@@ -50,7 +50,7 @@ describe('parseArgs', () => {
     expect(parseArgs(['replay', 'f.json']).options.timeoutMs).toBeUndefined();
   });
 
-  it.each([['0'], ['abc'], ['-1']])('rejects --timeout=%s', (bad) => {
+  it.each([['0'], ['abc'], ['-1'], ['Infinity'], ['2147483648']])('rejects --timeout=%s', (bad) => {
     expect(() => parseArgs(['replay', 'f.json', `--timeout=${bad}`])).toThrow(/Invalid --timeout/);
   });
 
@@ -234,6 +234,36 @@ describe('flags that are on or off', () => {
   });
 });
 
+describe('a flag the command does nothing with', () => {
+  it.each([
+    ['compare', '--speed', 'fast'],
+    ['compare', '--out', 'shots'],
+    ['demo', '--out', 'shots'],
+    ['run', '--out', 'shots'],
+    ['replay', '--out', 'shots'],
+    ['check', '--record', 'a.gif'],
+    ['check', '--personality', 'fast'],
+    ['check', '--speed', 'fast'],
+    ['check', '--seed', 'a'],
+    ['check', '--color-scheme', 'dark'],
+    ['check', '--reduced-motion'],
+    ['check', '--forced-colors'],
+  ])('is refused: %s %s', (command, flag, ...value) => {
+    // Wherever it is, also before the command it does not belong to.
+    for (const argv of [
+      [command, 'x', flag, ...value],
+      [flag, ...value, command, 'x'],
+    ]) {
+      expect(() => parseArgs(argv)).toThrow(UsageError);
+      expect(() => parseArgs(argv)).toThrow(`${command} does not use ${flag}. It takes: --headed,`);
+    }
+  });
+
+  it('is no reason to refuse help', () => {
+    expect(parseArgs(['compare', '--speed', 'fast', '--help']).command).toBe('help');
+  });
+});
+
 describe('normalizeUrl', () => {
   it.each([
     ['example.com', 'https://example.com'],
@@ -243,10 +273,12 @@ describe('normalizeUrl', () => {
     ['localhost', 'http://localhost'],
     ['localhost:3000', 'http://localhost:3000'],
     ['LOCALHOST:3000/path', 'http://LOCALHOST:3000/path'],
+    ['shop.localhost:3000', 'http://shop.localhost:3000'],
     ['127.0.0.1:8080', 'http://127.0.0.1:8080'],
     ['[::1]:8080', 'http://[::1]:8080'],
     // Not this machine, whatever it starts with.
     ['localhost.example.com', 'https://localhost.example.com'],
+    ['notlocalhost', 'https://notlocalhost'],
   ])('reads %s as %s', (typed, url) => {
     expect(normalizeUrl(typed)).toBe(url);
   });

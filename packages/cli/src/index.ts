@@ -55,8 +55,7 @@ COMMANDS
                    lane freezes on its last frame while the other is
                    still moving; that gap is the whole point.
                    Writes humanjs-compare.mp4 unless you pass --record
-                   with an .mp4, .webm or .gif. Each lane has its own
-                   pace, so --speed does not apply.
+                   with an .mp4, .webm or .gif.
   check <url>      Render the page under each accessibility and theming
                    condition a real machine can be in -- dark,
                    forced-colors, reduced-motion -- write a screenshot of
@@ -85,6 +84,9 @@ COMMANDS
                    .ts files run directly — no build step.
 
 OPTIONS
+  A command refuses a flag it does nothing with: check takes only
+  --viewport, --timeout, --out and --headless, and compare no --speed.
+
   --record <file>       Also record the session. The extension picks the
                         format: .mp4 .webm .gif .json (timeline)
                         .ts (HumanJS script) .spec.ts (Playwright test)
@@ -106,8 +108,8 @@ OPTIONS
   --timeout <ms>        Per-action timeout. Playwright's default is 30000,
                         which makes a failing CI step wait half a minute
                         to tell you something it knew immediately
-  --headless            Run without a window (default is headed, because
-                        the point of demo is watching it)
+  --headed, --headless  With a window, or without one. A window is the
+                        default, because the point of demo is watching it
   -h, --help            Show this
   -v, --version         Show the version
 
