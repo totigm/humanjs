@@ -6,6 +6,11 @@
 # job that installs every dependency and runs the build has no credential, and
 # the one that can publish runs neither: it uploads tarballs made by the other.
 # scripts/rehearse-release.ts runs the same commands on every pull request.
+#
+# Before merging the version pull request, let the runs of this workflow finish.
+# They add to it the changesets merged since. One that is on `main` and not in
+# the pull request when it merges turns that push into another round of
+# versioning, and the versions it was meant to publish never reach npm.
 name: Release
 
 on:
@@ -14,6 +19,9 @@ on:
 
 concurrency:
   group: release-${{ github.ref }}
+  # Every push gets its turn. By default a push cancels the one waiting before
+  # it, and the one waiting may be the push that publishes.
+  queue: max
 
 permissions: {}
 
