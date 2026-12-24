@@ -83,6 +83,23 @@ export class UsageError extends Error {
   }
 }
 
+/**
+ * Turns what a person typed for a URL into one a browser accepts.
+ *
+ * `example.com` is a URL to everyone but `page.goto`, so a missing scheme is
+ * filled in: https, or http for this machine, where a dev server rarely speaks
+ * TLS. A scheme that was typed is left as it is.
+ */
+export function normalizeUrl(input: string): string {
+  const typed = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:about|data|file):)/i.test(input);
+  const local = /^(?:localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?:[:/?#]|$)/i.test(input);
+  const url = typed ? input : `${local ? 'http' : 'https'}://${input}`;
+  if (!URL.canParse(url)) {
+    throw new UsageError(`"${input}" is not a URL. Expected something like https://example.com.`);
+  }
+  return url;
+}
+
 function oneOf<T extends string>(value: string, allowed: readonly T[], flag: string): T {
   if ((allowed as readonly string[]).includes(value)) return value as T;
   throw new UsageError(`Unknown ${flag} "${value}". Expected one of: ${allowed.join(', ')}.`);
@@ -122,6 +139,15 @@ export function parseViewport(value: string): Viewport {
     throw new UsageError(`Invalid --viewport "${value}". Both sides must be at least 1px.`);
   }
   return { width, height };
+}
+
+/**
+ * Refuses a value on a flag that is only ever on or off. Ignoring it would do
+ * the opposite of what `--headless=false` says.
+ */
+function noValue(flag: string, inline: string | undefined, instead = ''): void {
+  if (inline === undefined) return;
+  throw new UsageError(`${flag} takes no value, got "${inline}".${instead}`);
 }
 
 /** Reads the value for a flag, accepting both `--flag value` and `--flag=value`. */
@@ -170,16 +196,20 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     switch (name) {
       case '--help':
       case '-h':
+        noValue(name, inline);
         command = 'help';
         break;
       case '--version':
       case '-v':
+        noValue(name, inline);
         command = 'version';
         break;
       case '--headed':
+        noValue(name, inline, ' Use --headless to run without a window.');
         options = { ...options, headless: false };
         break;
       case '--headless':
+        noValue(name, inline, ' Leave it out, or use --headed, to see the window.');
         options = { ...options, headless: true };
         break;
       case '--out': {
@@ -189,9 +219,11 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         break;
       }
       case '--reduced-motion':
+        noValue(name, inline, ' Leave it out to render without it.');
         options = { ...options, reducedMotion: true };
         break;
       case '--forced-colors':
+        noValue(name, inline, ' Leave it out to render without it.');
         options = { ...options, forcedColors: true };
         break;
       case '--color-scheme': {

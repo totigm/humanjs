@@ -16,14 +16,15 @@
  * yours. The help text below says so, because someone will try.
  */
 
-import { type CliOptions, parseArgs, UsageError } from './args';
+import { type CliOptions, normalizeUrl, parseArgs, UsageError } from './args';
 import { SetupError } from './browser';
 import { runCheck } from './commands/check';
 import { DEFAULT_OUTPUT, runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
 import { runReplay } from './commands/replay';
 import { runScript } from './commands/run';
-import { viewportSuffix } from './export';
+import { assertRecordFormat, recordNeedsFrames, viewportSuffix } from './export';
+import { requireFfmpeg } from './session';
 import { sweep } from './sweep';
 
 // Replaced at build time by tsup's `define`. The fallback is what you
@@ -40,6 +41,8 @@ USAGE
   \`npx humanjs\` resolves to an unrelated 2022 package, not this one.
 
 COMMANDS
+  A <url> can be typed as example.com or localhost:3000.
+
   demo <url>       Drive a page the way a person would skim it: land, read
                    the heading, scroll in stages, drift the cursor over a
                    link. Never clicks — it runs on your site, not ours.
@@ -48,7 +51,9 @@ COMMANDS
                    stack them side by side into one video. The robotic
                    lane freezes on its last frame while the other is
                    still moving; that gap is the whole point.
-                   Writes humanjs-compare.mp4 unless you pass --record.
+                   Writes humanjs-compare.mp4 unless you pass --record
+                   with an .mp4, .webm or .gif. Each lane has its own
+                   pace, so --speed does not apply.
   check <url>      Render the page under each accessibility and theming
                    condition a real machine can be in -- dark,
                    forced-colors, reduced-motion -- write a screenshot of
@@ -86,7 +91,8 @@ OPTIONS
                         trajectory, every time
   --viewport <WxH>      Browser size (1280x800). Accepts a comma-separated
                         list -- 1440x900,390x844 -- to run once per size,
-                        with the size appended to each output filename
+                        with the size in the name of every output file,
+                        or of the folder check writes to
   --reduced-motion      Render under prefers-reduced-motion: reduce. The
                         only way to exercise that path without changing an
                         OS setting -- pair it with --record, since a still
@@ -94,7 +100,7 @@ OPTIONS
   --color-scheme <c>    light | dark
   --forced-colors       Render under forced-colors: active
   --out <dir>           Where check writes its screenshots (humanjs-check)
-  --timeout <ms>        Per-action timeout. Playwright's default is 30000,
+  --timeout <ms>        Per-action timeout, recording or not. Playwright's default is 30000,
                         which makes a failing CI step wait half a minute
                         to tell you something it knew immediately
   --headless            Run without a window (default is headed, because
@@ -113,6 +119,17 @@ EXAMPLES
 
 Docs: https://humanjs.dev`;
 
+/** What to say when a command came without what it works on. */
+const MISSING_TARGET = {
+  demo: 'demo needs a URL, e.g. `humanjs demo https://example.com`.',
+  compare: 'compare needs a URL, e.g. `humanjs compare https://example.com`.',
+  check: 'check needs a URL, e.g. `humanjs check https://example.com`.',
+  replay: 'replay needs a timeline file, e.g. `humanjs replay flow.json`.',
+  run: 'run needs a script path, e.g. `humanjs run flow.ts`.',
+} as const;
+
+type RunnableCommand = keyof typeof MISSING_TARGET;
+
 /**
  * Runs one command once, for one viewport.
  *
@@ -120,43 +137,25 @@ Docs: https://humanjs.dev`;
  * the exit code depends on.
  */
 async function runOnce(
-  command: string,
-  target: string | undefined,
+  command: RunnableCommand,
+  target: string,
   options: CliOptions,
 ): Promise<boolean> {
   switch (command) {
     case 'demo':
-      if (!target) {
-        throw new UsageError('demo needs a URL, e.g. `humanjs demo https://example.com`.');
-      }
-      await runDemo(target, options);
-      return true;
-    case 'run':
-      if (!target) {
-        throw new UsageError('run needs a script path, e.g. `humanjs run flow.ts`.');
-      }
-      await runScript(target, options);
+      await runDemo(normalizeUrl(target), options);
       return true;
     case 'compare':
-      if (!target) {
-        throw new UsageError('compare needs a URL, e.g. `humanjs compare https://example.com`.');
-      }
-      await runCompare(target, options);
+      await runCompare(normalizeUrl(target), options);
       return true;
     case 'check':
-      if (!target) {
-        throw new UsageError('check needs a URL, e.g. `humanjs check https://example.com`.');
-      }
-      await runCheck(target, options);
+      await runCheck(normalizeUrl(target), options);
       return true;
-    case 'replay': {
-      if (!target) {
-        throw new UsageError('replay needs a timeline file, e.g. `humanjs replay flow.json`.');
-      }
+    case 'run':
+      await runScript(target, options);
+      return true;
+    case 'replay':
       return runReplay(target, options);
-    }
-    default:
-      return true;
   }
 }
 
@@ -171,10 +170,13 @@ async function main(): Promise<void> {
     console.log(VERSION);
     return;
   }
+  if (!target) throw new UsageError(MISSING_TARGET[command]);
 
   // `compare` writes a file whether or not one was named, so it gets a name
   // here, before anything is made of it.
   const record = options.record ?? (command === 'compare' ? DEFAULT_OUTPUT : undefined);
+  if (record !== undefined && recordNeedsFrames(assertRecordFormat(record))) await requireFfmpeg();
+
   const runs = sweep(record === undefined ? options : { ...options, record }, viewports);
   let allPassed = true;
   for (const scoped of runs) {

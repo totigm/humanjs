@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseArgs, parseViewport, parseViewportList, UsageError } from './args';
+import { normalizeUrl, parseArgs, parseViewport, parseViewportList, UsageError } from './args';
 
 describe('parseArgs', () => {
   it('defaults to help with no arguments', () => {
@@ -208,5 +208,61 @@ describe('parseArgs viewports', () => {
   it('keeps options.viewport pointing at the first, for single-size callers', () => {
     const parsed = parseArgs(['demo', 'u', '--viewport=1440x900,390x844']);
     expect(parsed.options.viewport).toEqual({ width: 1440, height: 900 });
+  });
+});
+
+describe('flags that are on or off', () => {
+  it.each([
+    '--headless',
+    '--headed',
+    '--reduced-motion',
+    '--forced-colors',
+    '--help',
+    '-h',
+    '--version',
+    '-v',
+  ])('%s refuses a value rather than ignoring it', (flag) => {
+    // `--headless=false` used to turn headless on.
+    for (const value of ['false', 'true', '']) {
+      expect(() => parseArgs(['demo', 'u', `${flag}=${value}`])).toThrow(UsageError);
+      expect(() => parseArgs(['demo', 'u', `${flag}=${value}`])).toThrow(/takes no value/);
+    }
+  });
+
+  it('says how to get what --headless=false was after', () => {
+    expect(() => parseArgs(['demo', 'u', '--headless=false'])).toThrow(/--headed/);
+  });
+});
+
+describe('normalizeUrl', () => {
+  it.each([
+    ['example.com', 'https://example.com'],
+    ['example.com/a?b=c#d', 'https://example.com/a?b=c#d'],
+    ['example.com:8443', 'https://example.com:8443'],
+    // This machine: a dev server, which rarely speaks TLS.
+    ['localhost', 'http://localhost'],
+    ['localhost:3000', 'http://localhost:3000'],
+    ['LOCALHOST:3000/path', 'http://LOCALHOST:3000/path'],
+    ['127.0.0.1:8080', 'http://127.0.0.1:8080'],
+    ['[::1]:8080', 'http://[::1]:8080'],
+    // Not this machine, whatever it starts with.
+    ['localhost.example.com', 'https://localhost.example.com'],
+  ])('reads %s as %s', (typed, url) => {
+    expect(normalizeUrl(typed)).toBe(url);
+  });
+
+  it.each([
+    'http://example.com',
+    'https://localhost:3000',
+    'file:///tmp/page.html',
+    'data:text/html,<p>x',
+    'about:blank',
+  ])('leaves %s alone', (url) => {
+    expect(normalizeUrl(url)).toBe(url);
+  });
+
+  it.each(['not a url', 'http://', 'example.com:port', ''])('refuses %j', (typed) => {
+    expect(() => normalizeUrl(typed)).toThrow(UsageError);
+    expect(() => normalizeUrl(typed)).toThrow(/is not a URL/);
   });
 });
