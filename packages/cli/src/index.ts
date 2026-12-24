@@ -126,8 +126,8 @@ async function onPage<T>(url: string, run: () => Promise<T>): Promise<T> {
 /**
  * Runs one command once, for one viewport.
  *
- * Returns false only when a `replay` failed, which is the sole outcome
- * the exit code depends on.
+ * Returns false when it ran and the answer is no: a `replay` with a failed
+ * step, a `check` of an error page. The exit code depends on it.
  */
 async function runOnce(
   command: string,
@@ -157,8 +157,7 @@ async function runOnce(
       if (!target) {
         throw new UsageError('check needs a URL, e.g. `humanjs check https://example.com`.');
       }
-      await onPage(target, () => runCheck(target, options));
-      return true;
+      return onPage(target, () => runCheck(target, options));
     case 'replay': {
       if (!target) {
         throw new UsageError('replay needs a timeline file, e.g. `humanjs replay flow.json`.');

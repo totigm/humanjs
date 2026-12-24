@@ -157,6 +157,12 @@ export function describeResult(result: ConditionResult, movement: Movement): str
   return `  ${result.name.padEnd(14)} ${result.file}\n                 ${verdict}`;
 }
 
+interface Capture {
+  readonly image: Buffer;
+  /** What the site answered with, when it answered over HTTP. */
+  readonly status: number | undefined;
+}
+
 /**
  * Loads the page under `media` and captures it with time held still. In a
  * profile of its own each time: a page that remembers its first visit (the
@@ -168,7 +174,7 @@ async function capture(
   url: string,
   media: MediaSettings | null,
   options: CliOptions,
-): Promise<Buffer> {
+): Promise<Capture> {
   // On the context, so a page that reads the preference once at boot sees it.
   const context = await browser.newContext({
     viewport: options.viewport,
@@ -186,9 +192,12 @@ async function capture(
     // pause it has already passed is an error.
     await page.clock.install({ time: FROZEN_AT });
     await page.clock.pauseAt(FROZEN_AT + 1000);
-    await page.goto(url, { waitUntil: 'load' });
+    const response = await page.goto(url, { waitUntil: 'load' });
     await page.clock.runFor(SETTLE_MS);
-    return await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
+    return {
+      image: await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' }),
+      status: response?.status(),
+    };
   } finally {
     await context.close();
   }
@@ -301,13 +310,14 @@ export async function measureMovement(
     : { movingPixels, strayPixels, totalPixels, again };
 }
 
-export async function runCheck(url: string, options: CliOptions): Promise<void> {
+/** Returns false when what answered was an error page. */
+export async function runCheck(url: string, options: CliOptions): Promise<boolean> {
   const outDir = options.outDir ?? DEFAULT_OUT_DIR;
   await mkdir(outDir, { recursive: true });
 
   const { headless } = options;
   const browser = await launchBrowser({ headless });
-  const load = async (media: MediaSettings | null): Promise<Buffer> => {
+  const load = async (media: MediaSettings | null): Promise<Capture> => {
     if (media?.forcedColors !== 'active') return capture(browser, url, media, options);
     const highContrast = await launchBrowser({ headless, highContrast: true });
     try {
@@ -319,18 +329,24 @@ export async function runCheck(url: string, options: CliOptions): Promise<void> 
 
   const results: ConditionResult[] = [];
   let movement: Movement = { movingPixels: 0, strayPixels: 0, totalPixels: 0 };
+  let failedWith: number | null = null;
   try {
     // A blank tab to compare screenshots in, kept apart from the page.
     const workbench = await browser.newPage();
 
     let baseline: { readonly image: Buffer; readonly again: Buffer } | null = null;
     for (const { name, media, visibleInStill } of CONDITIONS) {
-      const image = await load(media);
+      const { image, status } = await load(media);
+      if (status !== undefined && status >= 400) failedWith ??= status;
       const file = join(outDir, `${name}.png`);
       await writeFile(file, image);
 
       if (baseline === null) {
-        const measured = await measureMovement(workbench, image, () => load(media));
+        const measured = await measureMovement(
+          workbench,
+          image,
+          async () => (await load(media)).image,
+        );
         movement = measured;
         baseline = { image, again: measured.again };
         results.push({ name, file, verdict: 'same', visibleInStill });
@@ -345,7 +361,11 @@ export async function runCheck(url: string, options: CliOptions): Promise<void> 
   }
 
   console.log(`\nchecked ${url} at ${options.viewport.width}×${options.viewport.height}\n`);
+  if (failedWith !== null) {
+    console.log(`The site answered ${failedWith}, so this is its error page.\n`);
+  }
   const movementLine = describeMovement(movement);
   if (movementLine) console.log(`${movementLine}\n`);
   for (const result of results) console.log(describeResult(result, movement));
+  return failedWith === null;
 }

@@ -278,14 +278,15 @@ describe('runCheck', () => {
    */
   async function report(
     colorFor: (media: Media, profile: Map<string, string>) => number,
-  ): Promise<string> {
+    status = 200,
+  ): Promise<{ text: string; passed: boolean }> {
     vi.mocked(launchBrowser).mockImplementation(async ({ highContrast }) => {
       const newContext = async (media: Media) => {
         const profile = new Map<string, string>();
         const newPage = async () => ({
           ...workbench,
           clock: { install: async () => {}, pauseAt: async () => {}, runFor: async () => {} },
-          goto: async () => null,
+          goto: async () => ({ status: () => status }),
           // As Chromium does: a full page comes out in the colors the browser
           // was started with, whatever the page was told to emulate.
           screenshot: async () =>
@@ -305,8 +306,8 @@ describe('runCheck', () => {
 
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
     const { options } = parseArgs(['check', 'https://example.test', '--out', outDir]);
-    await runCheck('https://example.test', options);
-    return log.mock.calls.join('\n');
+    const passed = await runCheck('https://example.test', options);
+    return { passed, text: log.mock.calls.join('\n') };
   }
 
   /** What the report says about one condition. */
@@ -318,17 +319,26 @@ describe('runCheck', () => {
       .join(' ');
 
   it('sees forced colors on a full page', async () => {
-    const text = await report(({ forcedColors }) => (forcedColors === 'active' ? BLACK : WHITE));
+    const { text, passed } = await report(({ forcedColors }) =>
+      forcedColors === 'active' ? BLACK : WHITE,
+    );
     expect(verdictOn('forced-colors', text)).toContain('renders differently');
     expect(verdictOn('dark', text)).toContain('identical');
+    expect(passed).toBe(true);
   });
 
   it('asks a page that remembers its first theme from scratch every time', async () => {
-    const text = await report(({ colorScheme }, profile) => {
+    const { text } = await report(({ colorScheme }, profile) => {
       const theme = profile.get('theme') ?? colorScheme;
       profile.set('theme', theme);
       return theme === 'dark' ? BLACK : WHITE;
     });
     expect(verdictOn('dark', text)).toContain('renders differently');
+  });
+
+  it('says that it looked at an error page, and does not pass', async () => {
+    const { text, passed } = await report(() => WHITE, 503);
+    expect(text).toContain('The site answered 503');
+    expect(passed).toBe(false);
   });
 });
