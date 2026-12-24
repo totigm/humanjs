@@ -322,7 +322,7 @@ await human.read('article');                       // motion: on
 await human.read('article', { withMotion: false }); // motion: off
 ```
 
-The cursor walks a humanized L→R sweep through every line of rendered text and emits a small return-saccade between lines — same `mousemove` events a real reader would dispatch (so reading-time tooltip / hover handlers fire). Pass `{ withMotion: false }` when you only care about the temporal pattern (typical AI-agent use case).
+The cursor walks a humanized L→R sweep through every line of text that is on screen and emits a small return-saccade between lines — same `mousemove` events a real reader would dispatch (so reading-time tooltip / hover handlers fire). It takes as long as the read does: where there are too many short lines for that, as in a table, the sweeps get coarser and then skip lines. Pass `{ withMotion: false }` when you only care about the temporal pattern (typical AI-agent use case).
 
 For demos and screen recordings, pair it with `installMouseHelper(page)` to render a visible cursor that follows the synthetic motion:
 
@@ -336,6 +336,8 @@ await installMouseHelper(page);
 const human = await createHuman(page, { personality: 'careful' });
 await human.read('article');
 ```
+
+A target that is missing, or that matches several elements, fails with Playwright's own error, like it does for every other primitive.
 
 **Returns** a `ReadResult`:
 

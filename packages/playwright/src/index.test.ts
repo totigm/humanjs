@@ -8,7 +8,6 @@ import { mockScroller } from './internal/mock-scroll';
 interface MockLocator {
   focus: ReturnType<typeof vi.fn>;
   pressSequentially: ReturnType<typeof vi.fn>;
-  innerText?: ReturnType<typeof vi.fn>;
   evaluate?: ReturnType<typeof vi.fn>;
   scrollIntoViewIfNeeded?: ReturnType<typeof vi.fn>;
   boundingBox?: ReturnType<typeof vi.fn>;
@@ -164,8 +163,8 @@ function makeKeyboardMockPage(): MockPage {
 }
 
 /**
- * Page mock for reading tests: locator returns `innerText` + `evaluate` so
- * the adapter can extract text and auto-detect the kind from the tag name.
+ * Page mock for reading tests: the locator reports the element's text and tag,
+ * and no line geometry, so a scan falls back to the bounding box.
  */
 function makeReadingMockPage(
   options: {
@@ -181,8 +180,13 @@ function makeReadingMockPage(
   const locator: MockLocator = {
     focus: vi.fn().mockResolvedValue(undefined),
     pressSequentially: vi.fn().mockResolvedValue(undefined),
-    innerText: vi.fn().mockResolvedValue(options.text ?? ''),
-    evaluate: vi.fn().mockResolvedValue(options.tagName ?? 'div'),
+    evaluate: vi.fn(async (read: (element: unknown) => unknown) =>
+      read({
+        innerText: options.text ?? '',
+        tagName: (options.tagName ?? 'div').toUpperCase(),
+        ownerDocument: { createTreeWalker: () => ({ nextNode: () => null }) },
+      }),
+    ),
     scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
     boundingBox: vi
       .fn()
@@ -978,8 +982,8 @@ describe('createHuman', () => {
   });
 
   describe('read', () => {
-    it('extracts innerText from a selector and counts words', async () => {
-      const { page, locator } = makeReadingMockPage({
+    it('reads the text of a selector and counts words', async () => {
+      const { page } = makeReadingMockPage({
         text: 'one two three four',
         tagName: 'div',
       });
@@ -989,9 +993,9 @@ describe('createHuman', () => {
         speed: 'instant',
         plugins: [{ name: 'p', beforeAction }],
       });
-      await human.read('.banner');
+      const result = await human.read('.banner');
       expect(page.locator).toHaveBeenCalledWith('.banner');
-      expect(locator.innerText).toHaveBeenCalledTimes(1);
+      expect(result.words).toBe(4);
       expect(beforeAction).toHaveBeenCalledWith({
         type: 'read',
         params: { target: '.banner', kind: undefined },
@@ -1001,10 +1005,10 @@ describe('createHuman', () => {
     it('reads a Locator directly without going through page.locator()', async () => {
       const { page, locator } = makeReadingMockPage({ text: 'hello world' });
       const human = await createHuman(page, { speed: 'instant' });
-      await human.read(locator as unknown as Locator);
+      const result = await human.read(locator as unknown as Locator);
       // We passed the Locator directly — page.locator should not be called.
       expect(page.locator).not.toHaveBeenCalled();
-      expect(locator.innerText).toHaveBeenCalledTimes(1);
+      expect(result.words).toBe(2);
     });
 
     it('counts words from `{ text }` without touching the DOM', async () => {
@@ -1012,7 +1016,7 @@ describe('createHuman', () => {
       const human = await createHuman(page, { speed: 'instant' });
       await human.read({ text: 'four words right here' });
       expect(page.locator).not.toHaveBeenCalled();
-      expect(locator.innerText).not.toHaveBeenCalled();
+      expect(locator.evaluate).not.toHaveBeenCalled();
     });
 
     it('uses `{ words }` as a pre-counted value without touching the DOM', async () => {
@@ -1020,7 +1024,7 @@ describe('createHuman', () => {
       const human = await createHuman(page, { speed: 'instant' });
       await human.read({ words: 30 });
       expect(page.locator).not.toHaveBeenCalled();
-      expect(locator.innerText).not.toHaveBeenCalled();
+      expect(locator.evaluate).not.toHaveBeenCalled();
     });
 
     it('returns a ReadResult with words, durationMs, and final kind', async () => {
@@ -1042,25 +1046,15 @@ describe('createHuman', () => {
       expect(result.kind).toBe('code');
     });
 
-    it('auto-detects the kind from the element tag when caller did not specify', async () => {
-      const { page, locator } = makeReadingMockPage({ text: 'const x = 1;', tagName: 'pre' });
-      const human = await createHuman(page, { speed: 'instant' });
-      await human.read('.snippet');
-      // Auto-detect runs the tag inspection (evaluate). The resolved 'code'
-      // kind flows into the dwell calculation downstream.
-      expect(locator.evaluate).toHaveBeenCalledTimes(1);
-    });
-
-    it('skips auto-detection when caller passes an explicit kind', async () => {
-      const { page, locator } = makeReadingMockPage({ text: 'const x = 1;', tagName: 'pre' });
+    it('lets an explicit kind win over auto-detection', async () => {
+      const { page } = makeReadingMockPage({ text: 'const x = 1;', tagName: 'pre' });
       const beforeAction = vi.fn();
       const human = await createHuman(page, {
         speed: 'instant',
         plugins: [{ name: 'p', beforeAction }],
       });
-      await human.read('.snippet', { kind: 'scan' });
-      // No tag inspection needed — the caller's kind wins.
-      expect(locator.evaluate).not.toHaveBeenCalled();
+      const result = await human.read('.snippet', { kind: 'scan' });
+      expect(result.kind).toBe('scan');
       expect(beforeAction).toHaveBeenCalledWith({
         type: 'read',
         params: { target: '.snippet', kind: 'scan' },

@@ -1,4 +1,7 @@
+/// <reference lib="dom" />
+
 import {
+  type BoundingBox,
   computeReadingDwellMs,
   countWords,
   type Personality,
@@ -132,13 +135,16 @@ export async function executeRead(
     if (options.scrollIntoView) {
       await locator.scrollIntoViewIfNeeded();
     }
-    const text = await locator.innerText().catch(() => '');
+    // Waits for the element, and fails when it never comes or when there are
+    // several, like every other primitive.
+    const { text, tag } = await locator.evaluate((el) => ({
+      // SVG elements have no `innerText`.
+      text: (el as HTMLElement).innerText ?? el.textContent ?? '',
+      tag: el.tagName.toLowerCase(),
+    }));
     words = countWords(text);
-
-    // Auto-detect kind from tag only when caller didn't specify one.
-    if (options.kind === undefined) {
-      autoDetectedKind = await detectKindFromTag(locator);
-    }
+    // Only the narrowest heuristic: CSS class sniffing would be too magical.
+    if (tag === 'pre' || tag === 'code') autoDetectedKind = 'code';
   }
 
   const kind = options.kind ?? autoDetectedKind ?? 'prose';
@@ -155,23 +161,14 @@ export async function executeRead(
     // Walk a humanized scan path across the rendered text over the dwell
     // duration. `walkMouseAlongPath` paces the steps so motion ends exactly
     // as the read does — no extra sleep needed.
-    const box = await locator.boundingBox().catch(() => null);
-    if (box) {
-      // Per-line rects make sweeps land on actual text edges, not the
-      // element's full width — important for `<pre>` / `<code>` blocks
-      // where individual lines are far narrower than the container.
-      const lineRects = await getLineRects(locator).catch(() => []);
-      const path = planReadingScan(box, ctx.rng, {
-        start: ctx.getMousePosition(),
-        lineRects: lineRects.length > 0 ? lineRects : undefined,
-      });
+    const path = await planScan(locator, durationMs, ctx);
+    const final = path[path.length - 1];
+    if (final) {
       await walkMouseAlongPath(ctx.page, path, durationMs);
-      const final = path[path.length - 1];
-      if (final) ctx.setMousePosition(final);
+      ctx.setMousePosition(final);
       return { words, durationMs, kind };
     }
-    // No box → fall through to a plain sleep (rare but possible if the
-    // element disappeared between innerText() and boundingBox()).
+    // Nothing on screen to trace → fall through to a plain sleep.
   }
 
   if (durationMs > 0) await sleep(durationMs);
@@ -181,9 +178,63 @@ export async function executeRead(
 
 // ────────── helpers ──────────
 
+/** Points per path segment when the dwell leaves time for them all. */
+const STEPS_PER_SEGMENT = 30;
+/** Fewer than this and a sweep is a jump. */
+const MIN_STEPS_PER_SEGMENT = 3;
+/** The browser handles one mouse move per frame. */
+const MOVE_MS = 1000 / 60;
+
 /**
- * Returns one rect per visible line of *text* inside the element, in
- * viewport coordinates (same space as `locator.boundingBox()`).
+ * Plans the cursor's way through the target's text, with as many points as
+ * can be walked within `durationMs`. Empty when none of it is on screen.
+ *
+ * Prose leaves room to spare: a line takes seconds to read. A table does not.
+ * Every cell is a line of its own, a couple of words long, so its sweeps get
+ * fewer points, and below {@link MIN_STEPS_PER_SEGMENT} the eye skips lines.
+ */
+async function planScan(
+  locator: Locator,
+  durationMs: number,
+  ctx: ReadingContext,
+): Promise<readonly Point[]> {
+  const box = await locator.boundingBox();
+  if (!box) return [];
+  // Per-line rects make sweeps land on actual text edges, not the
+  // element's full width — important for `<pre>` / `<code>` blocks
+  // where individual lines are far narrower than the container.
+  const visible = await getLineRects(locator);
+  if (visible?.length === 0) return [];
+
+  const start = ctx.getMousePosition();
+  if (!visible) return planReadingScan(box, ctx.rng, { start });
+
+  // Two segments per line: over to its start, and across it.
+  const affordable = durationMs / MOVE_MS / 2;
+  const lines = thinOut(visible, Math.max(1, Math.floor(affordable / MIN_STEPS_PER_SEGMENT)));
+  return planReadingScan(box, ctx.rng, {
+    start,
+    lineRects: lines,
+    stepsPerSegment: Math.max(
+      MIN_STEPS_PER_SEGMENT,
+      Math.min(STEPS_PER_SEGMENT, Math.floor(affordable / lines.length)),
+    ),
+  });
+}
+
+/** At most `limit` of `items`, evenly spread, in order. */
+function thinOut<T>(items: readonly T[], limit: number): readonly T[] {
+  if (items.length <= limit) return items;
+  return Array.from(
+    { length: limit },
+    (_, i) => items[Math.floor((i * items.length) / limit)] as T,
+  );
+}
+
+/**
+ * Returns one rect per line of *text* inside the element that is on screen,
+ * in viewport coordinates (same space as `locator.boundingBox()`), or `null`
+ * when the element renders no text of its own.
  *
  * Walks text-node descendants and collects each text node's line rects via
  * `Range.getClientRects()`. This is the only way to get tight per-line
@@ -194,30 +245,28 @@ export async function executeRead(
  * Rects on the same visual line (e.g. text broken by `<strong>` / `<em>`)
  * are merged so the planner sweeps each line as a single L→R stroke
  * rather than zigzagging through inline siblings.
+ *
+ * Lines outside the viewport, or scrolled out of a container, are left out:
+ * nobody reads those, and a cursor sent there leaves the window.
  */
-async function getLineRects(
-  locator: Locator,
-): Promise<Array<{ x: number; y: number; width: number; height: number }>> {
-  const result = await locator.evaluate((el) => {
+async function getLineRects(locator: Locator): Promise<BoundingBox[] | null> {
+  return locator.evaluate((el) => {
     type Rect = { x: number; y: number; width: number; height: number };
-    // `4` === `NodeFilter.SHOW_TEXT`. Hardcoded so we don't depend on the
-    // global `NodeFilter` being in the Node-side TS lib.
-    const walker = el.ownerDocument.createTreeWalker(el, 4);
+    const doc = el.ownerDocument;
+    // `4` === `NodeFilter.SHOW_TEXT`.
+    const walker = doc.createTreeWalker(el, 4);
     const rects: Rect[] = [];
-    let node = walker.nextNode();
-    while (node) {
-      const text = node.textContent ?? '';
-      if (text.trim().length > 0) {
-        const range = el.ownerDocument.createRange();
-        range.selectNodeContents(node);
-        for (const r of Array.from(range.getClientRects())) {
-          if (r.width > 0 && r.height > 0) {
-            rects.push({ x: r.x, y: r.y, width: r.width, height: r.height });
-          }
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if ((node.textContent ?? '').trim().length === 0) continue;
+      const range = doc.createRange();
+      range.selectNodeContents(node);
+      for (const r of Array.from(range.getClientRects())) {
+        if (r.width > 0 && r.height > 0) {
+          rects.push({ x: r.x, y: r.y, width: r.width, height: r.height });
         }
       }
-      node = walker.nextNode();
     }
+    if (rects.length === 0) return null;
 
     // Merge rects that sit on the same visual line — text broken by inline
     // siblings ("hello <strong>bold</strong> world") produces three rects
@@ -236,34 +285,30 @@ async function getLineRects(
         merged.push({ ...r });
       }
     }
-    return merged;
-  });
-  // Defensive: validate the evaluate result is an array of rect-shaped
-  // objects before handing it to the planner. Cheap, and keeps the planner
-  // from ever seeing junk from a mocked evaluate or an exotic test harness.
-  if (!Array.isArray(result)) return [];
-  return result.filter(
-    (r): r is { x: number; y: number; width: number; height: number } =>
-      r != null &&
-      typeof r === 'object' &&
-      typeof (r as { x?: unknown }).x === 'number' &&
-      typeof (r as { y?: unknown }).y === 'number' &&
-      typeof (r as { width?: unknown }).width === 'number' &&
-      typeof (r as { height?: unknown }).height === 'number',
-  );
-}
 
-/**
- * Inspects the element's tag for the smart default. Only the narrowest
- * heuristic (literal `<pre>` / `<code>` tagName) — CSS class sniffing would
- * be too magical. Returns undefined for anything else, so the caller's
- * resolution chain falls back to `'prose'`.
- */
-async function detectKindFromTag(locator: Locator): Promise<ReadKind | undefined> {
-  // `evaluate` runs the function in the browser context; Playwright's types
-  // give the callback a DOM Element here without needing the lib.dom ref
-  // on the Node-side tsconfig.
-  const tag = await locator.evaluate((el) => el.tagName?.toLowerCase() ?? '').catch(() => '');
-  if (tag === 'pre' || tag === 'code') return 'code';
-  return undefined;
+    // What can be seen: the window, less whatever the element and its
+    // ancestors cut off. The overflow of `<body>` applies to the window
+    // instead of to its own box.
+    let [left, top, right, bottom] = [0, 0, window.innerWidth, window.innerHeight];
+    for (let node: Element | null = el; node; node = node.parentElement) {
+      if (node === doc.body || node === doc.documentElement) break;
+      if (getComputedStyle(node).overflow === 'visible') continue;
+      const clip = node.getBoundingClientRect();
+      left = Math.max(left, clip.left);
+      top = Math.max(top, clip.top);
+      right = Math.min(right, clip.right);
+      bottom = Math.min(bottom, clip.bottom);
+    }
+    const visible: Rect[] = [];
+    for (const r of merged) {
+      // The cursor sweeps a line through its middle.
+      const middle = r.y + r.height / 2;
+      const from = Math.max(left, r.x);
+      const to = Math.min(right, r.x + r.width);
+      if (middle >= top && middle <= bottom && to > from) {
+        visible.push({ ...r, x: from, width: to - from });
+      }
+    }
+    return visible;
+  });
 }
