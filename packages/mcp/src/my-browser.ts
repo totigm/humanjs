@@ -49,6 +49,12 @@ export class MyBrowserConnection {
   #instruction: string | null = null;
   /** False once we have left: what the attempt still brings is let go of. */
   #isWanted = false;
+  /**
+   * Settles once every connection that we left is gone, and our windows with
+   * it. A browser that hangs takes its time. Nobody connects before that, and
+   * the server does not end before that.
+   */
+  #leaving: Promise<unknown> = Promise.resolve();
   /** How the last attempt ended, if it did not get in. */
   #failure: { readonly at: number; readonly error: unknown } | null = null;
 
@@ -92,15 +98,17 @@ export class MyBrowserConnection {
   }
 
   /**
-   * Closes our window and leaves the browser, which stays open. If the user is
-   * still being asked to let us in, that is not waited for: we leave as soon as
-   * they do, unless a call wants the browser again by then.
+   * Closes our window and leaves the browser, which stays open. Also waits for
+   * whoever is leaving already. If the user is still being asked to let us in,
+   * that is not waited for: we leave as soon as they do, unless a call wants
+   * the browser again by then.
    */
   async disconnect(): Promise<void> {
     const mine = this.#connected;
     this.#isWanted = false;
     this.#mine = null;
-    await mine?.disconnect();
+    if (mine) this.#leave(mine);
+    await this.#leaving;
   }
 
   async #connect(arrivedAt: number): Promise<MyBrowser> {
@@ -109,7 +117,8 @@ export class MyBrowserConnection {
       // The calls behind the one that failed were sent before anybody knew.
       // Each would ask the user again for what they have just refused.
       if (this.#failure && arrivedAt < this.#failure.at) throw this.#failure.error;
-      this.#attempt = this.#start();
+      this.#instruction = null;
+      this.#attempt = { startedAt: performance.now(), connecting: this.#getIn() };
     }
     const { startedAt, connecting } = this.#attempt;
 
@@ -118,7 +127,7 @@ export class MyBrowserConnection {
     const giveUpAt = Math.max(arrivedAt, startedAt) + WAIT_MS;
     let timer: NodeJS.Timeout | undefined;
     const tooLong = new Promise<never>((_, reject) => {
-      const giveUp = () => reject(stillWaiting(this.#instruction));
+      const giveUp = () => reject(this.#isWanted ? stillWaiting(this.#instruction) : notWanted());
       timer = setTimeout(giveUp, giveUpAt - performance.now());
     });
     try {
@@ -128,30 +137,46 @@ export class MyBrowserConnection {
     }
   }
 
-  #start(): Attempt {
+  /** Connects, and keeps the connection if it is still wanted by then. */
+  async #getIn(): Promise<MyBrowser> {
     const { config } = this;
-    this.#instruction = null;
-    const connecting = connectToMyBrowser({
-      ...(config.mode === 'cdp' ? { cdpUrl: config.cdpUrl } : { browser: config.browser }),
-      // Without this it would go to stderr, where the user does not see it.
-      onWaiting: (instruction) => {
-        this.#instruction = instruction;
-      },
-    }).then(
-      (mine) => {
-        this.#attempt = null;
-        if (this.#isWanted) this.#mine = mine;
-        else mine.disconnect().catch(() => undefined);
-        return mine;
-      },
-      (error) => {
-        this.#attempt = null;
-        this.#failure = { at: performance.now(), error };
-        throw error;
-      },
-    );
-    return { startedAt: performance.now(), connecting };
+    try {
+      await this.#leaving;
+      // Otherwise there is nothing to ask the user for any more.
+      if (this.#isWanted) {
+        const mine = await connectToMyBrowser({
+          ...(config.mode === 'cdp' ? { cdpUrl: config.cdpUrl } : { browser: config.browser }),
+          // Without this it would go to stderr, where the user does not see it.
+          onWaiting: (instruction) => {
+            this.#instruction = instruction;
+          },
+        }).catch((error) => {
+          this.#failure = { at: performance.now(), error };
+          throw error;
+        });
+        if (this.#isWanted) {
+          this.#mine = mine;
+          return mine;
+        }
+        this.#leave(mine);
+      }
+      throw notWanted();
+    } finally {
+      this.#attempt = null;
+    }
   }
+
+  #leave(mine: MyBrowser): void {
+    this.#leaving = Promise.allSettled([this.#leaving, mine.disconnect()]);
+  }
+}
+
+/** For a call that waited for the user's browser while the agent switched to another. */
+function notWanted(): Error {
+  return new Error(
+    "HumanJS stopped waiting for the user's own browser, because another one is to be used now. " +
+      'Call again to go on in that one; human_browser_info says which it is.',
+  );
 }
 
 function stillWaiting(instruction: string | null): Error {

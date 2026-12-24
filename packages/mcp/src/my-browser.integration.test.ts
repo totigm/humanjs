@@ -14,6 +14,17 @@ import { connect, serve, type TestServer, type TestSite } from './testing';
  * of it. "The person" is a Chromium with a temporary home folder.
  */
 
+/** How much longer than it needs a recording takes to be written, in milliseconds. */
+const slowWriting = vi.hoisted(() => ({ ms: 0 }));
+vi.mock('./recording-export', async (original) => {
+  const real = await original<typeof import('./recording-export')>();
+  const exportRecording: typeof real.exportRecording = async (...args) => {
+    await new Promise((resolve) => setTimeout(resolve, slowWriting.ms));
+    return real.exportRecording(...args);
+  };
+  return { ...real, exportRecording };
+});
+
 const KEEPS_ITS_SIZE = 'This is a window of your own browser, so it keeps its size.';
 
 let site: TestSite;
@@ -173,6 +184,10 @@ describe('human_browser_info', () => {
 
 it('says that HUMANJS_VIEWPORT does not apply', async () => {
   const { call } = await start(byAddress(), { viewport: { width: 500, height: 400 } });
+  // Opens nothing just to say it.
+  const { text: answer } = await call('human_set_viewport', { width: 300, height: 200 });
+  expect(answer).toBe(KEEPS_ITS_SIZE);
+  expect((await call('human_browser_info')).text).toContain('Connected: no.');
   const { text } = await call('human_goto', { url: `${site.url}/ours` });
   expect(text).toContain(`note: ${KEEPS_ITS_SIZE} HUMANJS_VIEWPORT does not apply to it.`);
   expect((await call('human_page_info')).text).not.toContain('note:');
@@ -273,10 +288,36 @@ describe('a browser that asks for permission', () => {
     door.answer = 'allow';
     await call('human_goto', { url: `${site.url}/ours` });
     const { text } = await call('human_restart_browser');
-    expect(text).toContain('Disconnected from your browser, which stays open.');
-    expect(text).toContain('it may ask you for permission');
+    expect(text).toMatch(
+      /^Disconnected from your browser, which stays open\. The next action .* may ask you for permission/,
+    );
     await eventually(() => expect(door.connections()).toBe(0));
     await call('human_goto', { url: `${site.url}/ours` });
+    expect(door.requests).toHaveLength(2);
+    expect(door.connections()).toBe(1);
+  });
+
+  it('has never two connections of ours, however long it takes to leave', async () => {
+    // Its socket at once, because a browser that hangs does not tell the address of it.
+    const version = await (await fetch(`${door.url}/json/version`)).json();
+    const { webSocketDebuggerUrl } = version as { webSocketDebuggerUrl: string };
+    const { call } = await start({ mode: 'cdp', cdpUrl: webSocketDebuggerUrl });
+    door.answer = 'allow';
+    await call('human_goto', { url: `${site.url}/ours` });
+    person.hang();
+    try {
+      const restarting = call('human_restart_browser');
+      await settle();
+      const next = call('human_goto', { url: `${site.url}/ours` });
+      await settle();
+      expect(door.requests).toHaveLength(1);
+      expect(door.connections()).toBe(1);
+      person.recover();
+      expect((await restarting).isError).toBe(false);
+      expect((await next).isError).toBe(false);
+    } finally {
+      person.recover();
+    }
     expect(door.requests).toHaveLength(2);
     expect(door.connections()).toBe(1);
   });
@@ -379,6 +420,24 @@ it('comes back from closing and restarting when the browser hangs', async () => 
     expect(closed.text).toMatch(/^closed session "default"\nnote: the browser is not responding/);
     expect((await call('human_restart_browser')).isError).toBe(false);
   } finally {
+    await stopServer();
+    await stuck.quit();
+  }
+});
+
+it('says that the window may be open also when a recording took long to save', async () => {
+  const stuck = await openPersonsBrowser(chromium.executablePath());
+  try {
+    const { call } = await start({ mode: 'cdp', cdpUrl: stuck.cdpUrl });
+    await call('human_goto', { url: `${site.url}/ours` });
+    await call('human_start_recording', { video: false });
+    slowWriting.ms = 11_000; // Longer than the browser gets to close the window.
+    stuck.hang();
+    const { text } = await call('human_close_session', { id: 'default' });
+    expect(text).toContain('.json');
+    expect(text).toContain('its page may still be open');
+  } finally {
+    slowWriting.ms = 0;
     await stopServer();
     await stuck.quit();
   }

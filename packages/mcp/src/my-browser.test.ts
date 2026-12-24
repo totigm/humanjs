@@ -48,6 +48,9 @@ function browserOfThePerson(): MyBrowser {
 
 const call = (cancelled: Error | null = null) => ({ arrivedAt: performance.now(), cancelled });
 
+/** Lets what was started get as far as it can without the person or the clock. */
+const settle = () => vi.advanceTimersByTimeAsync(0);
+
 /** What a call that failed says, and how long it took. */
 async function failure(opening: Promise<unknown>): Promise<{ message: string; seconds: number }> {
   const start = performance.now();
@@ -65,6 +68,7 @@ describe('waiting for the person', () => {
   it('ends after 20 seconds with what they have to do now', async () => {
     const connection = new MyBrowserConnection({ mode: 'mine', browser: 'dia' });
     const first = failure(connection.openWindow(call()));
+    await settle();
     expect(requests[0]?.options).toMatchObject({ browser: 'dia' });
     requests[0]?.options.onWaiting?.(TICK);
     await vi.advanceTimersByTimeAsync(10_000);
@@ -97,6 +101,7 @@ describe('waiting for the person', () => {
   it('says something also when the browser asked for nothing yet', async () => {
     const connection = new MyBrowserConnection({ mode: 'cdp', cdpUrl: 'http://127.0.0.1:9' });
     const first = failure(connection.openWindow(call()));
+    await settle();
     expect(requests[0]?.options).toMatchObject({ cdpUrl: 'http://127.0.0.1:9' });
     await vi.advanceTimersByTimeAsync(20_000);
     expect((await first).message).toContain('has not answered yet');
@@ -143,6 +148,7 @@ describe('a person who does not let us in', () => {
     expect(connection.status).toEqual({ name: null, waitingFor: null });
 
     const next = connection.openWindow(call());
+    await settle();
     requests[1]?.allow();
     await next;
     expect(requests).toHaveLength(2);
@@ -154,10 +160,11 @@ describe('leaving while the person is still deciding', () => {
     const connection = new MyBrowserConnection({ mode: 'mine' });
     const cutOff = { ...call(), cancelled: null as Error | null };
     const waiting = failure(connection.openWindow(cutOff));
+    await settle();
     cutOff.cancelled = new Error('Session "default" was closed before this call finished.');
     await connection.disconnect();
     requests[0]?.allow();
-    expect((await waiting).message).toContain('was closed before this call finished');
+    await waiting;
     expect(requests[0]?.mine.disconnect).toHaveBeenCalledTimes(1);
     expect(requests[0]?.mine.openWindow).not.toHaveBeenCalled();
     expect(connection.isConnected).toBe(false);
@@ -167,6 +174,7 @@ describe('leaving while the person is still deciding', () => {
     const connection = new MyBrowserConnection({ mode: 'mine' });
     const cutOff = call(new Error('Session "default" was closed before this call finished.'));
     const waiting = failure(connection.openWindow(cutOff));
+    await settle();
     await connection.disconnect();
     const next = connection.openWindow(call());
     requests[0]?.allow();
@@ -176,12 +184,99 @@ describe('leaving while the person is still deciding', () => {
     expect(requests[0]?.mine.openWindow).toHaveBeenCalledTimes(1);
     expect(requests[0]?.mine.disconnect).not.toHaveBeenCalled();
   });
+
+  it('tells a call that nobody cut off what to do instead', async () => {
+    const connection = new MyBrowserConnection({ mode: 'mine' });
+    const allowed = failure(connection.openWindow(call()));
+    await settle();
+    await connection.disconnect(); // As when the agent switches to a saved profile.
+    requests[0]?.allow();
+    const { message } = await allowed;
+    expect(message).toMatch(/^HumanJS stopped waiting for the user's own browser.*Call again/);
+
+    const undecided = failure(connection.openWindow(call()));
+    await settle();
+    await connection.disconnect();
+    await vi.advanceTimersByTimeAsync(20_000);
+    expect((await undecided).message).toBe(message);
+  });
+});
+
+describe('a browser that takes long to let us leave', () => {
+  /** Connected, and stuck on the way out until `left` is called. */
+  async function leaving() {
+    const connection = new MyBrowserConnection({ mode: 'mine' });
+    const opening = connection.openWindow(call());
+    await settle();
+    const { mine, allow } = requests[0] as Request;
+    allow();
+    await opening;
+    let left!: () => void;
+    const leave = vi.mocked(mine.disconnect).getMockImplementation();
+    vi.mocked(mine.disconnect).mockImplementation(async () => {
+      await new Promise<void>((resolve) => {
+        left = resolve;
+      });
+      await leave?.();
+    });
+    const first = connection.disconnect();
+    return { connection, first, left: () => left() };
+  }
+
+  it('holds up everybody who leaves, not only the first', async () => {
+    const { connection, first, left } = await leaving();
+    let isSecondDone = false;
+    const second = connection.disconnect().then(() => {
+      isSecondDone = true;
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(isSecondDone).toBe(false);
+    left();
+    await Promise.all([first, second]);
+  });
+
+  it('is not connected to again before that', async () => {
+    const { connection, left } = await leaving();
+    const next = connection.openWindow(call());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(requests).toHaveLength(1);
+    left();
+    await settle();
+    expect(requests).toHaveLength(2);
+    requests[1]?.allow();
+    await next;
+    expect(connection.isConnected).toBe(true);
+  });
+
+  it('counts in the 20 seconds of a call', async () => {
+    const { connection } = await leaving();
+    const next = failure(connection.openWindow(call()));
+    await vi.advanceTimersByTimeAsync(20_000);
+    const { message, seconds } = await next;
+    expect(seconds).toBe(20);
+    expect(message).toContain('has not answered yet');
+  });
+
+  it('is not asked for anything by a call that has left as well by then', async () => {
+    const { connection, left } = await leaving();
+    const next = failure(connection.openWindow(call()));
+    const second = connection.disconnect();
+    left();
+    await Promise.all([next, second]);
+    expect(requests).toHaveLength(1);
+    // And the way in is free for whoever comes later.
+    const last = connection.openWindow(call());
+    await settle();
+    requests[1]?.allow();
+    await last;
+  });
 });
 
 it('connects again after the browser has quit, or after disconnecting', async () => {
   const connection = new MyBrowserConnection({ mode: 'mine' });
   const open = async () => {
     const opening = connection.openWindow(call());
+    await settle();
     requests.at(-1)?.allow();
     await opening;
   };
@@ -197,6 +292,7 @@ it('connects again after the browser has quit, or after disconnecting', async ()
 it('says that the next call connects again when the browser quits while a window opens', async () => {
   const connection = new MyBrowserConnection({ mode: 'mine' });
   const opening = failure(connection.openWindow(call()));
+  await settle();
   const { mine } = requests[0] as Request;
   vi.mocked(mine.openWindow).mockImplementation(async () => {
     await mine.disconnect();

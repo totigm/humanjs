@@ -219,6 +219,36 @@ describe('the built server, in the browser that the person has open', () => {
     expect(await tabs()).toEqual(before);
   });
 
+  it.each([
+    ['a restart', () => call('human_restart_browser')],
+    [
+      'a switch to a saved profile',
+      () => call('human_enable_persistence', { profile: 'work', restartNow: true }),
+    ],
+  ])('closes a window that was opening, when the client goes during %s', async (_, leave) => {
+    const pause = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+    await call('human_goto', { url: site.url });
+    await call('human_close_session', { id: 'default' });
+    person.hang();
+    try {
+      const opening = call('human_page_info').catch(() => undefined);
+      await pause(300);
+      const leaving = leave().catch(() => undefined);
+      await pause(300);
+      const family = server.snapshot();
+      pipesOf(transport).stdin.end();
+      await pause(1000);
+      person.recover();
+      await expectAllGone(family);
+      await client.close();
+      await Promise.all([opening, leaving]);
+    } finally {
+      person.recover();
+    }
+    await pause(1000); // The browser is catching up.
+    expect(await tabs()).toEqual(before);
+  });
+
   describe('when it does not accept connections yet', () => {
     // The browser writes this file when the checkbox is ticked. There is no
     // way to tick it from a test, so the file is hidden instead.

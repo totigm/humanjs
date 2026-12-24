@@ -49,9 +49,11 @@ export interface PersonsBrowser {
   closeTab(id: string): Promise<void>;
   /**
    * Makes the browser stop answering: what connects from now on waits, as it
-   * does while the person decides whether to allow it. Only quitting ends it.
+   * does while the person decides whether to allow it.
    */
   hang(): void;
+  /** Ends {@link hang}. What was asked of the browser meanwhile happens now. */
+  recover(): void;
   /** Quits the browser, if it is still open, and deletes the home folder. */
   quit(): Promise<void>;
 }
@@ -250,6 +252,10 @@ export async function openPersonsBrowser(
       },
       hang() {
         isHanging = chromium.kill('SIGSTOP');
+      },
+      recover() {
+        chromium.kill('SIGCONT');
+        isHanging = false;
       },
       quit,
     };

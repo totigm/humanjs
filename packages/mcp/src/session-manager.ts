@@ -391,8 +391,9 @@ export class SessionManager {
     // a page that stopped responding.
     const released = this.#browser.release(session.opened).then(
       () => true,
-      // Already gone, which is what was wanted.
-      () => true,
+      // A browser of ours is already gone then, which is what was wanted. The
+      // user's is not, and neither is our window in it.
+      () => !session.opened.window,
     );
     const recording = stopped && (await this.#untilWritten(this.#saveUnfinished(stopped)));
     const tooLate = sleep(RELEASE_WAIT_MS).then(() => false);
@@ -423,9 +424,7 @@ export class SessionManager {
    */
   async closeAll(): Promise<readonly ExportReport[]> {
     const closing = [...this.#slots.values()].map((slot) => this.#cutShort(slot));
-    const browserClosed = this.#browser.close().catch(() => {
-      // Already gone, which is what was wanted.
-    });
+    const browserClosed = this.#browser.close();
     const closed = await Promise.all(closing);
     await browserClosed;
     return closed.flatMap(({ recording }) => (recording ? [recording] : []));

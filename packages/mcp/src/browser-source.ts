@@ -133,7 +133,7 @@ export class BrowserSource {
     if (window) return window.close();
     if (mode === 'ephemeral') return context.close();
     // By now another browser may be up, for another session.
-    if (this.#running && owns(this.#running, context)) await this.close();
+    if (this.#running && owns(this.#running, context)) await this.#closeLaunched();
   }
 
   /**
@@ -145,17 +145,24 @@ export class BrowserSource {
    */
   abandon(): void {
     const { mode } = this.running ?? this.configured;
-    if (mode === 'persistent') this.close().catch(() => undefined);
+    if (mode === 'persistent') this.#closeLaunched().catch(() => undefined);
   }
 
   /**
    * Closes the browser, or our window in one of the user and the connection to
-   * it. The next {@link open} starts one from {@link configured}.
-   *
-   * Does not wait for a launch that is still in progress, which may be the
-   * very thing that is stuck; that browser is closed when it comes up.
+   * it. The next {@link open} starts one from {@link configured}. Never fails:
+   * what cannot be closed is gone, or hangs.
    */
   async close(): Promise<void> {
+    await Promise.allSettled([this.#closeLaunched(), this.#mine?.disconnect()]);
+  }
+
+  /**
+   * Closes the browser that we launched, if there is one. Does not wait for a
+   * launch that is still in progress, which may be the very thing that is
+   * stuck; that browser is closed when it comes up.
+   */
+  #closeLaunched(): Promise<void> {
     const running = this.#running;
     const starting = this.#starting;
     this.#running = null;
@@ -163,7 +170,7 @@ export class BrowserSource {
     const closed = running ? shutDown(running) : Promise.resolve();
     const abandoned = starting?.then(shutDown);
     this.#stopping = Promise.allSettled([this.#stopping, closed, abandoned]);
-    await Promise.all([closed, this.#mine?.disconnect()]);
+    return closed;
   }
 
   #ensure(viewport: Viewport): Promise<RunningBrowser> {

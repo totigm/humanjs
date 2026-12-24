@@ -118,10 +118,9 @@ async function restart(sessions: SessionManager): Promise<string[]> {
   const recordings = await sessions.closeAll();
   let closed = 'Browser closed.';
   if (running && isMyBrowser(running)) {
-    closed =
-      'Disconnected from your browser, which stays open. The window of HumanJS in it is closed.';
+    closed = 'Disconnected from your browser, which stays open.';
   } else if (!running && isMyBrowser(configured)) {
-    closed = 'No window was open in your browser.';
+    closed = 'HumanJS was not connected to your browser.';
   }
   const next = isMyBrowser(configured)
     ? 'The next action connects to it again, and it may ask you for permission'
