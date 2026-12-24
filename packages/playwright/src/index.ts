@@ -626,6 +626,9 @@ export interface Human {
    * Take a screenshot of the page. Forwards to `page.screenshot(options)`
    * unchanged — see Playwright docs for the full options shape.
    *
+   * Under emulated `forcedColors`, keep to the viewport: Chromium 159 and later
+   * drop the forced colors in a larger image, and in the ones taken after it.
+   *
    * Not a humanized action: no plugin events fire. Pure ergonomic
    * re-export so `human.*` stays a single surface.
    */

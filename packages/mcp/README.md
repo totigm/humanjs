@@ -315,7 +315,7 @@ Every pointer and form tool commits through Playwright's actionability checks (s
 
 - Built on Playwright — humanizes it, doesn't replace it. Will not defeat sophisticated bot detection (fingerprinting, TLS, request patterns), and isn't meant to.
 - One Chromium process backs the server; each session is an isolated context. Heavy parallel use is bounded by memory.
-- Recording requires `ffmpeg` for video/gif output (bundled through `@humanjs/playwright`); `.json` timelines have no such dependency.
+- Recording requires `ffmpeg` for video/gif output (installed with this package, through `ffmpeg-static`); `.json` timelines have no such dependency.
 
 ## License
 

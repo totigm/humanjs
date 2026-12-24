@@ -10,7 +10,7 @@ Records the same tour twice, once as straight Playwright and once humanized, and
 npx @humanjs/cli compare https://your-app.com --record before-after.mp4
 ```
 
-The robotic lane is not a caricature of bad automation — it is `speed: 'instant'`, the documented mode that bypasses humanization entirely. Both lanes run the identical tour and end it on the same link, so the only variable on screen is the motion, and no timing math is reimplemented to fake the comparison.
+The robotic lane is not a caricature of bad automation — it is `speed: 'instant'`, the documented mode that bypasses humanization entirely. Both lanes run the identical tour and end it on the same link, so the only variable on screen is the motion, and no timing math is reimplemented to fake the comparison. If something has covered that link by the second lane, a cookie banner for one, the lane ends without the hover after two seconds and the video is still made.
 
 The lanes rarely last the same time, which is the message rather than a problem: the shorter one is extended by holding its final frame, so the robotic side sits frozen while the other is still working. The summary names the ratio.
 

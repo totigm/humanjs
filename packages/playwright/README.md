@@ -181,6 +181,8 @@ await human.emulateMedia({ colorScheme: null });     // back to the host setting
 
 Not a humanized action — no plugin events fire, and it is unaffected by `speed`.
 
+One thing to know about forced colors: Chromium 159 and later lose them in a screenshot that is larger than the viewport (`fullPage: true`, or an element taller than the window), and in every screenshot after it, although the page still reports them as active. Capture the viewport and scroll, or call `emulateMedia({ forcedColors: 'active' })` again afterwards. Recordings capture the viewport, so they are not affected.
+
 ### Touch
 
 On a browser context created with `hasTouch: true` — a Playwright device descriptor, a mobile project in `playwright.config.ts` — HumanJS points with a finger instead of a cursor. Nothing in your script changes:
