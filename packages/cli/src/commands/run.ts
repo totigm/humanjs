@@ -14,18 +14,20 @@
  * the point of running it this way rather than wiring tsx yourself.
  */
 
-import { access } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createHuman, type Human, installMouseHelper } from '@humanjs/playwright';
-import type { Page } from 'playwright';
-import { type CliOptions, DEFAULT_PERSONALITY, DEFAULT_SPEED, UsageError } from '../args';
-import { launchBrowser, record } from '../browser';
-import { assertRecordFormat, exportRecording, recordNeedsFrames } from '../export';
-import { applyMedia } from '../media';
+import { type CliOptions, UsageError } from '../args';
+import { runSession, type SessionFlow } from '../session';
 
 /** The shape a script is expected to export. */
-export type Flow = (human: Human, page: Page) => Promise<void> | void;
+export type Flow = SessionFlow;
+
+const FLOW_SHAPE =
+  'A flow is an async function, as the default export (or as `run`):\n\n' +
+  '  export default async (human) => {\n' +
+  "    await human.goto('https://example.com');\n" +
+  '  };';
 
 interface FlowModule {
   readonly default?: unknown;
@@ -39,77 +41,77 @@ interface FlowModule {
  * shape was expected instead of failing with `x is not a function`.
  */
 export function selectFlow(module: FlowModule, path: string): Flow {
-  const candidate = module.default ?? module.run;
+  // A script loaded as CommonJS arrives with all of its exports under
+  // `default`, so the flow may be one level further in.
+  const wrapped = module.default;
+  const inner = typeof wrapped === 'object' && wrapped !== null ? (wrapped as FlowModule) : module;
+  const candidate = inner.default ?? inner.run ?? module.run;
   if (typeof candidate !== 'function') {
-    throw new UsageError(
-      `${path} does not export a flow. Export an async function as the default export (or as \`run\`):\n\n` +
-        `  export default async (human) => {\n` +
-        `    await human.goto('https://example.com');\n` +
-        `  };`,
-    );
+    throw new UsageError(`${path} does not export a flow. ${FLOW_SHAPE}`);
   }
   return candidate as Flow;
 }
 
 async function loadFlow(path: string): Promise<Flow> {
   const absolute = resolve(path);
+  let source: string;
   try {
-    await access(absolute);
+    source = await readFile(absolute, 'utf8');
   } catch {
     throw new UsageError(`Script not found: ${absolute}`);
   }
-
-  if (/\.[cm]?tsx?$/.test(absolute)) {
-    // tsx registers a loader hook for the rest of the process; only paid
-    // for when the script actually is TypeScript.
-    const { register } = await import('tsx/esm/api');
-    register();
+  // Known without running it, and running it is what has to be avoided: a file
+  // with nothing to export is a program, which would open a browser of its own.
+  if (!/\bexports?\b/.test(source)) {
+    throw new UsageError(
+      `${path} exports nothing, so it is a program rather than a flow. In a project with ` +
+        `@humanjs/playwright, run it with \`npx tsx ${path}\`.\n\n${FLOW_SHAPE}`,
+    );
   }
 
-  const module = (await import(pathToFileURL(absolute).href)) as FlowModule;
-  return selectFlow(module, path);
+  const url = pathToFileURL(absolute).href;
+  if (/\.[cm]?tsx?$/.test(absolute)) {
+    // `tsImport` rather than registering tsx's loader: outside a package
+    // marked `"type": "module"`, which is where a loose script usually is,
+    // Node takes a `.ts` for CommonJS and the ESM loader alone cannot run it.
+    const { tsImport } = await import('tsx/esm/api');
+    return selectFlow((await tsImport(url, import.meta.url)) as FlowModule, path);
+  }
+  return selectFlow((await import(url)) as FlowModule, path);
 }
 
 export async function runScript(path: string, options: CliOptions): Promise<void> {
-  // The extension is checked before the script is even loaded, so a typo
-  // in --record never costs a browser launch.
-  const format = options.record ? assertRecordFormat(options.record) : null;
   const flow = await loadFlow(path);
-  const { seed, headless, viewport, record: output } = options;
-  const personality = options.personality ?? DEFAULT_PERSONALITY;
-  const speed = options.speed ?? DEFAULT_SPEED;
+  const recorded = await runSession(options, `humanjs run ${path}`, flow);
+  if (recorded !== null) console.log(`Recorded ${recorded} actions to ${options.record}`);
+}
 
-  if (output && format) {
-    const needsFrames = recordNeedsFrames(format);
-    const rec = await record(
-      {
-        ...(needsFrames ? { output } : {}),
-        name: `humanjs run ${path}`,
-        personality,
-        seed,
-        viewport,
-        headless,
-      },
-      async (human, page) => {
-        await applyMedia(page, options);
-        await flow(human, page);
-      },
-    );
-    if (!needsFrames) await exportRecording(rec, output);
-    console.log(`Recorded ${rec.timeline.events.length} actions to ${output}`);
-    return;
-  }
+/** How to call what Node reports as keeping a process open. */
+const LEFT_RUNNING: Readonly<Record<string, string>> = {
+  FSEventWrap: 'a file watcher',
+  ProcessWrap: 'a child process',
+  TCPServerWrap: 'a server',
+  TCPSocketWrap: 'a connection',
+  Timeout: 'a timer',
+};
 
-  const browser = await launchBrowser({ headless });
-  try {
-    const context = await browser.newContext({ viewport });
-    if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
-    await installMouseHelper(context);
-    const page = await context.newPage();
-    const human = await createHuman(page, { personality, speed, seed });
-    await applyMedia(page, options);
-    await flow(human, page);
-  } finally {
-    await browser.close();
-  }
+/** Says what a flow left running, from `process.getActiveResourcesInfo()`. */
+export function describeLeftovers(path: string, resources: readonly string[]): string {
+  const known = [...new Set(resources.flatMap((name) => LEFT_RUNNING[name] ?? []))];
+  const what = known.length > 0 ? known.join(' and ') : 'something';
+  return (
+    `${path} is done, but ${what} it started is still running and keeps this command open.\n` +
+    'Stop it at the end of the flow, or press Ctrl-C.'
+  );
+}
+
+/**
+ * Says what keeps the command open after its flow has ended, if anything does.
+ * It is not ended from here: what is left may be work that matters.
+ */
+export function watchForLeftovers(path: string): void {
+  setTimeout(() => {
+    console.error(describeLeftovers(path, process.getActiveResourcesInfo()));
+    // A timer that is not waited for only fires when something else is.
+  }, 2000).unref();
 }

@@ -130,6 +130,7 @@ export {
   type FfmpegTune,
   generateHumanJS,
   generatePlaywrightTest,
+  type HumanJSScriptOptions,
   type PlaywrightTestOptions,
   Recording,
   type RecordingFormat,

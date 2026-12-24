@@ -42,6 +42,7 @@
     "build": "tsup",
     "dev": "tsup --watch",
     "test": "vitest run --passWithNoTests",
+    "test:integration": "vitest run -c vitest.integration.config.ts",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
@@ -50,7 +51,6 @@
   },
   "dependencies": {
     "@humanjs/playwright": "workspace:*",
-    "@humanjs/recorder": "workspace:*",
     "ffmpeg-static": "^5.2.0",
     "playwright": "^1.65.0",
     "tsx": "^4.23.15"

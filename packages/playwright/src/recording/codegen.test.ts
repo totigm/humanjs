@@ -173,6 +173,34 @@ describe('generateHumanJS', () => {
   });
 });
 
+describe('generateHumanJS with { flow: true }', () => {
+  const flow = (events: TimelineEvent[], overrides: Partial<Timeline> = {}): string =>
+    generateHumanJS(timeline(events, { seed: null, ...overrides }), { flow: true });
+
+  it('exports the actions, and takes the browser and the human as given', () => {
+    expect(flow([ev('goto', { url: 'https://example.com' }), ev('sleep', { ms: 400 })])).toBe(
+      `// A flow for \`npx @humanjs/cli run\`.
+import type { Human } from '@humanjs/playwright';
+
+export default async (human: Human) => {
+  await human.goto('https://example.com');
+  await human.sleep(400);
+};
+`,
+    );
+  });
+
+  it('says which flags it was recorded with, on one line whatever they are', () => {
+    const settings = { personality: 'fast', speed: 'instant', seed: 'a "b"\nc' } as const;
+    expect(flow([], settings).split('\n').slice(0, 2)).toEqual([
+      '// A flow for `npx @humanjs/cli run`, recorded with --personality fast --speed instant --seed "a \\"b\\"\\nc".',
+      "import type { Human } from '@humanjs/playwright';",
+    ]);
+    const twoLines = { personality: 'fast\nprocess.exit()' } as unknown as Partial<Timeline>;
+    expect(flow([], twoLines).split('\n')[1]).toMatch(/^import type/);
+  });
+});
+
 describe('generatePlaywrightTest', () => {
   it('emits a spec using the @humanjs/playwright/test fixture (no createHuman boilerplate)', () => {
     const out = generatePlaywrightTest(timeline([ev('click', { target: 'Buy now' })]));

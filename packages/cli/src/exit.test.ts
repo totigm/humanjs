@@ -1,6 +1,6 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -9,8 +9,10 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 const PROGRAM = `
 import { writeFileSync } from 'node:fs';
 import { exitOnSignals, onEarlyExit } from ${JSON.stringify(new URL('./exit.ts', import.meta.url).href)};
+const order = [];
 exitOnSignals();
-onEarlyExit(() => writeFileSync('undone', ''));
+onEarlyExit(() => writeFileSync('undone', order.join()));
+onEarlyExit(() => order.push('latest first'));
 onEarlyExit(() => writeFileSync('not needed', ''))();
 console.log('ready');
 setInterval(() => {}, 1000);
@@ -44,7 +46,7 @@ describe.skipIf(process.platform === 'win32')('a signal', () => {
 
     expect(await once(child, 'exit')).toEqual([code, null]);
     expect(stderr).toBe('');
-    await access(join(cwd, 'undone'));
+    expect(await readFile(join(cwd, 'undone'), 'utf8')).toBe('latest first');
     await expect(access(join(cwd, 'not needed'))).rejects.toThrow();
   });
 });

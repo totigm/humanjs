@@ -14,6 +14,7 @@ function emptyPage() {
     locator: vi.fn(() => locator),
     viewportSize: vi.fn(() => ({ width: 800, height: 600 })),
     setDefaultTimeout: vi.fn(),
+    on: vi.fn(),
   };
   return page as typeof page & Page;
 }

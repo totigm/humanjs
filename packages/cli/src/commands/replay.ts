@@ -31,6 +31,7 @@ import {
   UsageError,
 } from '../args';
 import { launchBrowser } from '../browser';
+import { errorPageLine, type SiteAnswers, watchAnswers } from '../error-page';
 import { assertRecordFormat, exportRecording } from '../export';
 import { applyMedia } from '../media';
 import { parseTimelineText, type TimelineFile } from '../timeline';
@@ -84,6 +85,27 @@ export function formatSummary(steps: readonly StepOutcome[], total: number, ms: 
   return `FAIL  step ${failed.index + 1} of ${total} (${failed.type}) · ${formatDuration(ms)}`;
 }
 
+/** The steps that ask the site for a page. */
+const NAVIGATIONS: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward']);
+
+/**
+ * Why a step that Playwright passed is a failure after all: it asked the site
+ * for a page and got its error page.
+ *
+ * To Playwright any answer is a success, and a flow with nothing after it that
+ * needs the real page would pass. Only for steps that ask for a page: what
+ * comes back from a form may be an error on purpose, such as the 422 of one
+ * that was filled in wrong.
+ */
+export function navigationProblem(
+  type: string,
+  errorStatus: number | undefined,
+): string | undefined {
+  return errorStatus !== undefined && NAVIGATIONS.has(type)
+    ? errorPageLine(errorStatus)
+    : undefined;
+}
+
 async function loadTimeline(path: string): Promise<{ timeline: TimelineFile; label: string }> {
   const absolute = resolve(path);
   let text: string;
@@ -114,20 +136,31 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
   console.log(`replaying ${label} — ${total} steps (${personality}, ${speed})\n`);
 
   const steps: StepOutcome[] = [];
+  const stop = new AbortController();
+  let answers: SiteAnswers | undefined;
   const onStep = (update: ReplayStepUpdate): void => {
     // Only settled steps are printed. Rendering "running" would need
     // cursor control to overwrite, and ANSI escapes turn CI logs to soup.
-    if (update.status === 'running') return;
+    if (update.status === 'running') {
+      answers?.forget();
+      return;
+    }
+    if (stop.signal.aborted) return;
+    const problem =
+      update.status === 'pass' ? navigationProblem(update.type, answers?.errorStatus()) : undefined;
+    if (problem !== undefined) stop.abort();
+    const status = problem === undefined ? update.status : 'fail';
+    const error = problem ?? update.error;
     steps.push({
       index: update.index,
       type: update.type,
-      status: update.status,
-      ...(update.error !== undefined ? { error: update.error } : {}),
+      status,
+      ...(error !== undefined ? { error } : {}),
     });
-    const mark = update.status === 'pass' ? '✓' : '✗';
+    const mark = status === 'pass' ? '✓' : '✗';
     const n = String(update.index + 1).padStart(String(total).length, ' ');
     console.log(`  ${mark}  ${n}  ${update.type}`);
-    if (update.error) console.log(`        ${update.error.split('\n')[0]}`);
+    if (error) console.log(`        ${error.split('\n')[0]}`);
   };
 
   const replayOptions = {
@@ -144,16 +177,25 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
     if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
     await installMouseHelper(context);
     const page = await context.newPage();
+    answers = watchAnswers(page);
     await applyMedia(page, options);
 
     if (options.record) {
       // recordReplay returns the Recording but discards the ReplayResult,
       // so the verdict comes from the same onStep stream either way. That
-      // keeps one code path for the summary instead of two.
+      // keeps one code path for the summary instead of two. It is not stopped
+      // at an error page: that would throw away the video that shows it.
       const clip = await recordReplay(page, timeline.events, replayOptions);
       await exportRecording(clip, options.record);
     } else {
-      await replayTimeline(page, timeline.events, replayOptions);
+      const replay = replayTimeline(page, timeline.events, {
+        ...replayOptions,
+        signal: stop.signal,
+      });
+      await replay.catch((error: unknown) => {
+        // Stopped from here, at a step that is already reported.
+        if (!stop.signal.aborted) throw error;
+      });
     }
   } finally {
     await browser.close();

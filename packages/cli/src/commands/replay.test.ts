@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { PERSONALITIES, SPEEDS } from '../args';
-import { formatDuration, formatSummary, resolveSetting } from './replay';
+import { formatDuration, formatSummary, navigationProblem, resolveSetting } from './replay';
 
 describe('resolveSetting', () => {
   it('prefers the flag the user passed', () => {
@@ -59,5 +59,19 @@ describe('formatSummary', () => {
     ];
     // The reader is looking at "✗  2  type" above; the summary has to agree.
     expect(formatSummary(steps, 12, 4200)).toBe('FAIL  step 2 of 12 (type) · 4.2s');
+  });
+});
+
+describe('navigationProblem', () => {
+  it.each(['goto', 'reload', 'goBack', 'goForward'])(
+    'fails a %s that got an error page',
+    (type) => {
+      expect(navigationProblem(type, 500)).toContain('The site answered 500');
+      expect(navigationProblem(type, undefined)).toBeUndefined();
+    },
+  );
+
+  it('leaves the answer to a form to the steps after it', () => {
+    expect(navigationProblem('click', 422)).toBeUndefined();
   });
 });
