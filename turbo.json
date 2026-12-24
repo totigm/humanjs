@@ -1,16 +1,22 @@
 {
   "$schema": "https://turbo.build/schema.json",
   "ui": "tui",
+  // Outside every package, so no task hashes it by itself, yet every
+  // package's tsconfig extends it.
+  "globalDependencies": ["tsconfig.base.json"],
+  // A task without `inputs` hashes every file of its package that git does not
+  // ignore. That is what typecheck and the tests want: a list of globs that
+  // misses a directory replays the last green result for code that never ran.
+  // Narrow a task only by excluding files it certainly does not read.
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
       "inputs": [
-        "src/**",
-        "dashboard/**",
-        "tsconfig.json",
-        "tsup.config.ts",
-        "vite.config.ts",
-        "package.json"
+        "$TURBO_DEFAULT$",
+        "!README.md",
+        "!CHANGELOG.md",
+        "!**/*.test.ts",
+        "!**/*.test.tsx"
       ],
       "outputs": ["dist/**"]
     },
@@ -19,36 +25,22 @@
       "persistent": true
     },
     "test": {
-      "dependsOn": ["^build"],
-      "inputs": [
-        "src/**",
-        "test/**",
-        "**/*.test.ts",
-        "**/*.test.tsx",
-        "vitest.config.ts",
-        "tsconfig.json"
-      ]
+      "dependsOn": ["^build"]
     },
+    // Its own build, not only its dependencies': an integration test may run
+    // the package's built bin.
     "test:integration": {
-      "dependsOn": ["^build"],
-      "inputs": [
-        "src/**",
-        "test/**",
-        "**/*.integration.test.ts",
-        "vitest.integration.config.ts",
-        "tsconfig.json"
-      ]
+      "dependsOn": ["build"]
     },
     "typecheck": {
-      "dependsOn": ["^build"],
-      "inputs": ["src/**", "test/**", "tsconfig.json"]
+      "dependsOn": ["^build"]
     },
     "check:exports": {
       "dependsOn": ["build"],
       "inputs": ["dist/**", "package.json"]
     },
     "lint": {
-      "inputs": ["src/**", "test/**", "biome.json", "package.json"]
+      "inputs": ["$TURBO_DEFAULT$", "$TURBO_ROOT$/biome.json"]
     },
     "clean": {
       "cache": false
