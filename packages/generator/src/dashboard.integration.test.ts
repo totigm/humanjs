@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
-import type { ClientMessage } from './protocol';
+import { type ClientMessage, MAX_VALUE } from './protocol';
 import { createDashboardServer, type DashboardServer } from './server';
 import { Session } from './session';
 
@@ -108,6 +108,20 @@ describe('dashboard', () => {
     session.activity = null;
     await expect.poll(() => run.isEnabled()).toBe(true);
     expect(await video.isEnabled()).toBe(true);
+  });
+
+  it('takes any edit, however long', async () => {
+    session.capture({ type: 'type', params: { target: '#a' }, inputValue: 'short' });
+    await page.goto(server.url);
+    const value = page.getByRole('textbox', { name: 'value' });
+    // Pasting is what cuts a text to the length of the field; `fill` does not.
+    await value.selectText();
+    await page.keyboard.insertText('é'.repeat(1_500_000));
+    await value.blur();
+
+    await expect.poll(() => commands.length).toBe(1);
+    await expect.poll(async () => (await details())[0]?.length).toBe(MAX_VALUE + 2);
+    expect(await page.getByText('The session has ended').count()).toBe(0);
   });
 
   it('says when the recording window closes, and when the session ends', async () => {

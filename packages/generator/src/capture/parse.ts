@@ -1,3 +1,4 @@
+import { MAX_TEXT, MAX_VALUE } from '../protocol';
 import type { CapturedAction } from './types';
 
 /**
@@ -17,10 +18,6 @@ import type { CapturedAction } from './types';
 /** Sentinel the recorder pings on each gesture; advances a clock, never a step. */
 export const NAV_INTENT = '__navIntent';
 
-/** The longest string worth keeping: a long textarea fits, a flood does not. */
-const MAX_STRING = 100_000;
-/** Selectors and keys are short; past this it is not one the recorder wrote. */
-const MAX_SELECTOR = 4_000;
 const MAX_LIST = 200;
 
 type ParamKind = 'selector' | 'selectors' | 'text' | 'texts';
@@ -50,13 +47,14 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseParam(value: unknown, kind: ParamKind): string | string[] | undefined {
-  const limit = kind === 'text' || kind === 'texts' ? MAX_STRING : MAX_SELECTOR;
+  const limit = kind === 'text' ? MAX_VALUE : MAX_TEXT;
   if (kind === 'selectors' || kind === 'texts') {
     if (!Array.isArray(value) || value.length > MAX_LIST) return undefined;
     const strings = value.filter(
       (item): item is string => typeof item === 'string' && item.length <= limit,
     );
-    return strings;
+    // One selector less is still the same step. One value less is another one.
+    return kind === 'texts' && strings.length < value.length ? undefined : strings;
   }
   return typeof value === 'string' && value.length <= limit ? value : undefined;
 }
@@ -78,6 +76,6 @@ export function parseCapturedAction(value: unknown): CapturedAction | null {
 
   const { inputValue } = value;
   if (value.type !== 'type' || inputValue === undefined) return { type: value.type, params };
-  if (typeof inputValue !== 'string' || inputValue.length > MAX_STRING) return null;
+  if (typeof inputValue !== 'string' || inputValue.length > MAX_VALUE) return null;
   return { type: value.type, params, inputValue };
 }

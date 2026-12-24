@@ -73,7 +73,8 @@ export class Session {
     if (added) this.#warnedFull = false;
     if (this.#store.full && !this.#warnedFull) {
       this.#warnedFull = true;
-      console.warn(`  The recording is full (${MAX_STEPS} steps). New actions are not recorded.`);
+      const steps = this.#store.list().length;
+      console.warn(`  The recording is full, at ${steps} steps. New actions are not recorded.`);
       console.warn('  Delete steps in the dashboard to go on, or export what you have.');
     }
     if (added) this.#stateChanged();

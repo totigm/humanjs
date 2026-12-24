@@ -1,6 +1,6 @@
 import type { TimelineEvent } from '@humanjs/playwright';
 import { describe, expect, it } from 'vitest';
-import { MAX_STEPS, TimelineStore } from './timeline-store';
+import { MAX_SIZE, MAX_STEPS, TimelineStore } from './timeline-store';
 
 function ev(
   type: string,
@@ -132,5 +132,16 @@ describe('TimelineStore', () => {
     expect(store.full).toBe(true);
     expect(store.append(ev('click'))).toBe(false);
     expect(store.list()).toHaveLength(MAX_STEPS);
+  });
+
+  it('is full after fewer steps when they are long ones', () => {
+    const store = new TimelineStore();
+    const long = 'x'.repeat(100_000);
+    while (!store.full) store.append(ev('type', { target: '#a' }, long));
+    expect(store.list().length).toBeLessThanOrEqual(MAX_SIZE / long.length);
+    expect(store.append(ev('click'))).toBe(false);
+
+    store.delete(store.list()[0]?.id ?? '');
+    expect(store.append(ev('click'))).toBe(true);
   });
 });

@@ -15,6 +15,14 @@ export interface Step extends TimelineEvent {
 
 export type AssertKind = 'visible' | 'text' | 'url';
 
+/**
+ * The longest a value can be, as captured and as edited, and the longest that
+ * anything else in a command can: a selector, a label, a variable name. The
+ * dashboard's inputs stop there, so that no edit is refused or too big to send.
+ */
+export const MAX_VALUE = 100_000;
+export const MAX_TEXT = 4_000;
+
 /** Fields an `update` command can change on a step. */
 export interface StepPatch {
   /** Chosen selector (from the ranked candidates). */
