@@ -102,6 +102,20 @@ replaying flow.json — 6 steps (careful, human)
 
 **It exits 1 on the first failed step**, which is the whole point — it drops into a CI job with no test framework and no code. A clean run exits 0.
 
+**A step it did not perform is not a pass.** A masked password, a read recorded as a word count, or a step that had already failed while recording has nothing to replay. It is printed as skipped, with the reason, and counted apart; a run where nothing at all was performed fails:
+
+```
+  –  4  type  skipped: the text was not recorded (a password, or captureInputs was off)
+
+  PASS  11 of 12 steps, 1 skipped · 9.4s
+```
+
+To replay a masked input, add `"secret": "APP_PASSWORD"` to that step's `params` and set the variable. Without it the step fails, and names the variable.
+
+**Uploads need `--upload-dir <dir>`.** A recording keeps the path your script used, and a timeline should not get to pick files from whatever machine replays it. Each file is looked up by its name in that folder, and only there. Without the flag, a timeline with uploads stops before the browser opens.
+
+A file that is not a timeline, was written by a newer version, or has a misspelled action or a missing param is rejected before the browser opens too (exit code 2). Even so, a timeline drives a browser on your machine: read one from someone else before you run it.
+
 The personality, speed and seed the timeline was recorded with are reused unless you override them. A run captured as `distracted` replays differently under `careful`, so reproducing the original conditions is the only sane default for a regression check.
 
 `--record` works here too, so a replay can produce the video: `replay flow.json --record regression.mp4`.
@@ -139,6 +153,7 @@ npx @humanjs/cli run flow.ts --record login.spec.ts --headless
 | `--color-scheme <c>` | `light` or `dark` |
 | `--forced-colors` | Render under `forced-colors: active` (Windows High Contrast) |
 | `--out <dir>` | Where `check` writes its screenshots (default `humanjs-check`) |
+| `--upload-dir <dir>` | The only folder `replay` attaches files from. Required when the timeline has uploads |
 | `--timeout <ms>` | Per-action timeout. Playwright's default is 30000, which makes a failing CI step wait half a minute to report something it knew immediately |
 | `--headless` | Run without a window. The default is headed, because the point of `demo` is watching it |
 | `-h`, `--help` | Usage |

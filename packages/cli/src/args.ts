@@ -47,6 +47,8 @@ export interface CliOptions {
   readonly outDir?: string;
   /** Output file for a recording; the extension picks the format. */
   readonly record?: string;
+  /** The only folder a replayed timeline may attach files from. */
+  readonly uploadDir?: string;
   readonly viewport: Viewport;
 }
 
@@ -225,6 +227,12 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         const { value, nextIndex } = takeValue(name, inline, argv, i);
         i = nextIndex;
         options = { ...options, record: value };
+        break;
+      }
+      case '--upload-dir': {
+        const { value, nextIndex } = takeValue(name, inline, argv, i);
+        i = nextIndex;
+        options = { ...options, uploadDir: value };
         break;
       }
       case '--timeout': {

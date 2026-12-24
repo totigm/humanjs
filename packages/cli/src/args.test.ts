@@ -60,6 +60,11 @@ describe('parseArgs', () => {
     );
   });
 
+  it('reads the folder replay may attach files from', () => {
+    expect(parseArgs(['replay', 'f.json', '--upload-dir', 'cv']).options.uploadDir).toBe('cv');
+    expect(parseArgs(['replay', 'f.json']).options.uploadDir).toBeUndefined();
+  });
+
   it('accepts replay as a command', () => {
     expect(parseArgs(['replay', 'flow.json']).command).toBe('replay');
   });

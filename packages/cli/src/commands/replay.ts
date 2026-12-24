@@ -17,74 +17,76 @@ import { resolve } from 'node:path';
 import {
   chromium,
   installMouseHelper,
+  type ReplayStepResult,
   type ReplayStepUpdate,
   recordReplay,
   replayTimeline,
+  type Timeline,
 } from '@humanjs/playwright';
 import {
   type CliOptions,
-  DEFAULT_PERSONALITY,
-  DEFAULT_SPEED,
-  PERSONALITIES,
-  type Personality,
-  SPEEDS,
-  type SpeedName,
+  // What the entry point prints without a stack trace, with exit code 2.
   UsageError,
 } from '../args';
 import { assertRecordFormat, exportRecording } from '../export';
 import { applyMedia } from '../media';
-import { parseTimelineText, type TimelineFile } from '../timeline';
+import { confineUploads, parseTimelineText, printable } from '../timeline';
 
-/** What a settled step looked like, accumulated as the replay streams. */
-interface StepOutcome {
-  readonly index: number;
-  readonly type: string;
-  readonly status: 'pass' | 'fail';
-  readonly error?: string;
-}
-
-/**
- * Resolves a setting from, in order: the flag the user passed, the value
- * the timeline was recorded with, then the default.
- *
- * The middle term is the one that matters. A timeline captured as
- * `distracted` replays differently under `careful`, so reproducing the
- * recorded conditions is the only sane default for a regression check —
- * and `replayTimeline` on its own does not do this, it always starts from
- * `careful`/`human`.
- */
-export function resolveSetting<T extends string>(
-  flag: T | undefined,
-  recorded: string | undefined,
-  allowed: readonly T[],
-  fallback: T,
-): T {
-  if (flag !== undefined) return flag;
-  if (recorded !== undefined && (allowed as readonly string[]).includes(recorded)) {
-    return recorded as T;
-  }
-  return fallback;
-}
+const MARKS: Readonly<Record<ReplayStepResult['status'], string>> = {
+  pass: '✓',
+  fail: '✗',
+  // Neither a check mark nor a cross: nobody knows whether this one works.
+  skipped: '–',
+};
 
 /** `1.2s`, or `840ms` under a second — a bare ms count reads as noise. */
 export function formatDuration(ms: number): string {
   return ms < 1000 ? `${ms}ms` : `${(ms / 1000).toFixed(1)}s`;
 }
 
+/** Whether the replay proved anything: something ran, and nothing that ran failed. */
+export function succeeded(steps: readonly ReplayStepResult[]): boolean {
+  return (
+    steps.some((step) => step.status === 'pass') && !steps.some((step) => step.status === 'fail')
+  );
+}
+
+/** One settled step as its lines of output. */
+export function formatStep(step: ReplayStepResult, total: number): string {
+  const number = String(step.index + 1).padStart(String(total).length, ' ');
+  const line = `  ${MARKS[step.status]}  ${number}  ${printable(step.type)}`;
+  if (step.status === 'skipped') return `${line}  skipped: ${printable(step.reason ?? '')}`;
+  // Playwright explains itself over many lines; the first one says what happened.
+  if (step.error) return `${line}\n        ${printable(step.error.split('\n')[0] ?? '')}`;
+  return line;
+}
+
 /**
  * Renders the closing summary. Kept separate from the run so the wording
  * is unit-testable — this line is what a person reads in a CI log, and it
- * has to say which step died without them opening anything else.
+ * has to say which step died, and whether any were passed over, without
+ * them opening anything else.
  */
-export function formatSummary(steps: readonly StepOutcome[], total: number, ms: number): string {
+export function formatSummary(
+  steps: readonly ReplayStepResult[],
+  total: number,
+  ms: number,
+): string {
   const failed = steps.find((step) => step.status === 'fail');
-  if (!failed) {
-    return `PASS  ${total} step${total === 1 ? '' : 's'} · ${formatDuration(ms)}`;
+  const passed = steps.filter((step) => step.status === 'pass').length;
+  const skipped = steps.filter((step) => step.status === 'skipped').length;
+  const skips = skipped > 0 ? `, ${skipped} skipped` : '';
+  const time = formatDuration(ms);
+
+  if (failed) {
+    return `FAIL  step ${failed.index + 1} of ${total} (${printable(failed.type)})${skips} · ${time}`;
   }
-  return `FAIL  step ${failed.index + 1} of ${total} (${failed.type}) · ${formatDuration(ms)}`;
+  if (passed === 0) return `FAIL  nothing was replayed${skips} · ${time}`;
+  const count = skipped > 0 ? `${passed} of ${total}` : String(total);
+  return `PASS  ${count} step${total === 1 ? '' : 's'}${skips} · ${time}`;
 }
 
-async function loadTimeline(path: string): Promise<{ timeline: TimelineFile; label: string }> {
+async function loadTimeline(path: string, uploadDir: string | undefined): Promise<Timeline> {
   const absolute = resolve(path);
   let text: string;
   try {
@@ -92,50 +94,31 @@ async function loadTimeline(path: string): Promise<{ timeline: TimelineFile; lab
   } catch {
     throw new UsageError(`Timeline not found: ${absolute}`);
   }
-  return { timeline: parseTimelineText(text, path), label: path };
+  return confineUploads(parseTimelineText(text, path), uploadDir, path);
 }
 
-/** Returns true when every step passed. */
+/** Returns true when the flow was replayed and no step failed. */
 export async function runReplay(path: string, options: CliOptions): Promise<boolean> {
   // Checked before anything else so a bad --record extension fails instantly.
   if (options.record) assertRecordFormat(options.record);
-  const { timeline, label } = await loadTimeline(path);
-
-  const personality = resolveSetting<Personality>(
-    options.personality,
-    timeline.personality,
-    PERSONALITIES,
-    DEFAULT_PERSONALITY,
-  );
-  const speed = resolveSetting<SpeedName>(options.speed, timeline.speed, SPEEDS, DEFAULT_SPEED);
-  const seed = options.seed ?? timeline.seed ?? undefined;
+  const timeline = await loadTimeline(path, options.uploadDir);
+  const { personality, speed, seed } = options;
   const total = timeline.events.length;
 
-  console.log(`replaying ${label} — ${total} steps (${personality}, ${speed})\n`);
+  // What was not asked for comes from the timeline, here and in the replay.
+  const settings = `${personality ?? printable(timeline.personality)}, ${speed ?? timeline.speed}`;
+  console.log(`replaying ${path} — ${total} steps (${settings})\n`);
 
-  const steps: StepOutcome[] = [];
-  const onStep = (update: ReplayStepUpdate): void => {
+  const steps: ReplayStepResult[] = [];
+  const onStep = ({ status, ...step }: ReplayStepUpdate): void => {
     // Only settled steps are printed. Rendering "running" would need
     // cursor control to overwrite, and ANSI escapes turn CI logs to soup.
-    if (update.status === 'running') return;
-    steps.push({
-      index: update.index,
-      type: update.type,
-      status: update.status,
-      ...(update.error !== undefined ? { error: update.error } : {}),
-    });
-    const mark = update.status === 'pass' ? '✓' : '✗';
-    const n = String(update.index + 1).padStart(String(total).length, ' ');
-    console.log(`  ${mark}  ${n}  ${update.type}`);
-    if (update.error) console.log(`        ${update.error.split('\n')[0]}`);
+    if (status === 'running') return;
+    const settled = { ...step, status };
+    steps.push(settled);
+    console.log(formatStep(settled, total));
   };
-
-  const replayOptions = {
-    personality,
-    speed,
-    onStep,
-    ...(seed !== undefined ? { seed } : {}),
-  };
+  const replayOptions = { personality, speed, seed, onStep };
 
   const browser = await chromium.launch({ headless: options.headless });
   const startedAt = Date.now();
@@ -150,10 +133,10 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
       // recordReplay returns the Recording but discards the ReplayResult,
       // so the verdict comes from the same onStep stream either way. That
       // keeps one code path for the summary instead of two.
-      const clip = await recordReplay(page, timeline.events, replayOptions);
+      const clip = await recordReplay(page, timeline, replayOptions);
       await exportRecording(clip, options.record);
     } else {
-      await replayTimeline(page, timeline.events, replayOptions);
+      await replayTimeline(page, timeline, replayOptions);
     }
   } finally {
     await browser.close();
@@ -163,5 +146,5 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
   console.log(`\n  ${formatSummary(steps, total, elapsed)}`);
   if (options.record) console.log(`  recorded to ${options.record}`);
 
-  return steps.every((step) => step.status === 'pass') && steps.length === total;
+  return succeeded(steps);
 }

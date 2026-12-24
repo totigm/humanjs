@@ -62,6 +62,8 @@ COMMANDS
 
                    The personality, speed and seed the timeline was
                    recorded with are reused unless you override them.
+                   A step the recording says too little about, such as a
+                   masked password, is reported as skipped.
   run <script>     Run a HumanJS flow. The browser and the Human instance
                    are wired for you; the script exports just the flow:
 
@@ -90,6 +92,8 @@ OPTIONS
   --color-scheme <c>    light | dark
   --forced-colors       Render under forced-colors: active
   --out <dir>           Where check writes its screenshots (humanjs-check)
+  --upload-dir <dir>    The folder replay attaches files from. A timeline
+                        with uploads does not run without it
   --timeout <ms>        Per-action timeout. Playwright's default is 30000,
                         which makes a failing CI step wait half a minute
                         to tell you something it knew immediately
