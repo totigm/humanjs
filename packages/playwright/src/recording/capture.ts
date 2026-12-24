@@ -14,6 +14,19 @@ import type { RecordingQuality } from './index';
 const MAX_CONSECUTIVE_SCREENSHOT_FAILURES = 10;
 
 /**
+ * How long to wait for one screenshot, at least and at most.
+ *
+ * Chromium never answers a screenshot that a navigation overtakes at the wrong
+ * moment, and the page cannot take another one until that one is given up on.
+ * At Playwright's own 30 seconds, a recording that starts with a `goto` could
+ * lose all of its frames to the first shot. A page that is merely slow gets
+ * longer: each timeout doubles the wait, and it stays well above whatever the
+ * last screenshot took.
+ */
+const MIN_SCREENSHOT_WAIT_MS = 1000;
+const MAX_SCREENSHOT_WAIT_MS = 30_000;
+
+/**
  * How many frames may be on their way to disk at once. Past that the loop
  * waits for one to land before it takes another, so a disk that cannot keep
  * up costs frame rate. Without a limit it costs memory instead, at up to
@@ -163,6 +176,7 @@ export async function startCapture(
   let screenshots = 0;
   // The last picture kept, to tell whether the page has changed since.
   let lastKept: Buffer | null = null;
+  let screenshotWaitMs = MIN_SCREENSHOT_WAIT_MS;
   // Reset by every successful screenshot; only an unbroken run counts.
   let consecutiveFailures = 0;
   // Every frame lost over the whole capture, whatever the cause, and why the
@@ -204,8 +218,10 @@ export async function startCapture(
         const buf = await page.screenshot({
           type: format,
           quality: format === 'jpeg' ? quality : undefined,
+          timeout: screenshotWaitMs,
         });
         if (stopped) return;
+        screenshotWaitMs = Math.max(MIN_SCREENSHOT_WAIT_MS, 4 * (Date.now() - loopStart));
         consecutiveFailures = 0;
         screenshots += 1;
         if (lastKept === null || !buf.equals(lastKept)) {
@@ -227,6 +243,9 @@ export async function startCapture(
         // losing the entire take over one missed frame is the wrong trade.
         consecutiveFailures += 1;
         failedScreenshots += 1;
+        if (err instanceof Error && err.name === 'TimeoutError') {
+          screenshotWaitMs = Math.min(2 * screenshotWaitMs, MAX_SCREENSHOT_WAIT_MS);
+        }
         firstDropReason ??= headline(err);
         // Counted, not printed: one missed frame is nothing the reader can
         // act on, and its error is a twenty-line Playwright trace. stop()

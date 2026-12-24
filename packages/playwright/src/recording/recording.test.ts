@@ -344,12 +344,17 @@ describe('buildConcatFile', () => {
     ]);
   });
 
+  it('shows the first frame from the start, however late it came', () => {
+    const lines = buildConcatFile([{ path: '/t/a.jpg', tMs: 900 }], 2000).split('\n');
+    expect(lines[1]).toBe('duration 2.000000');
+  });
+
   it('never gives a frame no time at all, and quotes awkward paths', () => {
     const frames = [
-      { path: "/t/it's.jpg", tMs: 10 },
-      { path: '/t/b.jpg', tMs: 10 },
+      { path: "/t/it's.jpg", tMs: 0 },
+      { path: '/t/b.jpg', tMs: 0 },
     ];
-    const lines = buildConcatFile(frames, 5).split('\n');
+    const lines = buildConcatFile(frames, 0).split('\n');
     expect(lines[0]).toBe("file '/t/it'\\''s.jpg'");
     expect(lines[1]).toBe('duration 0.001000');
     expect(lines[3]).toBe('duration 0.001000');

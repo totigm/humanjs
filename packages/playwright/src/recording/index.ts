@@ -547,7 +547,9 @@ export class Recording {
 /**
  * Builds an ffmpeg concat-demuxer file describing each captured frame and
  * its duration in seconds. The last frame's duration is the gap to the
- * stop timestamp.
+ * stop timestamp, and the first one is on screen from the very start: if it
+ * came late there is nothing else to show before it, and leaving the gap out
+ * would make the file shorter than the recording.
  *
  * Exported for its tests, not part of the package's API.
  */
@@ -560,7 +562,8 @@ export function buildConcatFile(
     const frame = frames[i] as { readonly path: string; readonly tMs: number };
     const next = frames[i + 1];
     const nextTMs = next ? next.tMs : totalMs;
-    const durationS = Math.max(0.001, (nextTMs - frame.tMs) / 1000);
+    const fromMs = i === 0 ? 0 : frame.tMs;
+    const durationS = Math.max(0.001, (nextTMs - fromMs) / 1000);
     lines.push(`file '${frame.path.replaceAll("'", "'\\''")}'`);
     lines.push(`duration ${durationS.toFixed(6)}`);
   }

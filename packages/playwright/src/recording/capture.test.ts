@@ -67,6 +67,34 @@ describe('startCapture failure handling', () => {
     expect(result.frames.length).toBeGreaterThan(1);
   });
 
+  it('gives up on a screenshot that never comes back, and takes the next one', async () => {
+    // What Chromium does to a shot that a navigation overtakes. Playwright
+    // would wait 30 seconds for it, with every other shot queued behind.
+    const waited: number[] = [];
+    const page = {
+      screenshot: ({ timeout }: { timeout: number }) => {
+        waited.push(timeout);
+        if (waited.length > 2) return frame();
+        return new Promise((_, reject) => {
+          const late = new Error(`Timeout ${timeout}ms exceeded.`);
+          late.name = 'TimeoutError';
+          // A thousandth of the real wait: what matters is what was asked for.
+          setTimeout(reject, timeout / 1000, late);
+        });
+      },
+      isClosed: () => false,
+    } as unknown as Page;
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(waited.length).toBeGreaterThan(4));
+    const result = await session.stop();
+
+    // Longer after each miss, in case the page is slow and not stuck, and
+    // back to the short wait once screenshots arrive on time.
+    expect(waited.slice(0, 5)).toEqual([1000, 2000, 4000, 1000, 1000]);
+    expect(result.droppedFrames).toBe(2);
+    expect(result.frames.length).toBeGreaterThan(1);
+  });
+
   it('says nothing at all when no frame was lost', async () => {
     const { page } = makePage({ screenshot: () => frame() });
     const session = await startCapture(page, { fps: 40 });
