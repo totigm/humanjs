@@ -112,14 +112,16 @@ function tracedPage(): { page: Page; take: () => string[] } {
   const at = (x: number, y: number) => `${x.toFixed(2)},${y.toFixed(2)}`;
   const scroll = { page: 0, list: 0 };
 
-  vi.stubGlobal('window', {
+  const view = {
     scrollX: 0,
     get scrollY() {
       return scroll.page;
     },
     innerWidth: VIEWPORT.width,
     innerHeight: VIEWPORT.height,
-  });
+  };
+  // The top window is its own parent.
+  vi.stubGlobal('window', Object.assign(view, { parent: view }));
   vi.stubGlobal('document', {
     documentElement: { scrollWidth: VIEWPORT.width, scrollHeight: DOCUMENT_HEIGHT },
     elementFromPoint: () => null,

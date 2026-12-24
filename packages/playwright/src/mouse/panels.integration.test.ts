@@ -155,6 +155,39 @@ describe('targets inside a panel (integration)', () => {
     await expectCursorKnown(human);
   });
 
+  describe('on a page that scrolls in its body', () => {
+    // An app shell: the window never moves, `<body>` does.
+    const SHELL =
+      '<style>html { height: 100%; overflow: hidden } body { height: 100%; overflow: auto; position: relative }</style>';
+
+    it('goes to a target as on any page, with the cursor staying where it was', async () => {
+      const human = await open(
+        `${SHELL}<div style="height:2000px"></div><button data-id="far" style="display:block;width:160px;height:50px">Far</button><div style="height:900px"></div>
+        <script>
+          window.before = 0;
+          addEventListener('mousemove', () => { if (!document.body.scrollTop) window.before += 1; }, true);
+        </script>`,
+      );
+      await human.click('[data-id="far"]');
+      expect(await read('hits')).toEqual(['far']);
+      expect(await read('before')).toBe(0);
+      await expectCursorKnown(human);
+    });
+
+    it('keeps a raw drop point on what it was read from', async () => {
+      const human = await open(
+        `${SHELL}<div style="height:1000px"></div>
+        <div data-id="card" style="width:100px;height:60px;background:#ccc">card</div>
+        <div data-id="slot" style="position:absolute;left:400px;top:980px;width:120px;height:100px;background:#ccd">slot</div>
+        <div style="height:1500px"></div>`,
+      );
+      const slot = await page.locator('[data-id="slot"]').boundingBox();
+      await human.drag('[data-id="card"]', { x: (slot?.x ?? 0) + 60, y: (slot?.y ?? 0) + 50 });
+      expect(await read('grabbed')).toBe('card');
+      expect(await read('dropped')).toBe('slot');
+    });
+  });
+
   for (const speed of ['fast', 'instant'] as const) {
     it(`drags a row to one that has to be scrolled to (speed: ${speed})`, async () => {
       const human = await open(`${list('margin:100px')}<div style="height:4000px"></div>`, {
@@ -163,6 +196,16 @@ describe('targets inside a panel (integration)', () => {
       await human.drag('[data-id="1"]', '[data-id="30"]');
       expect(await read('grabbed')).toBe('1');
       expect(await read('dropped')).toBe('30');
+      expect(await read('pageScrolls')).toBe(0);
+    });
+
+    it(`does not scroll the page to a row the list hides just below the fold (speed: ${speed})`, async () => {
+      const human = await open(`${list('margin:100px')}<div style="height:4000px"></div>`, {
+        speed,
+      });
+      await human.drag('[data-id="1"]', '[data-id="14"]');
+      expect(await read('grabbed')).toBe('1');
+      expect(await read('dropped')).toBe('14');
       expect(await read('pageScrolls')).toBe(0);
     });
 
