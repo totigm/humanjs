@@ -43,13 +43,13 @@ const features: FeatureCell[] = [
   {
     icon: TimerReset,
     title: 'Reading dwell',
-    description: 'human.read(text) pauses based on word count.',
+    description: 'human.read(target) pauses based on word count.',
     span: 'md:col-span-2 md:row-span-1',
   },
   {
     icon: Sparkles,
     title: 'Plugin system',
-    description: 'Extend personalities, actions, primitives. Day-one architecture.',
+    description: 'Hooks around every action, for logging, metrics, and reports.',
     span: 'md:col-span-2 md:row-span-1',
   },
 ];
