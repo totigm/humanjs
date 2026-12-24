@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type KeyOrChord, resolveChord } from './index';
+import { careful, createRng } from '@humanjs/core';
+import type { Page } from 'playwright';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Speed } from '../index';
+import { executePress, type KeyOrChord, resolveChord } from './index';
 
 // Many tests below pass deliberately type-invalid strings to verify the
 // parser's runtime robustness — lowercase modifiers, whitespace tokens,
@@ -218,5 +221,83 @@ describe('resolveChord', () => {
       expect(resolveChord(asChord('Mod + S'))).toBe('Meta+s');
       expect(resolveChord(asChord(' Mod+S '))).toBe('Meta+s');
     });
+  });
+});
+
+/**
+ * How long a press waits. On a clock that only those waits move, so what is
+ * checked is what was asked for and not how busy the machine is. The events a
+ * page gets are in the integration suite.
+ */
+describe('executePress', () => {
+  let clock = 0;
+  let sent: number[] = [];
+
+  beforeEach(() => {
+    clock = 1000;
+    sent = [];
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    vi.stubGlobal('setTimeout', (wake: () => void, ms: number) => {
+      clock += ms;
+      queueMicrotask(wake);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const session = (speed: Speed) => {
+    const page = { keyboard: { press: async () => void sent.push(clock) } } as unknown as Page;
+    const ctx = { page, personality: careful, rng: createRng('press'), speed };
+    return (key: KeyOrChord) => executePress(key, ctx);
+  };
+  /** What the personality can take between two keys at full speed. */
+  const { baseDelayMs, delayJitter } = careful.typing;
+  const shortest = baseDelayMs * (1 - delayJitter);
+  const longest = baseDelayMs * (1 + delayJitter);
+
+  it('waits between two keys, and not before the first', async () => {
+    const press = session('human');
+    await press('ArrowDown');
+    await press('Enter');
+    const [first = 0, second = 0] = sent;
+    expect(first).toBe(1000);
+    expect(second - first).toBeGreaterThanOrEqual(shortest);
+    expect(second - first).toBeLessThanOrEqual(longest);
+  });
+
+  it('waits only for what is left after something else took its time', async () => {
+    const press = session('human');
+    await press('ArrowDown');
+    clock += shortest / 2;
+    await press('ArrowDown');
+    clock += longest;
+    const before = clock;
+    await press('Enter');
+    const [first = 0, second = 0, third] = sent;
+    expect(second - first).toBeGreaterThanOrEqual(shortest);
+    expect(second - first).toBeLessThanOrEqual(longest);
+    expect(third).toBe(before);
+  });
+
+  it('does not wait in instant mode', async () => {
+    const press = session('instant');
+    await press('ArrowDown');
+    await press('Enter');
+    expect(sent).toEqual([1000, 1000]);
+  });
+
+  it('draws the same whether or not there was anything to wait for', async () => {
+    const lastGap = async (pause: number) => {
+      const press = session('human');
+      await press('ArrowDown');
+      clock += pause;
+      await press('ArrowDown');
+      await press('Enter');
+      const [, second = 0, third = 0] = sent.splice(0);
+      return third - second;
+    };
+    expect(await lastGap(longest)).toBeCloseTo(await lastGap(0));
   });
 });
