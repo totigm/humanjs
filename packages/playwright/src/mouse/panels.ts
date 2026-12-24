@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 
 import type { Locator } from 'playwright';
-import { LOOK_TIMEOUT_MS } from './spot';
+import { LOOK_TIMEOUT_MS, untilPageAnswers } from './spot';
 
 /** Something with a scrollbar of its own that an element is scrolled out of. */
 export interface HidingPanel {
@@ -29,6 +29,7 @@ export interface HidingPanel {
  * the element is in are not found.
  */
 export async function findHidingPanel(locator: Locator, after = 0): Promise<HidingPanel | null> {
+  await untilPageAnswers(locator);
   const found = await locator
     .evaluate(findHidingPanelInPage, after, { timeout: LOOK_TIMEOUT_MS })
     .catch(() => null);
