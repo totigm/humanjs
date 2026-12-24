@@ -35,7 +35,7 @@ It launches a real Chromium window and a local dashboard. You click through your
 - **Add assertions** by pointing at a step: `toBeVisible`, `toHaveText`, or `toHaveURL`.
 - **Mark a field secret** so the exported code reads its value from an environment variable instead of carrying it. An unset variable fails by name on the line that needs it.
 - **Switch personality** (`careful` / `fast` / `distracted` / `precise`) — the same recording, re-shaped, no re-recording.
-- **Run / verify** — replay the curated recording in a fresh window; each step shows a live pass/fail badge and an overall result banner, stopping at the first failure. Cancellable, and it never re-records itself.
+- **Run / verify** — replay the curated recording in a fresh window; each step shows a live pass/fail badge and an overall result banner, stopping at the first failure. A step with nothing to replay, such as a masked password, shows as skipped; mark it as a secret and set the variable before starting the generator to have it typed. Cancellable, and it never re-records itself.
 - **Export video** — `.mp4` / `.gif` of the clean replayed flow (no fumbles or pauses), with the humanized cursor visible — for demos, tutorials, and side-by-side clips.
 
 ## Output
