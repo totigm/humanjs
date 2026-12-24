@@ -90,7 +90,8 @@ OPTIONS
 
   --record <file>       Also record the session. The extension picks the
                         format: .mp4 .webm .gif .json (timeline)
-                        .ts (HumanJS script) .spec.ts (Playwright test)
+                        .ts (HumanJS flow, for run)
+                        .spec.ts (Playwright test)
   --personality <name>  careful | fast | distracted | precise  (careful)
   --speed <pace>        human | fast | instant                 (human)
   --seed <string>       Make the run deterministic — same seed, same

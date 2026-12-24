@@ -8,6 +8,7 @@
  * usable.
  */
 
+import { resolve } from 'node:path';
 import {
   type Recording,
   type RecordingFormat,
@@ -27,7 +28,7 @@ export function assertRecordFormat(filename: string): RecordingFormat {
         '  .gif        animated GIF\n' +
         '  .json       timeline (replay it with `humanjs replay`)\n' +
         '  .spec.ts    Playwright test\n' +
-        '  .ts         HumanJS script',
+        '  .ts         HumanJS flow (run it with `humanjs run`)',
     );
   }
 }
@@ -36,10 +37,16 @@ export function assertRecordFormat(filename: string): RecordingFormat {
  * Writes the recording in the format its filename implies, and deletes the
  * frames it was made from: one `--record` is one file, so nothing else will
  * need them, and a sweep would otherwise keep every size's until the end.
+ *
+ * A `.ts` is written as a flow, which `humanjs run` runs as it is. The library
+ * writes a script that opens its own browser and needs a project around it.
  */
 export async function exportRecording(recording: Recording, filename: string): Promise<void> {
+  // ffmpeg reads more into a name than there is: `-` is a flag, `a:b` a protocol.
+  const path = resolve(filename);
   try {
-    await recording.save(filename);
+    if (resolveRecordingFormat(path) === 'humanjs') await recording.toHumanJS(path, { flow: true });
+    else await recording.save(path);
   } finally {
     await recording.dispose();
   }

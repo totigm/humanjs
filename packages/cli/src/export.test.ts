@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import type { Recording } from '@humanjs/playwright';
 import { describe, expect, it, vi } from 'vitest';
 import { UsageError } from './args';
@@ -31,16 +32,24 @@ describe('exportRecording', () => {
     return { recording, order };
   }
 
+  it('writes a .ts as a flow, which `run` takes', async () => {
+    const { recording, order } = fakeRecording(async () => '');
+    const toHumanJS = vi.fn(async () => '');
+    await exportRecording(Object.assign(recording, { toHumanJS }), 'flow.ts');
+    expect(toHumanJS).toHaveBeenCalledWith(resolve('flow.ts'), { flow: true });
+    expect(order).toEqual(['dispose']);
+  });
+
   it('frees the frames once the file is written', async () => {
     const { recording, order } = fakeRecording(async () => '');
     await exportRecording(recording, 'clip.mp4');
-    expect(order).toEqual(['save clip.mp4', 'dispose']);
+    expect(order).toEqual([`save ${resolve('clip.mp4')}`, 'dispose']);
   });
 
   it('frees them when it could not be written too, and still says why', async () => {
     const { recording, order } = fakeRecording(() => Promise.reject(new Error('disk full')));
     await expect(exportRecording(recording, 'clip.mp4')).rejects.toThrow('disk full');
-    expect(order).toEqual(['save clip.mp4', 'dispose']);
+    expect(order).toEqual([`save ${resolve('clip.mp4')}`, 'dispose']);
   });
 });
 

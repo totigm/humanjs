@@ -238,6 +238,22 @@ describe('humanjs', () => {
     });
   });
 
+  it('runs the flow it recorded, with nothing installed next to it', async () => {
+    const first = ['demo', host, '--speed', 'instant', '--seed', 'a'];
+    await expectExit(0, ...first, '--record', 'tour.ts');
+    await expectExit(0, 'run', 'tour.ts', '--speed', 'instant', '--record', 'again.json');
+    const { events } = JSON.parse(await readFile(join(cwd, 'again.json'), 'utf8'));
+    const types = events.map((event: { type: string }) => event.type);
+    expect(types).toEqual(['goto', 'sleep', 'read', 'sleep', 'hover', 'sleep']);
+  });
+
+  it('refuses a program that is not a flow, without running it', async () => {
+    await writeFile(join(cwd, 'program.ts'), "console.log('ran');");
+    const { stdout, stderr } = await expectExit(2, 'run', 'program.ts');
+    expect(stdout).toBe('');
+    expect(stderr).toContain('npx tsx program.ts');
+  });
+
   it('says what it did when there is nothing recorded to show for it', async () => {
     const { stdout } = await expectExit(0, 'demo', `http://${host}`, '--speed', 'instant');
     expect(stdout).toMatch(/^toured http:\/\/localhost:\d+ at 1280×800 in [\d.]+s$/m);

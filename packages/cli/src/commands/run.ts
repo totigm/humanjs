@@ -14,7 +14,7 @@
  * the point of running it this way rather than wiring tsx yourself.
  */
 
-import { access } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { type CliOptions, UsageError } from '../args';
@@ -22,6 +22,12 @@ import { runSession, type SessionFlow } from '../session';
 
 /** The shape a script is expected to export. */
 export type Flow = SessionFlow;
+
+const FLOW_SHAPE =
+  'A flow is an async function, as the default export (or as `run`):\n\n' +
+  '  export default async (human) => {\n' +
+  "    await human.goto('https://example.com');\n" +
+  '  };';
 
 interface FlowModule {
   readonly default?: unknown;
@@ -41,22 +47,26 @@ export function selectFlow(module: FlowModule, path: string): Flow {
   const inner = typeof wrapped === 'object' && wrapped !== null ? (wrapped as FlowModule) : module;
   const candidate = inner.default ?? inner.run ?? module.run;
   if (typeof candidate !== 'function') {
-    throw new UsageError(
-      `${path} does not export a flow. Export an async function as the default export (or as \`run\`):\n\n` +
-        `  export default async (human) => {\n` +
-        `    await human.goto('https://example.com');\n` +
-        `  };`,
-    );
+    throw new UsageError(`${path} does not export a flow. ${FLOW_SHAPE}`);
   }
   return candidate as Flow;
 }
 
 async function loadFlow(path: string): Promise<Flow> {
   const absolute = resolve(path);
+  let source: string;
   try {
-    await access(absolute);
+    source = await readFile(absolute, 'utf8');
   } catch {
     throw new UsageError(`Script not found: ${absolute}`);
+  }
+  // Known without running it, and running it is what has to be avoided: a file
+  // with nothing to export is a program, which would open a browser of its own.
+  if (!/\bexports?\b/.test(source)) {
+    throw new UsageError(
+      `${path} exports nothing, so it is a program rather than a flow. In a project with ` +
+        `@humanjs/playwright, run it with \`npx tsx ${path}\`.\n\n${FLOW_SHAPE}`,
+    );
   }
 
   const url = pathToFileURL(absolute).href;
