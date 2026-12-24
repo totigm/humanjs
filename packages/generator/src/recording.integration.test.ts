@@ -154,7 +154,7 @@ const scenarios: Scenario[] = [
       await expect.poll(() => steps().at(-1)).toBe(`type ${NAME} = "hello"`);
       await page.keyboard.type(' world');
     },
-    steps: [`click ${NAME}`, `type ${NAME} = "hello world"`],
+    steps: [`type ${NAME} = "hello world"`],
   },
   {
     name: 'a field that already had text is cleared first',
@@ -164,7 +164,7 @@ const scenarios: Scenario[] = [
       await page.keyboard.press('End');
       await page.keyboard.type(', Argentina');
     },
-    steps: [`click ${CITY}`, `clear ${CITY}`, `type ${CITY} = "Rosario, Argentina"`],
+    steps: [`clear ${CITY}`, `type ${CITY} = "Rosario, Argentina"`],
   },
   {
     name: 'emptying a field clears it, and typing nothing is nothing',
@@ -178,7 +178,7 @@ const scenarios: Scenario[] = [
       await page.keyboard.press('ControlOrMeta+a');
       await page.keyboard.press('Backspace');
     },
-    steps: [`click ${NAME}`, `click ${CITY}`, `clear ${CITY}`],
+    steps: [`click ${NAME}`, `clear ${CITY}`],
   },
   {
     name: 'coming back to a field is another edit of it',
@@ -193,12 +193,10 @@ const scenarios: Scenario[] = [
       await page.keyboard.type(' L');
     },
     steps: [
-      `click ${NAME}`,
       `type ${NAME} = "Ada"`,
       'press Tab',
       `clear ${CITY}`,
       `type ${CITY} = "Paris"`,
-      `click ${NAME}`,
       `clear ${NAME}`,
       `type ${NAME} = "Ada L"`,
     ],
@@ -213,7 +211,7 @@ const scenarios: Scenario[] = [
       await page.locator('#name').click();
       await page.keyboard.press('ControlOrMeta+v');
     },
-    steps: [`click ${CITY}`, `click ${NAME}`, `paste ${NAME} = "Rosario"`],
+    steps: [`click ${CITY}`, `paste ${NAME} = "Rosario"`],
   },
   {
     name: 'a paste the page puts in place itself',
@@ -226,11 +224,7 @@ const scenarios: Scenario[] = [
       await page.locator('#rich').click();
       await page.keyboard.press('ControlOrMeta+v');
     },
-    steps: [
-      'click role=textbox[name="Notes"]',
-      'click role=textbox[name="Post"]',
-      'paste role=textbox[name="Post"] = "note"',
-    ],
+    steps: ['click role=textbox[name="Notes"]', 'paste role=textbox[name="Post"] = "note"'],
   },
   {
     name: 'a shortcut that edits the text is part of typing, and any other is a key',
@@ -242,7 +236,7 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('Grace');
       await page.keyboard.press('ControlOrMeta+k');
     },
-    steps: [`click ${NAME}`, `type ${NAME} = "Grace"`, 'press Mod+K'],
+    steps: [`type ${NAME} = "Grace"`, 'press Mod+K'],
   },
   {
     name: 'Enter in a form sends it, and does not also click its button',
@@ -252,7 +246,7 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('Ada');
       await page.keyboard.press('Enter');
     },
-    steps: [`click ${NAME}`, `type ${NAME} = "Ada"`, 'press Enter'],
+    steps: [`type ${NAME} = "Ada"`, 'press Enter'],
   },
   {
     name: 'Enter in a longer text is a line of it, unless the page takes it',
@@ -272,11 +266,8 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('bye');
     },
     steps: [
-      'click role=textbox[name="Notes"]',
       'type role=textbox[name="Notes"] = "one\\ntwo"',
-      'click role=textbox[name="Post"]',
       'type role=textbox[name="Post"] = "a  b\\nc"',
-      'click role=textbox[name="Chat"]',
       'type role=textbox[name="Chat"] = "hi"',
       'press Enter',
       'type role=textbox[name="Chat"] = "bye"',
@@ -289,7 +280,7 @@ const scenarios: Scenario[] = [
       await page.locator('#password').click();
       await page.keyboard.type('hunter2');
     },
-    steps: ['click role=textbox[name="Password"]', 'type role=textbox[name="Password"]'],
+    steps: ['type role=textbox[name="Password"]'],
     notReplayed: 'the value is not recorded',
   },
 
@@ -349,7 +340,7 @@ const scenarios: Scenario[] = [
     ],
   },
   {
-    name: 'a label is clicked once, and a list is chosen from',
+    name: 'a field is entered once, through its label too, and a list is chosen from',
     path: '/toggles',
     act: async (page) => {
       await page.getByText('Email').click();
@@ -358,7 +349,6 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('la');
     },
     steps: [
-      'click text="Email"',
       'type role=textbox[name="Email"] = "a@b.c"',
       'selectOption role=combobox[name="Size"] = ["large"]',
     ],
@@ -392,11 +382,7 @@ const scenarios: Scenario[] = [
       await page.waitForURL('**/arrived');
       await page.locator('#hello').click();
     },
-    steps: [
-      'click role=textbox[name="Code"]',
-      'type role=textbox[name="Code"] = "1234"',
-      'click role=button[name="Hello"]',
-    ],
+    steps: ['type role=textbox[name="Code"] = "1234"', 'click role=button[name="Hello"]'],
   },
 
   // ────────── what the page is made of ──────────
@@ -410,7 +396,6 @@ const scenarios: Scenario[] = [
       await page.getByRole('button').click();
     },
     steps: [
-      'click role=textbox[name="Nickname"]',
       'type role=textbox[name="Nickname"] = "toti"',
       'check role=checkbox[name="Remember me"]',
       'click role=button[name="Join"]',
@@ -489,7 +474,6 @@ const scenarios: Scenario[] = [
       await page.locator('#follow').click();
     },
     steps: [
-      'click role=textbox[name="Search"]',
       'type role=textbox[name="Search"] = "shoes"',
       'scroll to:300 in #list',
       'scroll to:250 in #wide x',

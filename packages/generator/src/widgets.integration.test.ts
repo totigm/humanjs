@@ -277,12 +277,7 @@ const scenarios: Scenario[] = [
       await page.getByRole('option', { name: 'Paris' }).click();
       await page.locator('#next').click();
     },
-    steps: [
-      `click ${CITY}`,
-      `type ${CITY} = "a"`,
-      'click role=option[name="Paris"]',
-      `click ${box('Next')}`,
-    ],
+    steps: [`type ${CITY} = "a"`, 'click role=option[name="Paris"]', `click ${box('Next')}`],
   },
   {
     name: 'a suggestion reached with the arrows',
@@ -292,13 +287,7 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('a');
       await press(page, 'ArrowDown', 'ArrowDown', 'Enter');
     },
-    steps: [
-      `click ${CITY}`,
-      `type ${CITY} = "a"`,
-      'press ArrowDown',
-      'press ArrowDown',
-      'press Enter',
-    ],
+    steps: [`type ${CITY} = "a"`, 'press ArrowDown', 'press ArrowDown', 'press Enter'],
   },
 
   // ────────── text ──────────
@@ -312,7 +301,7 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('two  words');
       await press(page, 'Enter');
     },
-    steps: [`click ${box('Doc')}`, `type ${box('Doc')} = "one\\n\\ntwo  words\\n"`],
+    steps: [`type ${box('Doc')} = "one\\n\\ntwo  words\\n"`],
   },
   {
     name: 'an editor that leaves nothing to the browser',
@@ -323,7 +312,7 @@ const scenarios: Scenario[] = [
       await press(page, 'Enter');
       await page.keyboard.type('two');
     },
-    steps: [`click ${box('Post')}`, `type ${box('Post')} = "one\\ntwo"`],
+    steps: [`type ${box('Post')} = "one\\ntwo"`],
   },
   {
     name: 'Enter that sends what an editor holds',
@@ -334,12 +323,7 @@ const scenarios: Scenario[] = [
       await press(page, 'Enter');
       await page.keyboard.type('bye');
     },
-    steps: [
-      `click ${box('Chat')}`,
-      `type ${box('Chat')} = "hi"`,
-      'press Enter',
-      `type ${box('Chat')} = "bye"`,
-    ],
+    steps: [`type ${box('Chat')} = "hi"`, 'press Enter', `type ${box('Chat')} = "bye"`],
   },
   {
     name: 'a line made with Shift, where Enter alone sends',
@@ -351,7 +335,7 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('two');
       await press(page, 'Enter');
     },
-    steps: [`click ${box('Chat')}`, `paste ${box('Chat')} = "one\\ntwo"`, 'press Enter'],
+    steps: [`paste ${box('Chat')} = "one\\ntwo"`, 'press Enter'],
   },
   {
     name: 'a tab in the text, where the key leaves the field',
@@ -361,7 +345,7 @@ const scenarios: Scenario[] = [
       await press(page, 'ControlOrMeta+a', 'ArrowRight');
       await page.keyboard.type('X');
     },
-    steps: [`click ${box('Code')}`, `clear ${box('Code')}`, `paste ${box('Code')} = "a\\tbX"`],
+    steps: [`clear ${box('Code')}`, `paste ${box('Code')} = "a\\tbX"`],
   },
   {
     name: 'more text than a step holds',
@@ -371,7 +355,7 @@ const scenarios: Scenario[] = [
       await page.keyboard.insertText('x'.repeat(100_001));
       await page.locator('#next').click();
     },
-    steps: [`click ${box('Chat')}`, `type ${box('Chat')}`, `click ${box('Next')}`],
+    steps: [`type ${box('Chat')}`, `click ${box('Next')}`],
     notReplayed: 'the text is not in the recording',
   },
   {
@@ -386,11 +370,9 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('one,two');
     },
     steps: [
-      `click ${box('Tags')}`,
       `type ${box('Tags')} = "red,"`,
       `type ${box('Tags')} = "blue,"`,
       `type ${box('Tags')} = "green"`,
-      `click ${box('Words')}`,
       `type ${box('Words')} = "one"`,
       'press ,',
       `type ${box('Words')} = "two"`,
@@ -420,7 +402,7 @@ const scenarios: Scenario[] = [
         windowsVirtualKeyCode: 13,
       });
     },
-    steps: [`click ${box('Name')}`, `type ${box('Name')} = "日本"`],
+    steps: [`type ${box('Name')} = "日本"`],
   },
   {
     name: 'going back a field',
@@ -537,10 +519,8 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('er2');
     },
     steps: [
-      `click ${box('Password')}`,
       `type ${box('Password')}`,
       'click role=button[name="Show"]',
-      `click ${box('Password')}`,
       `clear ${box('Password')}`,
       `type ${box('Password')}`,
     ],
@@ -554,7 +534,7 @@ const scenarios: Scenario[] = [
       await page.locator('#inner').click();
       await page.keyboard.type('hunter2');
     },
-    steps: ['click role=button[name="Reveal"]', `click ${box('Inner')}`, `type ${box('Inner')}`],
+    steps: ['click role=button[name="Reveal"]', `type ${box('Inner')}`],
     notReplayed: 'the value is not recorded',
   },
   {
@@ -567,13 +547,7 @@ const scenarios: Scenario[] = [
       await page.keyboard.type('hunter2');
       await page.locator('#protect').click();
     },
-    steps: [
-      `click ${box('PIN')}`,
-      `type ${box('PIN')}`,
-      `click ${box('With')}`,
-      `type ${box('With')}`,
-      'check #protect',
-    ],
+    steps: [`type ${box('PIN')}`, `type ${box('With')}`, 'check #protect'],
     notReplayed: 'the values are not recorded',
   },
 ];

@@ -43,7 +43,11 @@ export class Steps {
   /** Running what was waiting, in order: a step recorded by one must not hurry the next. */
   #flushing = false;
   #count = 0;
-  #last: { readonly key: string; readonly el: Element | null } | null = null;
+  #last: {
+    readonly key: string;
+    readonly action: CapturedAction;
+    readonly el: Element | null;
+  } | null = null;
 
   /** Called before a new step goes out, to finish what came before it. */
   onBefore: () => void = () => {};
@@ -64,7 +68,7 @@ export class Steps {
 
   /** Send a step under a key of the caller's: a new step, or a new version of one. */
   put(key: string, action: CapturedAction, el: Element | null = null): void {
-    this.#last = { key, el };
+    this.#last = { key, action, el };
     send({ ...action, key });
   }
 
@@ -83,6 +87,14 @@ export class Steps {
     if (key === undefined || !this.isLast(key)) return;
     this.#last = null;
     this.retract(key);
+  }
+
+  /** Take back the last step and return it, when it is a click on `el` and nothing followed it. */
+  takeClickOn(el: Element): CapturedAction | null {
+    const last = this.#last;
+    if (last?.el !== el || last.action.type !== 'click') return null;
+    this.retractIfLast(last.key);
+    return last.action;
   }
 
   /** Whether something is waiting under this name. */

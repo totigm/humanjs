@@ -1,3 +1,4 @@
+import type { CapturedAction } from '../capture/types';
 import { isInputOrArea, isPicker, textFieldOf, textOf } from './dom';
 import type { SensitiveFields } from './sensitive';
 import { type Steps, targetParams } from './steps';
@@ -18,6 +19,8 @@ interface Edit {
   /** What the field held once the page had seen the text, or null until then. */
   after: string | null;
   masked: boolean;
+  /** The click that entered the field, which this edit stands for. */
+  click: CapturedAction | null;
   cleared: boolean;
   sent: boolean;
   /** Changed since it was last sent. */
@@ -34,6 +37,9 @@ interface Edit {
  * on, until something else happens; coming back to the field after that is
  * another edit. So is going on after the page has emptied it, as one does that
  * makes a tag of each word.
+ *
+ * The click that entered the field is part of the edit, which makes it again. It
+ * is a step of its own only where nothing was typed in the end.
  *
  * Replaying it types the value, in which a tab and a line break are keys: Tab
  * leaves the field, and Enter sends the message in a chat. A value with one the
@@ -149,6 +155,7 @@ export class Typing {
       value: '',
       after: null,
       masked: false,
+      click: null,
       cleared: false,
       sent: false,
       dirty: false,
@@ -181,7 +188,13 @@ export class Typing {
     const { field, params, key, type, value, after } = edit;
     // Asked again: the page may have made it a password since.
     const masked = edit.masked || (isInputOrArea(field) && this.#sensitive.has(field));
-    if (edit.startsWithText && !edit.cleared) {
+    const clears = edit.startsWithText && !edit.cleared;
+    if (clears || (value !== '' && !edit.sent)) {
+      // Replaying the edit clicks the field. A click before it would be the
+      // second, which closes the list that the first one opened.
+      edit.click = this.#steps.takeClickOn(field) ?? edit.click;
+    }
+    if (clears) {
       edit.cleared = true;
       this.#steps.put(this.#steps.newKey(), { type: 'clear', params });
     }
@@ -200,6 +213,9 @@ export class Typing {
     } else if (edit.sent) {
       this.#steps.retract(key);
       edit.sent = false;
+      if (edit.click && !edit.cleared) {
+        this.#steps.put(this.#steps.newKey(), edit.click, field);
+      }
     }
   }
 

@@ -5,7 +5,7 @@
 The recorder writes down what you did, so that replaying it ends in the same place.
 
 **Typing**
-- One step per field, with what the field ended up holding. Pausing halfway used to add a second step that typed everything again.
+- One step per field, with what the field ended up holding. Pausing halfway used to add a second step that typed everything again. The click that enters the field is part of that step, which clicks it on replay: two clicks closed the lists that open on the first.
 - A field that already had text gets a `clear` first. A paste is a `paste`, not a shortcut plus the text.
 - Enter in a textarea or an editor is a line of the text, unless the page uses it to send. That holds for editors that make their own lines, as the ones built on ProseMirror, Quill or Lexical do.
 - Text with a tab, or with a line that was not started with Enter alone, is a `paste`, so that replaying it does not leave the field or send the message.
