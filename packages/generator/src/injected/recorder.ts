@@ -81,7 +81,10 @@ export function installRecorder(): void {
   const typing = new Typing(steps, new SensitiveFields(document));
   const clicks = new Clicks(steps);
   const drags = new Drags(steps);
-  const scrolling = new Scrolling(steps);
+  const scrolling = new Scrolling(steps, (event) => {
+    const scroller = scrolling.scroll(event, drags.pressedPath);
+    if (scroller !== undefined) drags.scrolled(scroller);
+  });
   steps.onBefore = () => typing.close();
 
   // On the window, before anything of the page's is there to stop the event.
@@ -137,6 +140,7 @@ export function installRecorder(): void {
     steps.flush('press');
     typing.settle();
     gesture();
+    scrolling.pointerDown(event);
     const pressed = pressOf(event);
     clicks.pointerDown(pressed);
     drags.pointerDown(pressed);
@@ -171,6 +175,7 @@ export function installRecorder(): void {
     const { key } = event;
     if (MODIFIERS.has(key)) return;
     clicks.keyDown(key);
+    scrolling.endGesture();
 
     const el = eventElement(event);
     const field = textFieldOf(el);
@@ -217,10 +222,6 @@ export function installRecorder(): void {
   // --- Scrolling and selection.
   on('wheel', (event) => scrolling.gesture(event));
   on('touchmove', (event) => scrolling.gesture(event));
-  on('scroll', (event) => {
-    const scroller = scrolling.scroll(event, drags.pressedPath);
-    if (scroller !== undefined) drags.scrolled(scroller);
-  });
   watchSelection(steps);
 
   // What is still waiting for a pause happened, and this is the last chance to

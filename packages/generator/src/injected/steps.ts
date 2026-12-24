@@ -85,6 +85,11 @@ export class Steps {
     this.retract(key);
   }
 
+  /** Whether something is waiting under this name. */
+  isWaiting(name: string): boolean {
+    return this.#waiting.has(name);
+  }
+
   retract(key: string): void {
     send({ type: RETRACT, params: {}, key });
   }

@@ -17,25 +17,37 @@ interface Position {
 /**
  * Records where the person scrolled to, on the page and inside its panels.
  *
- * Pages scroll themselves too: restoring a position, following a chat, moving
- * to an anchor. Those are reproduced by whatever caused them. On the page, a
- * scroll counts as the person's unless it comes right after a scroll call or a
- * scroll key, which keeps the ones made by dragging the scrollbar. Inside a
- * panel it takes a wheel, a touch or a press on that panel, since panels move
- * for many more reasons.
+ * Pages scroll themselves too: restoring a position, following a chat. Those
+ * are reproduced by whatever caused them. On the page, a scroll counts as the
+ * person's unless it comes right after a scroll call or a scroll key, which
+ * keeps the ones made by dragging the scrollbar. It also keeps those the browser
+ * makes, going to an anchor or to a field that gets the focus: they look the
+ * same from here, and replaying one goes to where the page already is.
+ *
+ * Inside a panel it takes a wheel, a touch or a press on that panel, since
+ * panels move for many more reasons.
+ *
+ * With the wheel turning, a scroll is the person's whoever makes it. Pages that
+ * smooth the wheel keep it from the browser and scroll in its place.
  */
 export class Scrolling {
   readonly #steps: Steps;
   /** Where each scroller was when it last came to rest; everything starts at 0. */
   readonly #rested = new WeakMap<Element | Document, Position>();
   readonly #names = new WeakMap<object, string>();
+  /** Shadow roots listened to: a scroll inside one is not heard outside. */
+  readonly #inside = new WeakSet<Node>();
+  readonly #listener: (event: Event) => void;
   #count = 0;
   #programmaticAt = 0;
   #keyAt = 0;
   #gesture: { readonly path: readonly Element[]; readonly at: number } | null = null;
 
-  constructor(steps: Steps) {
+  /** `listener` hears of every scroll, and is expected to call {@link scroll}. */
+  constructor(steps: Steps, listener: (event: Event) => void) {
     this.#steps = steps;
+    this.#listener = listener;
+    this.#listen(window);
     markProgrammaticScrolls(() => {
       this.#programmaticAt = Date.now();
     });
@@ -49,6 +61,30 @@ export class Scrolling {
   /** A wheel turned or a finger moved. */
   gesture(event: Event): void {
     this.#gesture = { path: eventPath(event), at: Date.now() };
+    this.#lookInside(event);
+  }
+
+  /** The person went on to something else. What scrolls after that is not the wheel's. */
+  endGesture(): void {
+    this.#gesture = null;
+  }
+
+  /** The pointer went down: maybe on the scrollbar of a panel in a web component. */
+  pointerDown(event: Event): void {
+    this.endGesture();
+    this.#lookInside(event);
+  }
+
+  #lookInside(event: Event): void {
+    for (const node of event.composedPath()) {
+      if (!(node instanceof ShadowRoot) || this.#inside.has(node)) continue;
+      this.#inside.add(node);
+      this.#listen(node);
+    }
+  }
+
+  #listen(target: EventTarget): void {
+    target.addEventListener('scroll', this.#listener, { capture: true, passive: true });
   }
 
   /** Something scrolled. Returns the scroller when it was the person, or undefined. */
@@ -64,9 +100,10 @@ export class Scrolling {
       gesture !== null &&
       now - gesture.at < MOMENTUM_MS &&
       (panel === null || gesture.path.includes(panel));
-    const byHand = panel === null || wheeled || pressedPath.includes(panel);
+    const isGoingOn = this.#steps.isWaiting(this.#nameOf(target));
+    const byHand = panel === null || wheeled || isGoingOn || pressedPath.includes(panel);
     const byKeyboard = now - this.#keyAt < KEYBOARD_MS && !(wheeled && gesture.at > this.#keyAt);
-    const byPage = now - this.#programmaticAt < PROGRAMMATIC_MS;
+    const byPage = !wheeled && !isGoingOn && now - this.#programmaticAt < PROGRAMMATIC_MS;
 
     if (byHand && !byKeyboard && !byPage) {
       this.#steps.later(this.#nameOf(target), SETTLED_MS, () => this.#settled(target));
