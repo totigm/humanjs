@@ -436,13 +436,13 @@ await clip.dispose();
 
 The humanized cursor is visible (the point is to show the motion). It returns the `Recording` even if the replay fails partway — the video stops there; verify with `replayTimeline` first for a clean take. No new dependencies — it composes `replayTimeline`, the frame poller, and the `ffmpeg-static`-backed assembly. This is the engine behind the generator's **Export .mp4 / .gif** buttons.
 
-By default the actual typed/pasted text is captured into the timeline (and the exported code). Values typed into a password field are always masked, also while a "show password" toggle has it as plain text (through `autocomplete`), and so is any value whose field could not be inspected; set `captureInputs: false` to record none — exports then emit empty-string placeholders:
+By default the actual typed/pasted text is captured into the timeline (and the exported code). Values typed into a password field are always masked, also while a "show password" toggle has it as plain text (through `autocomplete`), and so are fields the page declares as a one-time code or a card number, and any value whose field could not be inspected. A text that goes on into the next field, after a tab for instance, is masked whole if one of the fields is one of those. Set `captureInputs: false` to record none — exports then emit empty-string placeholders:
 
 ```ts
 await human.record({ captureInputs: false }, fn);
 ```
 
-> Captured input values land in the timeline JSON and any exported code — treat those artifacts with the same care as the values themselves.
+> Captured input values land in the timeline JSON and any exported code — treat those artifacts with the same care as the values themselves. So do the URLs you pass to `goto`, whole: a user and password in one (`https://user:password@…`) or a token in its query are written down with it. Set `httpCredentials` on the browser context instead.
 
 Two limits, by design: a target passed as a `Locator` or a raw `point(x, y)` doesn't round-trip to a clean selector (points are emitted verbatim with a flag comment — locator/point → selector synthesis is a planned follow-up), and reads driven by word-count or raw text emit a note instead of code.
 

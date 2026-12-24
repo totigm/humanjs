@@ -1,0 +1,136 @@
+/// <reference lib="dom" />
+
+import type { JSHandle, Locator } from 'playwright';
+
+/** What is known about the fields that a piece of text went into. */
+export type InputSeen =
+  /** At least one of them holds something that must not be written down. */
+  | 'secret'
+  /** None of them does. */
+  | 'plain'
+  /**
+   * The first one does not, and then the page went away, or the focus moved to
+   * where it could not be followed.
+   */
+  | 'lost';
+
+/** Ends a watch. Never rejects, and never waits long for a page that is stuck. */
+export type EndWatch = () => Promise<InputSeen>;
+
+/** Longest wait for a page to answer. */
+const ANSWER_WAIT_MS = 1000;
+
+/**
+ * Follows the text entered from now on, to tell whether any of it goes into a
+ * field for secrets: a password, or what the page declares as a one-time code
+ * or a card number. `locator` is the field it starts in, already focused.
+ *
+ * Looks at the element itself and at whatever has focus, because those differ:
+ * `human.type('label', …)` clicks a label and types into its input, and a
+ * component may focus an input inside its shadow root. `autocomplete` counts as
+ * well as `type`, since a "show password" toggle turns the field into
+ * `type="text"` while it still holds a password.
+ *
+ * Looking at the first field is not enough. A tab moves on to the next one, a
+ * page may do the same on Enter or once a field is full, and the rest of the
+ * text goes there.
+ *
+ * The answer is `'secret'` when the first field cannot be inspected. The caller
+ * is deciding whether to write a value into a file people commit, so an
+ * unnecessary blank is the cheap mistake.
+ */
+export async function watchInput(locator: Locator): Promise<EndWatch> {
+  let watch: JSHandle<PageWatch>;
+  try {
+    watch = await locator.evaluateHandle(startWatch, undefined, { timeout: ANSWER_WAIT_MS });
+  } catch {
+    return async () => 'secret';
+  }
+  const ask = async (question: (started: PageWatch) => InputSeen): Promise<InputSeen> => {
+    let timer: NodeJS.Timeout | undefined;
+    const tooLate = new Promise<InputSeen>((resolve) => {
+      timer = setTimeout(resolve, ANSWER_WAIT_MS, 'lost');
+    });
+    try {
+      return await Promise.race([watch.evaluate(question), tooLate]);
+    } catch {
+      return 'lost';
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+
+  // Known before any text goes in. Entering it may well take the page away, as
+  // submitting a sign-in form does, and there would be nobody left to ask.
+  const first = await ask((started) => started.seen());
+  return async () => {
+    const seen = await ask((started) => started.end());
+    void watch.dispose().catch(() => undefined);
+    return first === 'plain' ? seen : 'secret';
+  };
+}
+
+interface PageWatch {
+  readonly seen: () => InputSeen;
+  /** The same, for the last time. */
+  readonly end: () => InputSeen;
+}
+
+/** Runs in the page, so it can use nothing from outside. */
+function startWatch(element: Element): PageWatch {
+  // The same list as the generator's recorder, in its `sensitive.ts`.
+  const secrets = ['current-password', 'new-password', 'one-time-code', 'cc-number', 'cc-csc'];
+  const isSecret = (node: unknown): boolean => {
+    if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
+      // A component that keeps its fields to itself: nobody can say what they are.
+      return (
+        node instanceof HTMLElement &&
+        node.localName.includes('-') &&
+        !node.shadowRoot &&
+        !node.isContentEditable
+      );
+    }
+    const declared = (node.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
+    return node.type === 'password' || declared.some((token) => secrets.includes(token));
+  };
+
+  const page = element.ownerDocument;
+  const view = page.defaultView ?? window;
+  let focused = page.activeElement;
+  while (focused?.shadowRoot?.activeElement) focused = focused.shadowRoot.activeElement;
+  const labelled = element instanceof HTMLLabelElement ? element.control : null;
+
+  let secret = isSecret(focused) || isSecret(labelled);
+  let lost = false;
+
+  // Text only: a tab or an Enter leaves nothing in the field it is pressed in.
+  // The path, and not the target, because that one stops at a shadow root.
+  const onText = (event: Event): void => {
+    const text = event instanceof KeyboardEvent ? event.key : (event as InputEvent).data;
+    const isText = event instanceof KeyboardEvent ? text?.length === 1 : Boolean(text);
+    if (isText && isSecret(event.composedPath()[0])) secret = true;
+  };
+  // What happens in another document is not heard here.
+  const onLeave = (): void => {
+    if (view !== view.top || page.activeElement?.matches('iframe, frame')) lost = true;
+  };
+  const listeners = [
+    ['keydown', onText],
+    ['beforeinput', onText],
+    ['blur', onLeave],
+  ] as const;
+  for (const [type, listener] of listeners) view.addEventListener(type, listener, true);
+
+  const seen = (): InputSeen => {
+    // Asked again each time, for a field that turns into a password on the way.
+    if (secret || isSecret(element)) return 'secret';
+    return lost ? 'lost' : 'plain';
+  };
+  return {
+    seen,
+    end: () => {
+      for (const [type, listener] of listeners) view.removeEventListener(type, listener, true);
+      return seen();
+    },
+  };
+}
