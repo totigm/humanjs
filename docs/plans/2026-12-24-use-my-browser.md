@@ -15,7 +15,8 @@
 ## Global constraints
 
 - Chrome 144 or later, and browsers made from it. Never Firefox or Safari.
-- Playwright 1.60 or later for this feature: `connectOverCDP({ noDefaults: true })` appeared there. The peer range of the packages stays `>=1.49.0`.
+- Playwright 1.61 or later for this feature: `connectOverCDP(transport)` appeared there. The peer range of the packages stays `>=1.49.0`.
+- **Playwright never learns about the person's tabs.** The connection is ours: it hands over our own window and what is opened from it, and keeps the rest to itself.
 - **Tests and trials never touch the real browser of whoever runs them.** Every test uses a temporary home folder (`Machine.home`,
   or `HOME` for a spawned process, with `PLAYWRIGHT_BROWSERS_PATH` set to where the browsers really are) or a `cdpUrl` of a Chromium it started.
 - Playwright is imported at run time only when somebody connects (`await import('playwright')`): the main entry of
@@ -32,6 +33,9 @@ Throwaway profiles, Playwright 1.65.2 and 1.49.0, Chrome for Testing 159:
 
 - Connecting with Playwright's defaults **answers `confirm()` in the person's own tabs** and turns their dark-mode tabs light. A `dialog` listener on the context prevents the first; `noDefaults` prevents the second. Playwright 1.49 accepts `noDefaults` and ignores it.
 - `page.clock` works on the whole context, so it would stop the clock in the person's tabs.
+- Connecting waits for every tab, so one that shows a dialog holds it up until the timeout, and all that time Playwright answers the dialogs of the others.
+- With a transport that hides the person's tabs (Playwright 1.65.2): connecting takes 26 ms with a stuck tab, their dialogs, dark mode and clock are left
+  alone, and links with `target="_blank"`, popups and a popup whose opener closed are still seen as ours.
 - `Target.createTarget({ newWindow: true })` opens in the profile that was used last, and Playwright sees the page.
 - On macOS a running browser has a `SingletonLock` link in its profile folder that ends in its process id. Chrome and Dia both write their Chromium version to `Last Version`.
 
@@ -175,8 +179,8 @@ expect(lines[1]).toBe('Dia is asking for permission: choose Allow.');
 await expect(connecting).rejects.toThrow('Dia did not start accepting connections. If the checkbox is greyed out, whoever manages this computer has switched it off.');
 // connectOverCDP fails while the port still answers
 await expect(connecting).rejects.toThrow('Dia did not let HumanJS connect. Try again and choose Allow.');
-// Playwright 1.59
-await expect(connecting).rejects.toThrow('Using your own browser needs Playwright 1.60 or later; this project has 1.59.0.');
+// Playwright 1.59 (1.60 is refused too)
+await expect(connecting).rejects.toThrow('Using your own browser needs Playwright 1.61 or later; this project has 1.59.0.');
 // a cdpUrl with a token in it that cannot be reached
 expect(error.message).toContain('localhost:9222');
 expect(error.message).not.toContain('token');
@@ -197,14 +201,18 @@ it('can open a second window over the same connection');
 - [ ] **Step 3: Run both** → FAIL, module not found.
 - [ ] **Step 4: Implement.** Decisions the tests do not show:
   - Poll `findOpenBrowsers` every 500 ms while waiting for the checkbox.
-  - The unit tests pass on Playwright 1.49, and the browser tests of this module are skipped below 1.60, except the one for the refusal: the
+  - The unit tests pass on Playwright 1.49, and the browser tests of this module are skipped below 1.61, except the one for the refusal: the
     compatibility workflow runs both on 1.49. `noDefaults` is not in the types of 1.49 either, and the package is type-checked against them.
   - Reading the version has to work from the ESM and the CJS build (`pnpm check:packed` or a script against `dist/` proves it).
-  - What is listened to on the context is the `dialog` event and `page`, and nothing of a page that is not ours is read or kept.
-  - `connectOverCDP(endpoint, { noDefaults: true, timeout: timeoutMs })`. The permission line is sent if connecting takes longer than 1 s. The version comes from `playwright/package.json`; `cdpUrl` needs it as well.
-  - Window: a browser-level CDP session, `Target.createTarget({ url: 'about:blank', newWindow: true })`, then the page whose `Target.getTargetInfo` has that `targetId`. With `noDefaults`, focus emulation is off, and a covered window stops drawing: send `Emulation.setFocusEmulationEnabled` on a session of each page of ours, and keep that session open.
-  - Ours are that page and, recursively, every page with an opener of ours. `installMouseHelper` goes on those pages, never on the context.
-  - One `dialog` listener on the context: a dialog of a page that is not ours is left alone; one of ours is dismissed when the page has no `dialog` listener.
+  - Of a tab that is not ours, nothing but its id and its opener is looked at, and nothing is kept.
+  - `connectOverCDP(transport, { noDefaults: true })`, with a WebSocket of our own. An open socket means the person allowed it; one that closes before means
+    they did not, or that the browser quit. The permission line is sent if that takes longer than 1 s. The version comes from `playwright/package.json`.
+  - The transport drops `Target.attachedToTarget` for every target that is not ours, resumes it if it waits for a debugger, and detaches from it. So Playwright
+    does not wait for a tab that is stuck, does not answer its dialogs, and nothing that works on a whole context reaches it.
+  - Ours are the target that `Target.createTarget({ url: 'about:blank', newWindow: true })` returns and, recursively, every one whose `openerId` is ours.
+    Attached targets are held back while that call is on its way, because they arrive before its answer.
+  - With `noDefaults`, focus emulation is off, and a covered window stops drawing: send `Emulation.setFocusEmulationEnabled` on the session of each target of ours.
+  - Dialogs of our pages are Playwright's to dismiss when nobody listens, as usual. No listener of ours is needed.
   - `close()` closes our pages one by one, never by window id.
 - [ ] **Step 5: Run both three times** → PASS each time.
 - [ ] **Step 6: Document** in the package README, under "Use the browser you already have open": the one-time checkbox, what it can reach (the whole profile), the profile used last, the versions. Supported: only what Task 6 tries. The rest: "should work".
@@ -285,7 +293,7 @@ expect(() => parse('check', url, '--my-browser')).toThrow('check holds time stil
 - [ ] **Step 2: Run them** → FAIL.
 - [ ] **Step 3: Implement** in `acquireRecordingContext`, with instructions on stderr. The browser tests for `cdpUrl` change from "the first tab" to "a window of its own".
 - [ ] **Step 4: Run the unit and browser suites of the package** → PASS.
-  The unit tests pass on Playwright 1.49. The changeset says that `cdpUrl` now opens a window of its own and needs Playwright 1.60.
+  The unit tests pass on Playwright 1.49. The changeset says that `cdpUrl` now opens a window of its own and needs Playwright 1.61.
 - [ ] **Step 5: README, minor changeset, commit.** `feat(recorder): record in the browser that is already open`
 
 ### Task 6: The whole thing, by hand

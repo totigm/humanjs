@@ -81,6 +81,8 @@ On a Mac, with temporary profiles, on 2026-12-24:
   it does not apply here. Tabs opened from ours belong to the session; any other is ignored.
 - **`HUMANJS_CDP_URL` stays** for browsers started by hand, and behaves the same way: its own window, instead of taking the first tab
   and drawing the cursor on all of them, as it does today.
+- **Your tabs stay unseen.** The connection is ours, and Playwright is told only about our window and what is opened from it. This needs
+  Playwright 1.61.
 - **Consent.** Only the environment or a flag turns it on, never a tool the agent can call. The browser asks on top of that.
 - **Docs.** The MCP README says attaching to your everyday Chrome is impossible. That was true until Chrome 144.
 
