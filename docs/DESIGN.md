@@ -91,7 +91,7 @@ The reason is time. A plain `locator.click()` measures and clicks in one step. A
 
 Before committing, the cursor looks again and follows a target that moved, so the correction is a visible walk rather than a jump at the moment of the press. Each correction is reported (`ActionResult.targetShifts`). The report matters more than the correction: the person this motion stands in for cannot re-aim mid-reach, so every reported shift is a place where a real user would have clicked the wrong thing. It is the one class of bug that only real-pace automation can observe.
 
-Two deliberate exceptions. Raw `Point` targets are clicked as given — there is no element to check against, and the caller owns the coordinates. And the *drop* of a drag is not checked, because mid-drag the element under the cursor is the one being dragged; a "does the drop target receive events here" check would fail on precisely the interfaces drag exists for.
+Two deliberate exceptions. Raw `Point` targets are clicked as given — there is no element to check against, and the caller owns the coordinates. And the *drop* of a drag is not checked, because mid-drag the element under the cursor is the one being dragged; a "does the drop target receive events here" check would fail on precisely the interfaces drag exists for. What a drag does guarantee is that it ends: whatever goes wrong after the press, the button is released, away from the page's elements, so a failed drag is neither a click on its source nor a button held through the next action.
 
 ### Touch: one option, the same primitives
 
@@ -101,7 +101,7 @@ A phone is not a different API. `click` on a touch screen is a tap, `scroll` is 
 
 A finger has no path, so the reach keeps its *time* — the same distance-based travel, the same pre-press dwell — and dispatches nothing until the press. The press goes through `locator.tap()` for the same reason the mouse goes through `locator.click()`: actionability at the moment of contact, and the same re-measure and `targetShifts` report when the target moved during the reach. There is no misclick on touch; the mouse near-miss is a cursor skidding past a target on its way there, and a finger does not travel across the page.
 
-Touch has no hover, and HumanJS does not invent one. `hover` and `move` bring the target into view and dwell, and dispatch nothing. A page that hides something behind hover on a phone is the bug, and the honest result is that the script cannot find it either.
+Touch has no hover, and HumanJS does not invent one. `hover` and `move` bring the target into view and take the time a hand would, and dispatch nothing. A page that hides something behind hover on a phone is the bug, and the honest result is that the script cannot find it either.
 
 Swipes and drags are drawn with the Chrome DevTools Protocol's touch events, which reach the page as trusted input with real scrolling behind them. Synthetic `TouchEvent`s from page script were rejected: untrusted, they scroll nothing and many handlers ignore them. CDP is Chromium-only, so elsewhere scroll falls back to plain scrolling in the same humanized steps and drag to the mouse drag Playwright would do. Each swipe stroke comes to rest before it lifts, so the browser adds no fling, and the page position is measured after every stroke and corrected — the slop that Chromium spends deciding a touch is a scroll is learned from the strokes, not hard-coded.
 

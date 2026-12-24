@@ -61,6 +61,9 @@ function fakeSurface(slop: number, max = 10_000) {
       strokes.push(travel);
       strokeStart = null;
     },
+    async cancel() {
+      strokeStart = null;
+    },
   };
   return {
     gestures,
@@ -184,7 +187,7 @@ describe('swipeScroll', () => {
   });
 
   it('gives up on a surface that does not move, rather than swiping forever', async () => {
-    const stuck: TouchGestures = { down: vi.fn(), move: vi.fn(), up: vi.fn() };
+    const stuck: TouchGestures = { down: vi.fn(), move: vi.fn(), up: vi.fn(), cancel: vi.fn() };
     await swipeScroll({
       gestures: stuck,
       area,
@@ -201,7 +204,7 @@ describe('swipeScroll', () => {
   });
 
   it('declines an area too small to swipe in, touching nothing', async () => {
-    const gestures: TouchGestures = { down: vi.fn(), move: vi.fn(), up: vi.fn() };
+    const gestures: TouchGestures = { down: vi.fn(), move: vi.fn(), up: vi.fn(), cancel: vi.fn() };
     const swiped = await swipeScroll({
       gestures,
       area: { x: 0, y: 0, width: 300, height: 40 },
