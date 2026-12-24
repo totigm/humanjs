@@ -122,30 +122,41 @@ describe('the built server', () => {
       );
       await expectAllGone(family);
       const files = (await readdir(outputDir)).sort();
-      expect(files.map((name) => name.replace(/\d+/, 'N'))).toEqual(['demo-N.json', 'demo-N.mp4']);
+      expect(files.map((name) => name.replace(/-\d+/, '-N'))).toEqual([
+        'demo-N.json',
+        'demo-N.mp4',
+      ]);
       const timeline = JSON.parse(await readFile(join(outputDir, files[0] as string), 'utf8'));
       expect((timeline as Timeline).events.map(({ type }) => type)).toEqual(['click']);
     },
   );
 
-  it('finishes writing a recording that was being saved when the client left', async () => {
-    await call('human_goto', { url: site.url });
-    await call('human_start_recording', { name: 'demo', quality: 'fast' });
-    await call('human_click', { selector: '#b' });
-    const family = server.snapshot();
-    const stopping = call('human_stop_recording', { filenames: ['demo.mp4'] }).catch(
-      () => undefined,
-    );
-    // The timeline is the first thing to reach the folder, before encoding.
-    await vi.waitFor(async () => expect(await readdir(outputDir)).not.toEqual([]), { interval: 5 });
-    // Not a goodbye this time: both pipes break, as when the client crashes.
-    pipesOf(transport).stdout.destroy();
-    pipesOf(transport).stdin.destroy();
-    await expectAllGone(family);
-    expect(await readdir(outputDir)).toEqual(['demo.mp4']);
-    await client.close();
-    await stopping;
-  });
+  it.each([
+    ['stopped', 'human_stop_recording', { filenames: ['demo.mp4'] }, ['demo.mp4']],
+    ['closed', 'human_close_session', { id: 'default' }, ['demo-N.json', 'demo-N.mp4']],
+    ['restarted', 'human_restart_browser', {}, ['demo-N.json', 'demo-N.mp4']],
+  ])(
+    'finishes writing a recording that was %s when the client left',
+    async (_, tool, args, files) => {
+      await call('human_goto', { url: site.url });
+      await call('human_start_recording', { name: 'demo', quality: 'fast' });
+      await call('human_click', { selector: '#b' });
+      const family = server.snapshot();
+      const stopping = call(tool, args).catch(() => undefined);
+      // The timeline is the first thing to reach the folder, before encoding.
+      await vi.waitFor(async () => expect(await readdir(outputDir)).not.toEqual([]), {
+        interval: 5,
+      });
+      // Not a goodbye this time: both pipes break, as when the client crashes.
+      pipesOf(transport).stdout.destroy();
+      pipesOf(transport).stdin.destroy();
+      await expectAllGone(family);
+      const written = (await readdir(outputDir)).sort();
+      expect(written.map((name) => name.replace(/-\d+/, '-N'))).toEqual(files);
+      await client.close();
+      await stopping;
+    },
+  );
 });
 
 /**

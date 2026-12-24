@@ -68,7 +68,7 @@ export function registerSessionTools(server: McpServer, { sessions }: ToolContex
     {
       title: 'Close a browser session',
       description:
-        'Closes a session and frees its browser context. Takes effect at once, without waiting for actions that are still running or queued on it, so it also gets rid of a stuck one. A recording that is still open is stopped and saved. Closing the default session is allowed — it will be recreated lazily on the next call.',
+        'Closes a session and frees its browser context. Sent in the same turn as other calls on that session, it runs after them. Sent later, it takes effect at once and cuts off whatever is still running or queued, so it also gets rid of a stuck action. A recording that is still open is stopped and saved. Closing the default session is allowed — it will be recreated lazily on the next call.',
       inputSchema: {
         id: z.string().describe('Session ID to close.'),
       },
@@ -76,8 +76,14 @@ export function registerSessionTools(server: McpServer, { sessions }: ToolContex
     async ({ id }) => {
       const closed = await sessions.close(id);
       if (closed === null) return `there is no open session "${id}"`;
-      const done = `closed session "${id}"`;
-      return closed.recording ? `${done}\n${describeExport(closed.recording)}` : done;
+      const lines = [`closed session "${id}"`];
+      if (closed.recording) lines.push(describeExport(closed.recording));
+      if (!closed.released) {
+        lines.push(
+          'note: the browser is not responding, so its page may still be open. Call human_restart_browser before going on.',
+        );
+      }
+      return lines.join('\n');
     },
   );
 

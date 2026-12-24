@@ -91,7 +91,7 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
     {
       title: 'Restart the browser',
       description:
-        'Closes the browser and all sessions; the next action launches a fresh one in the configured mode. Use to apply a persistence change, or to recover a wedged browser: it takes effect at once, without waiting for actions still running. Discards open pages/tabs — re-navigate afterward. A recording that is still open is stopped and saved. (Does not affect a CDP-attached browser beyond disconnecting.)',
+        'Closes the browser and all sessions; the next action launches a fresh one in the configured mode. Use to apply a persistence change, or to recover a wedged browser: it takes effect at once and cuts off every action that is still running or queued, so do not send it in the same turn as the actions before it. Discards open pages/tabs — re-navigate afterward. A recording that is still open is stopped and saved. (Does not affect a CDP-attached browser beyond disconnecting.)',
       inputSchema: {},
     },
     async () => (await restart(sessions)).join('\n'),
