@@ -206,6 +206,16 @@ export interface Human {
    */
   readonly pointer: Pointer;
   /**
+   * Where this session last left the cursor, in viewport coordinates — or, on
+   * a touch pointer, where the finger last was. Moves made directly through
+   * `page.mouse` are not tracked.
+   *
+   * Pass it as `initialMousePosition` when replacing this session with another
+   * one on the same page (to change its speed or personality), so the next
+   * path starts where the cursor is instead of jumping there from the corner.
+   */
+  readonly cursorPosition: Point;
+  /**
    * Navigate to `url`. Plugins observe the action via `'goto'`; the underlying
    * `page.goto(url)` is awaited unchanged.
    */
@@ -896,6 +906,9 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     personality,
     speed,
     pointer,
+    get cursorPosition() {
+      return lastMousePosition;
+    },
     async goto(url) {
       await performAction({ type: 'goto', params: { url } }, async () => {
         await page.goto(url);

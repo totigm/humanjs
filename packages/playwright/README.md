@@ -558,6 +558,22 @@ await rec.toTimeline('session.json');   // works
 
 Every recording is a regular plugin action — `beforeAction` and `afterAction` observe `{ type: 'record' }` exactly like `'click'` or `'scroll'`.
 
+## Replacing a session on the same page
+
+Speed and personality are fixed when a session is created. To change them, create another one on the same page and hand it the cursor:
+
+```ts
+const slow = await createHuman(page, { personality: 'careful' });
+await slow.click('#menu');
+
+const quick = await createHuman(page, {
+  personality: 'fast',
+  initialMousePosition: slow.cursorPosition,
+});
+```
+
+`human.cursorPosition` is where the session last left the cursor. Without it the first path of the new session starts from the top-left corner, and the cursor visibly jumps there.
+
 ## Using your own browser or a persistent profile
 
 `createHuman(page)` wraps **any** Playwright `Page` — so reusing a saved login, your installed Chrome, or an already-running browser is just a matter of how you create that page. HumanJS adds nothing special here; these are standard Playwright entry points, collected so you don't have to hunt for them.

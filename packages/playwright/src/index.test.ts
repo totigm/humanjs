@@ -250,6 +250,25 @@ describe('createHuman', () => {
     });
   });
 
+  describe('cursorPosition', () => {
+    it('hands the cursor over to a session that takes the place of this one', async () => {
+      const { page } = makeKeyboardMockPage();
+      const first = await createHuman(page, { speed: 'fast' });
+      expect(first.cursorPosition).toEqual({ x: 0, y: 0 });
+      await first.move({ x: 320, y: 240 });
+      expect(first.cursorPosition).toEqual({ x: 320, y: 240 });
+
+      const second = await createHuman(page, {
+        speed: 'fast',
+        initialMousePosition: first.cursorPosition,
+      });
+      const move = page.mouse.move as ReturnType<typeof vi.fn>;
+      move.mockClear();
+      await second.move({ x: 500, y: 400 });
+      expect(move.mock.calls[0]).toEqual([320, 240]);
+    });
+  });
+
   describe('goto', () => {
     it('delegates to page.goto', async () => {
       const page = makeMockPage();
