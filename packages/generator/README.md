@@ -76,7 +76,7 @@ Export as `.spec.ts` / `.test.ts` for the spec above, or `.ts` for a standalone 
 - Records in a real browser (no iframe), so it works on sites that block framing — but it does not, and will not, defeat bot detection, fingerprinting, or captchas.
 - The local dashboard binds to `127.0.0.1` only, and its data goes only to a page opened with the link of that run. Anyone with that link and access to your machine can see what you recorded, so treat it like the recording.
 - A recording holds up to 2,000 steps. The terminal and the dashboard say when it is full.
-- Captured passwords are always masked, also after a "show password" toggle, and so are fields the page declares as a one-time code or a card number (`autocomplete`). Use the secret-field toggle to wire them, or anything else, to environment variables.
+- Password fields are masked, also after a "show password" toggle, and so are fields the page declares as a one-time code or a card number (`autocomplete`). A page can show a password in a way that says nothing of the sort, such as a different field somewhere else, so look through the steps of a login before you share them. Use the secret-field toggle to wire masked fields, or anything else, to environment variables.
 
 See [`ROADMAP.md`](./ROADMAP.md) for what's next (in-app replay, video/GIF export, mid-timeline re-record).
 
