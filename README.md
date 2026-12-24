@@ -264,8 +264,8 @@ ghost-cursor pioneered humanized mouse paths and is excellent at what it does. H
 - [x] AI coding-agent skill (`@humanjs/skill`)
 - [x] Visual generator (`@humanjs/generator`)
 - [x] Plugin system + community personality authoring (`@yourname/personality-*`)
+- [x] Touch on mobile contexts: taps, swipes, and no hover
 - [ ] Recipes (`@humanjs/recipes`) for common flows
-- [ ] Touch / mobile humanization
 - [ ] Puppeteer adapter (`@humanjs/puppeteer`)
 
 See [`ROADMAP.md`](./ROADMAP.md) for what is in flight, what is blocked upstream, and what will never be built.
