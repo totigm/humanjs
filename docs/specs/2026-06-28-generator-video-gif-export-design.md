@@ -1,7 +1,7 @@
 # Video + GIF export — design
 
 - **Date:** 2026-06-28
-- **Status:** approved, pending implementation plan
+- **Status:** implemented and shipped; kept for the reasoning
 - **Packages:** `@humanjs/playwright` (new public primitive), `@humanjs/generator` (consumes it)
 - **Roadmap item:** generator v0.2+ — "Video + GIF export"
 

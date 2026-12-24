@@ -20,24 +20,31 @@ const human = await createHuman(page, {
   speed: 'human',         // 'human' (default) | 'fast' | 'instant'
 });
 
-await human.goto('https://example.com');
-await human.click('Sign in');
-await human.type('Email', 'user@example.com');
+await human.goto('https://your-app.com/login');
+await human.type(page.getByLabel('Email'), 'user@example.com');
+await human.click(page.getByRole('button', { name: 'Sign in' }));
 ```
 
 `page` stays fully usable for assertions and anything HumanJS doesn't cover (`expect(page)…`, `page.locator(…)`).
 
 ## Selector strategy — prefer accessible names
 
-Pass Playwright selectors as strings. **Prefer accessible names and roles** (`getByRole`, `getByLabel`, `getByText`) over brittle CSS/XPath — it's both more robust and a humanization signal (real users navigate by what they see). HumanJS forwards the string to `page.locator()`, so any Playwright selector works, but reach for CSS only when there's no accessible handle.
+A target is a Playwright `Locator` or a selector string. **Prefer accessible names and roles** over brittle CSS/XPath: they survive a redesign, and they are how a person finds things.
 
 ```ts
-await human.click('Buy now');                 // resolved by accessible name
-await human.type('Card number', '4242…');      // by label
-await human.click('button.checkout');          // CSS fallback when needed
+await human.click(page.getByRole('button', { name: 'Buy now' }));
+await human.type(page.getByLabel('Card number'), '4242…');
+
+// The same two as strings, for places that only take a string (MCP tools, timelines):
+await human.click('role=button[name="Buy now"]');
+await human.type('role=textbox[name="Card number"]', '4242…');
+
+await human.click('button.checkout');          // CSS, when there is no accessible handle
 ```
 
-Not sure what's on the page? `await human.outline()` returns the accessibility-tree outline (every element by ARIA role + accessible name, as YAML) — a compact, selector-friendly view of what's actionable. The names it shows are exactly what you pass to the role/label selectors above. Pass a selector to scope it to a region. (Requires Playwright ≥ 1.49.)
+**A bare name is not a selector.** Strings go to `page.locator()`, which reads anything without an engine prefix as CSS. `human.click('Buy now')` looks for a `<now>` element inside a `<Buy>` element and times out. Write `role=…`, `text=…`, or a `getBy…` locator.
+
+Not sure what's on the page? `await human.outline()` returns the accessibility-tree outline (every element by ARIA role + accessible name, as YAML), a compact view of what's actionable. `- button "Buy now"` in it is `page.getByRole('button', { name: 'Buy now' })` in code. Pass a selector to scope it to a region. (Requires Playwright ≥ 1.49.)
 
 ## Personalities
 
@@ -68,7 +75,7 @@ import { test, expect } from '@humanjs/playwright/test';
 
 test('checkout flow', async ({ human, page }) => {
   await human.goto('/');
-  await human.click('Buy now');
+  await human.click(page.getByRole('button', { name: 'Buy now' }));
   await expect(page).toHaveURL(/checkout/);
 });
 ```
@@ -115,6 +122,10 @@ All await; selectors are strings or Playwright `Locator`s (`move`/`drag` also ac
 | `human.read(target)` | Dwell based on word count. |
 | `human.scroll('natural')` | Humanized scroll; also `{ by }` / `{ to }` / a selector. |
 | `human.sleep(ms)` | Pause (also exported standalone as `sleep`). |
+| `human.outline(target?)` / `human.pageText()` | What is on the page: the accessibility outline, or its visible text. |
+| `human.emulateMedia(options)` | Render under `reducedMotion`, `colorScheme`, `forcedColors` or print. Set it before `goto`. |
+
+Navigation and waiting forward to Playwright: `reload`, `goBack`, `goForward`, `waitForURL`, `waitForLoadState`, `url`, `title`, `setViewportSize`, `screenshot`, `content`, `pdf`.
 
 ## Recording and code export
 
@@ -122,9 +133,9 @@ Record a session and export it several ways:
 
 ```ts
 const rec = await human.record(async () => {
-  await human.goto('/checkout');
-  await human.click('Buy now');
-  await human.type('Email', 'user@example.com');
+  await human.goto('https://your-app.com/checkout');
+  await human.type('role=textbox[name="Email"]', 'user@example.com');
+  await human.click('role=button[name="Buy now"]');
 });
 
 await rec.toVideo('checkout.mp4');          // mp4 / webm
@@ -140,9 +151,21 @@ Or one call that owns the browser lifecycle (`@humanjs/recorder`):
 import { record } from '@humanjs/recorder';
 
 await record({ output: 'demo.mp4', name: 'checkout flow' }, async (human) => {
-  await human.goto('/checkout');
-  await human.click('Buy now');
+  await human.goto('https://your-app.com/checkout');
+  await human.click('role=button[name="Buy now"]');
 });
+```
+
+Replay a recorded timeline against a live page, as a check or to film a clean take:
+
+```ts
+import { recordReplay, replayTimeline } from '@humanjs/playwright';
+
+const result = await replayTimeline(page, rec.timeline); // stops at the first failure
+console.log(result.status, result.steps);
+
+const clip = await recordReplay(page, rec.timeline);     // the same run, with frames
+await clip.toGif('checkout.gif');
 ```
 
 `toPlaywright()` generates a real test: it runs `speed: process.env.CI ? 'instant' : …`, drops recorded `sleep()` pauses by default (`{ keepSleeps: true }` to keep them), and derives safe assertions (`toBeVisible` from reads, `toHaveValue` from captured inputs).
