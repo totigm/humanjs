@@ -87,6 +87,22 @@ describe('human.outline() and passwords', () => {
     expect(outline).toContain(`textbox "Revealed": ${HIDDEN}`);
   });
 
+  it('counts what the page declares as a code or a card', async () => {
+    await page.setContent(`
+      <label>Code <input type="number" autocomplete="one-time-code" value="493"></label>
+      <label>Card <input autocomplete="billing cc-number" value="4000 1234 5678 9010"></label>
+      <label>CVC <input type="tel" autocomplete="cc-csc" value="812"></label>
+      <label>Key <textarea autocomplete="new-password">first line</textarea></label>
+      <label>Name on card <input autocomplete="cc-name" value="Ada"></label>`);
+    const outline = await human.outline();
+    for (const field of ['spinbutton "Code"', 'textbox "Card"', 'textbox "CVC"', 'textbox "Key"']) {
+      // In quotes where the value was a number.
+      expect(outline).toMatch(new RegExp(`${field}: "?${HIDDEN}"?$`, 'm'));
+    }
+    expect(outline).not.toMatch(/493|9010|812|first line/);
+    expect(outline).toContain('textbox "Name on card": Ada');
+  });
+
   it('leaves the page as it was', async () => {
     await page.setContent('<input type="password" value="untouched">');
     await human.outline();

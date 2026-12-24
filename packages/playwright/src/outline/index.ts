@@ -1,53 +1,50 @@
 /// <reference lib="dom" />
 
 /**
- * The accessibility outline behind `human.outline()`, without passwords.
+ * The accessibility outline behind `human.outline()`, without secrets.
  *
- * Playwright's snapshot gives the current value of every text field, and a
- * password field is one of them. An outline is made to be read by a model or
- * kept in a log, where a screenshot would only have shown dots. So the
- * values of password fields are replaced here with the same thing a person
- * sees.
+ * Playwright's snapshot gives the current value of every text field, and that
+ * includes passwords, one-time codes and card numbers. An outline is made to
+ * be read by a model or kept in a log. So the values of those fields are
+ * replaced here with the dots a password shows on screen.
  */
 
 import type { Locator } from 'playwright';
+import { SECRET_FIELDS } from '../internal/secret-fields';
 
-/** Always the same length, so that it does not tell the password's. */
+/** Always the same length, so that it does not tell the secret's. */
 const HIDDEN = '••••••••';
 
 /**
- * From this length on a password is removed wherever it appears: elements
- * that take their name from their content (a table row, a button) repeat the
- * value of a field inside them. A shorter one is most likely half-typed, and
- * taking every "a" out of the page would destroy the outline to protect
- * nothing, so only the field's own value is replaced.
+ * From this length on a secret is removed wherever it appears: elements that
+ * take their name from their content (a table row, a button) repeat the value
+ * of a field inside them. A shorter one is half-typed, or a card's security
+ * code. Taking every "a" or "123" out of the page would destroy the outline,
+ * so only the field's own value is replaced.
  */
 const MIN_LENGTH_TO_REMOVE_EVERYWHERE = 4;
 
 /** The accessibility outline of `locator`, as YAML. */
 export async function executeOutline(locator: Locator): Promise<string> {
   // On both sides of the snapshot, because someone may be typing.
-  const before = await locator.evaluate(passwordsIn);
+  const before = await locator.evaluate(secretsIn, SECRET_FIELDS);
   const outline = await locator.ariaSnapshot();
-  const after = await locator.evaluate(passwordsIn);
-  return hidePasswords(outline, [...before, ...after]);
+  const after = await locator.evaluate(secretsIn, SECRET_FIELDS);
+  return hideSecrets(outline, [...before, ...after]);
 }
 
 /**
- * Values of the password fields in `root`, open shadow roots included, since
- * the snapshot goes into those too. `autocomplete` counts as well as `type`:
- * a "show password" toggle turns the field into `type="text"`.
+ * Values of the `secretFields` in `root`, open shadow roots included, since
+ * the snapshot goes into those too.
  *
  * Runs in the browser via `locator.evaluate`, so it has to be self-contained.
  */
-function passwordsIn(root: Element): string[] {
+function secretsIn(root: Element, secretFields: string): string[] {
   const values: string[] = [];
   const visit = (element: Element): void => {
     if (
-      element instanceof HTMLInputElement &&
-      element.value !== '' &&
-      (element.type === 'password' ||
-        /(?:^|\s)(?:current|new)-password(?:\s|$)/i.test(element.autocomplete))
+      (element instanceof HTMLInputElement || element instanceof HTMLTextAreaElement) &&
+      element.matches(secretFields)
     ) {
       values.push(element.value);
     }
@@ -58,11 +55,11 @@ function passwordsIn(root: Element): string[] {
   return values;
 }
 
-/** Replaces every appearance of `passwords` in `outline`. */
-export function hidePasswords(outline: string, passwords: readonly string[]): string {
-  const values = [...new Set(passwords.map(asSnapshotText))]
+/** Replaces every appearance of `secrets` in `outline`. */
+export function hideSecrets(outline: string, secrets: readonly string[]): string {
+  const values = [...new Set(secrets.map(asSnapshotText))]
     .filter((value) => value !== '')
-    // Longest first: one password may be the beginning of another.
+    // Longest first: one secret may be the beginning of another.
     .sort((a, b) => b.length - a.length);
 
   let hidden = outline;
@@ -73,7 +70,10 @@ export function hidePasswords(outline: string, passwords: readonly string[]): st
         ? new RegExp(spellings, 'g')
         : // `- textbox "Name": value`, or the `- text: value` line under a
           // field that has more to say about itself.
-          new RegExp(`(?<=^\\s*- (?:'?textbox.*|text): "?)(?:${spellings})(?="?$)`, 'gm');
+          new RegExp(
+            `(?<=^\\s*- (?:'?(?:textbox|searchbox|combobox|spinbutton).*|text): "?)(?:${spellings})(?="?$)`,
+            'gm',
+          );
     hidden = hidden.replace(pattern, HIDDEN);
   }
   return hidden;
