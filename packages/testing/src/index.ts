@@ -4,6 +4,7 @@
  */
 
 import { type ChildProcess, spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -13,6 +14,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 export interface PersonsDialog {
   /** Chooses OK, and returns what the page got. Rejects if somebody answered before. */
   accept(): Promise<unknown>;
+  /** Chooses Cancel, and returns what the page got. Rejects if somebody answered before. */
+  dismiss(): Promise<unknown>;
 }
 
 /** A tab as its owner sees it. */
@@ -23,6 +26,11 @@ export interface PersonsTab {
   evaluate(expression: string): Promise<unknown>;
   /** Makes the page ask a question with `confirm()`. Returns once it is on the screen. */
   ask(question: string): Promise<PersonsDialog>;
+  /**
+   * Sends the page to `url` with something unsaved in it, so that it asks
+   * whether to leave. Returns once that is on the screen.
+   */
+  leaveUnsaved(url: string): Promise<PersonsDialog>;
   /** Sends the tab a protocol command. Rejects if the browser refuses it. */
   send(method: string, params?: object): Promise<Record<string, unknown>>;
 }
@@ -35,9 +43,15 @@ export interface PersonsBrowser {
   readonly cdpUrl: string;
   /** Every tab that is open, ours and theirs, in no particular order. */
   tabs(): Promise<{ readonly id: string; readonly url: string }[]>;
+  /** Returns once the page has loaded. */
   openTab(url: string): Promise<PersonsTab>;
   /** Closes any tab, as the person can, and waits until it is gone. */
   closeTab(id: string): Promise<void>;
+  /**
+   * Makes the browser stop answering: what connects from now on waits, as it
+   * does while the person decides whether to allow it. Only quitting ends it.
+   */
+  hang(): void;
   /** Quits the browser, if it is still open, and deletes the home folder. */
   quit(): Promise<void>;
 }
@@ -107,22 +121,31 @@ async function watchTab(id: string, address: string): Promise<PersonsTab> {
     if (exceptionDetails) throw new Error(`${expression}: ${exceptionDetails.text}`);
     return result.value;
   };
+  /** Runs something that makes the page show a dialog. */
+  const askWith = async (expression: string): Promise<PersonsDialog> => {
+    const isOnScreen = new Promise<void>((resolve) => {
+      onDialog = resolve;
+    });
+    const result = evaluate(expression);
+    await isOnScreen;
+    const answer = async (accept: boolean) => {
+      await send('Page.handleJavaScriptDialog', { accept });
+      return result;
+    };
+    return { accept: () => answer(true), dismiss: () => answer(false) };
+  };
   return {
     id,
     send,
     evaluate,
-    async ask(question) {
-      const isOnScreen = new Promise<void>((resolve) => {
-        onDialog = resolve;
+    ask: (question) => askWith(`confirm(${JSON.stringify(question)})`),
+    async leaveUnsaved(url) {
+      await send('Runtime.evaluate', {
+        expression: `addEventListener('beforeunload', (event) => event.preventDefault())`,
+        // A page may only ask this once somebody has done something in it.
+        userGesture: true,
       });
-      const answer = evaluate(`confirm(${JSON.stringify(question)})`);
-      await isOnScreen;
-      return {
-        async accept() {
-          await send('Page.handleJavaScriptDialog', { accept: true });
-          return answer;
-        },
-      };
+      return askWith(`void (location.href = ${JSON.stringify(url)})`);
     },
   };
 }
@@ -149,26 +172,50 @@ export async function openPersonsBrowser(
     [
       '--headless=new',
       '--remote-debugging-port=0',
+      // Nobody speaks over it. It ends with this process, whatever ends that, and
+      // then the browser quits too.
+      '--remote-debugging-pipe',
       '--no-first-run',
       '--no-sandbox',
       '--use-mock-keychain',
+      // On a busy machine the tabs behind another one would get no time to run.
+      '--disable-renderer-backgrounding',
       `--user-data-dir=${profile}`,
       ...switches,
       'about:blank',
     ],
-    { stdio: ['ignore', 'ignore', 'pipe'] },
+    // In a process group of its own, to be able to end all of it.
+    { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], detached: true },
   );
-  // Not on 'exit': its helper processes go on for a moment, and would create
-  // the profile again. This comes once they are gone too.
-  const ended = new Promise((resolve) => chromium.once('close', resolve));
-  const quit = async () => {
-    chromium.kill();
-    await ended;
+  const exited = new Promise((resolve) => chromium.once('exit', resolve));
+  // Its helper processes go on for a moment, and would create the profile
+  // again. This comes once they are gone too.
+  const allEnded = new Promise((resolve) => chromium.once('close', resolve));
+  let isHanging = false;
+  const end = async () => {
+    if (!isHanging) {
+      chromium.kill();
+      await Promise.race([exited, allEnded]);
+    }
+    // A helper that was only starting would wait for the browser that is gone.
+    try {
+      if (chromium.pid) process.kill(-chromium.pid, 'SIGKILL');
+    } catch {
+      // Nothing is left of it.
+    }
+    await allEnded;
     await rm(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  };
+  let ending: Promise<void> | undefined;
+  const quit = () => {
+    ending ??= end();
+    return ending;
   };
 
   try {
     const cdpUrl = `http://127.0.0.1:${await listeningPort(chromium)}`;
+    // Where it says so to whoever looks for it. It comes a moment after the port.
+    while (!existsSync(join(profile, 'DevToolsActivePort'))) await sleep(20);
     const tabs: PersonsBrowser['tabs'] = async () => {
       const targets = (await (await fetch(`${cdpUrl}/json/list`)).json()) as {
         id: string;
@@ -191,11 +238,18 @@ export async function openPersonsBrowser(
           method: 'PUT',
         });
         const target = (await response.json()) as { id: string; webSocketDebuggerUrl: string };
-        return watchTab(target.id, target.webSocketDebuggerUrl);
+        const tab = await watchTab(target.id, target.webSocketDebuggerUrl);
+        // Until then it is an empty page, and what is asked of that one gets lost.
+        const isLoaded = `document.readyState === 'complete' && ${url === 'about:blank'} === (location.href === 'about:blank')`;
+        while (!(await tab.evaluate(isLoaded).catch(() => false))) await sleep(20);
+        return tab;
       },
       async closeTab(id) {
         await fetch(`${cdpUrl}/json/close/${id}`);
         while ((await tabs()).some((tab) => tab.id === id)) await sleep(20);
+      },
+      hang() {
+        isHanging = chromium.kill('SIGSTOP');
       },
       quit,
     };
