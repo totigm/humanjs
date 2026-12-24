@@ -209,6 +209,12 @@ export interface Timeline {
   readonly personalityProfile?: import('@humanjs/core').Personality;
   readonly seed: number | string | null;
   readonly speed: string;
+  /**
+   * The size of the page, when it had one of its own. Absent for a page that is
+   * as big as its window (`viewport: null`), and in timelines written before it
+   * was recorded.
+   */
+  readonly viewport?: { readonly width: number; readonly height: number };
   readonly durationMs: number;
   readonly events: readonly TimelineEvent[];
 }
@@ -220,6 +226,7 @@ export interface RecordingTimelineSource {
   readonly personalityProfile?: Timeline['personalityProfile'];
   readonly seed: number | string | null;
   readonly speed: string;
+  readonly viewport?: Timeline['viewport'];
   readonly events: readonly TimelineEvent[];
 }
 
@@ -291,6 +298,7 @@ export class Recording {
         : {}),
       seed: this.#timelineSource.seed,
       speed: this.#timelineSource.speed,
+      ...(this.#timelineSource.viewport ? { viewport: this.#timelineSource.viewport } : {}),
       durationMs: this.durationMs,
       events: this.#timelineSource.events,
     };

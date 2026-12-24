@@ -410,6 +410,33 @@ describe('what a recording knew', () => {
     }
   });
 
+  it('asks for the path of an upload whose files are not known', () => {
+    const upload = { target: '#f', files: ['a.png'], unresolved: ['files'] };
+    for (const out of both([ev('upload', upload)])) {
+      expect(out).toContain('// left out: upload — no path was recorded for its files (a.png)');
+    }
+  });
+
+  it('opens the page at the size it was recorded at', () => {
+    const [script, spec] = both([], { viewport: { width: 390, height: 844 } });
+    expect(script).toContain('browser.newPage({ viewport: { width: 390, height: 844 } });');
+    expect(spec).toContain('  viewport: { width: 390, height: 844 },\n  humanOptions: {');
+    for (const out of both([])) expect(out).not.toContain('viewport');
+  });
+
+  it('takes whatever a JSON file can hold without breaking', () => {
+    const odd = { toString: 1 };
+    const events = [
+      ev('click', { target: '#go', label: odd }),
+      ev('goto', { url: odd }),
+      ev('click', { target: '#go', unresolved: [odd] }),
+      ev('click', { target: odd, unresolved: ['target'] }),
+    ];
+    for (const out of both(events)) expect(out).toContain('// {"toString":1}');
+    const options = { steps: true, baseUrl: true };
+    expect(() => generatePlaywrightTest(timeline(events), options)).not.toThrow();
+  });
+
   it('leaves out a step with broken params instead of guessing at them', () => {
     for (const out of both([ev('click', { selector: '#go' }), ev('sleep', { ms: 'long' })])) {
       expect(out).toContain('// left out: click — params.target must be a string');

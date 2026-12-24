@@ -14,6 +14,7 @@ describe('parseTimeline', () => {
       personalityProfile: blend('careful', 'fast', 0.5),
       seed: 42,
       speed: 'fast',
+      viewport: { width: 390, height: 844 },
       durationMs: 900,
       events: [
         click,
@@ -104,6 +105,23 @@ describe('parseTimeline', () => {
       /params.values must be/,
     ],
     ['an assertion about nothing', [{ type: 'assert', params: { kind: 'text' } }], /params.target/],
+    [
+      'a label that is not text',
+      [{ ...click, params: { target: '#go', label: { toString: 1 } } }],
+      /event 0 \(click\): params.label must be a string/,
+    ],
+    [
+      'an "unresolved" that is not a list of names',
+      [{ ...click, params: { target: '#go', unresolved: [{ toString: 1 }] } }],
+      /event 0 \(click\): params.unresolved must be a list of param names/,
+    ],
+    ...[{ width: 390 }, { width: 390, height: '844' }, { width: 0, height: 844 }, '390x844'].map(
+      (viewport): [string, unknown, RegExp] => [
+        `a viewport of ${JSON.stringify(viewport)}`,
+        { viewport, events: [click] },
+        /viewport must be \{ width, height \} in whole pixels/,
+      ],
+    ),
     ['times that are text', [{ ...click, tMs: '0' }], /tMs and durationMs must be numbers/],
     ['a value that is not text', [{ ...click, inputValue: 1 }], /inputValue must be a string/],
     [

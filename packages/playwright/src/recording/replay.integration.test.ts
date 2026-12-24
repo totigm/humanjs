@@ -331,6 +331,23 @@ describe('replayTimeline (integration)', () => {
     expect(await again.locator('#out').textContent()).toBe('clicked');
   });
 
+  it('a recording says how big the page was, unless it is as big as its window', async () => {
+    const sizeOf = async (viewport: { width: number; height: number } | null) => {
+      const context = await browser.newContext({ viewport });
+      const page = await context.newPage();
+      await page.setContent(PAGE);
+      const human = await createHuman(page, { speed: 'instant', cursor: false });
+      const recording = await human.record({ video: false }, () => human.click('#btn'));
+      const clip = await recordReplay(page, recording.timeline, { cursor: false });
+      await clip.dispose();
+      await context.close();
+      return [recording.timeline.viewport, clip.timeline.viewport];
+    };
+    const phone = { width: 390, height: 844 };
+    expect(await sizeOf(phone)).toEqual([phone, phone]);
+    expect(await sizeOf(null)).toEqual([undefined, undefined]);
+  });
+
   it('recordReplay captures frames and exports a non-empty gif', async () => {
     const page = await freshPage();
     // Default 'human' speed so the replay spans enough wall-clock to capture

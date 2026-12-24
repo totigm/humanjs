@@ -68,10 +68,11 @@ export function generateHumanJS(timeline: Timeline): string {
     .filter((e) => e.type !== 'assert')
     .map((e) => emitAction(e, { use: (name) => used.add(name) }))
     .join('\n');
+  const { viewport } = timeline;
   return `${rootImport(['chromium', 'createHuman'], used)}
 ${used.has('fromEnv') ? `${FROM_ENV_HELPER}\n` : ''}async function main() {
   const browser = await chromium.launch({ headless: false });
-  const page = await browser.newPage();
+  const page = await browser.newPage(${viewport ? `{ viewport: ${literal(viewport)} }` : ''});
   const human = await createHuman(page, ${createHumanOptions(timeline)});
 
 ${body}
@@ -212,6 +213,10 @@ export function generatePlaywrightTest(
   // Recorded personality / seed / speed are applied via the fixture's
   // `humanOptions` option, so the test still replays with its exact settings
   // (instant in CI) while skipping the per-test createHuman boilerplate.
+  const humanOptions = `humanOptions: ${createHumanOptions(timeline, true)}`;
+  const use = timeline.viewport
+    ? `{\n  viewport: ${literal(timeline.viewport)},\n  ${humanOptions},\n}`
+    : `{ ${humanOptions} }`;
   return `${fixtureImport}
 ${rootImport([], used)}
 ${used.has('fromEnv') ? `${FROM_ENV_HELPER}\n` : ''}test.use({ humanOptions: ${createHumanOptions(timeline, true)} });

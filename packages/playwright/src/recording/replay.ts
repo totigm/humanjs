@@ -210,6 +210,7 @@ export async function recordReplay(
   const events = toEvents(timeline);
   checkSecrets(events, options.secrets);
   const { personality, seed, speed } = replaySettings(timeline, options);
+  const viewport = page.viewportSize() ?? undefined;
 
   const capture = await startCapture(page, {
     ...(options.fps !== undefined ? { fps: options.fps } : {}),
@@ -230,6 +231,7 @@ export async function recordReplay(
     ...('events' in timeline && timeline.name !== undefined ? { name: timeline.name } : {}),
     ...describeSettings(resolvePersonality(personality), seed),
     speed,
+    viewport,
     events,
   });
 }

@@ -1127,6 +1127,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       // every child action while this is non-null; the wrapper `record` action
       // is filtered out there.
       const captured: TimelineEvent[] = [];
+      const viewport = page.viewportSize() ?? undefined;
       const windowStartMs = Date.now();
       activeRecordingEvents = captured;
       activeRecordingStartMs = windowStartMs;
@@ -1161,6 +1162,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
         name: recordOptions.name,
         ...describeSettings(personality, options.seed),
         speed,
+        viewport,
         events,
       });
     },

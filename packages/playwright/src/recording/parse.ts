@@ -36,6 +36,8 @@ export function parseTimeline(value: unknown): Timeline {
   }
   checkVersion(file.version);
 
+  // `null` is how Playwright writes a page that is as big as its window.
+  const { viewport = null, ...rest } = file;
   const recorded = {
     personality: typeof file.personality === 'string' ? file.personality : 'careful',
     ...(file.personalityProfile === undefined
@@ -52,10 +54,24 @@ export function parseTimeline(value: unknown): Timeline {
     ...recorded,
     ...(typeof personality === 'string' ? { personality } : {}),
     seed: typeof file.seed === 'string' || typeof file.seed === 'number' ? file.seed : null,
-    speed: timelineSpeed({ speed: String(file.speed) }),
+    speed: timelineSpeed({ speed: typeof file.speed === 'string' ? file.speed : '' }),
+    ...(viewport === null ? {} : { viewport: readViewport(viewport) }),
     durationMs: typeof file.durationMs === 'number' ? file.durationMs : 0,
     events: file.events.map(parseEvent),
   };
+}
+
+function readViewport(value: unknown): NonNullable<Timeline['viewport']> {
+  const { width, height } = isRecord(value) ? value : {};
+  const isSize = (side: unknown): side is number => Number.isInteger(side) && Number(side) > 0;
+  if (!isSize(width) || !isSize(height)) {
+    throw new Error('viewport must be { width, height } in whole pixels');
+  }
+  return { width, height };
+}
+
+function isNames(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((name) => typeof name === 'string');
 }
 
 function checkVersion(version: unknown): void {
