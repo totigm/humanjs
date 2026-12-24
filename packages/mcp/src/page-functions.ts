@@ -5,8 +5,9 @@
  * to be self-contained: only its source text travels.
  *
  * Most frameworks mirror what is typed into the `value` attribute, so the
- * markup of a login form can hold the password. Neither function lets it
- * out. `secretFields` is the selector of the fields that this is about.
+ * markup of a login form can hold the password. The functions that read
+ * markup do not let it out. `secretFields` is the selector of the fields that
+ * this is about.
  */
 
 /** `element.outerHTML`, without the values of `secretFields`. */
@@ -39,4 +40,20 @@ export function readAttribute(
   const value = element.getAttribute(name);
   const isSecret = name.toLowerCase() === 'value' && element.matches(secretFields);
   return value && isSecret ? '••••••••' : value;
+}
+
+/**
+ * Whether the page is painted in its own colors although forced colors are
+ * emulated. Its media queries still match then, so it takes an element with a
+ * color of its own to tell. `root` is the document element.
+ */
+export function hasLostForcedColors(root: Element): boolean {
+  if (!matchMedia('(forced-colors: active)').matches) return false;
+  const probe = document.createElementNS('http://www.w3.org/1999/xhtml', 'i') as HTMLElement;
+  probe.style.cssText =
+    'display: none !important; forced-color-adjust: auto !important; background: rgb(1, 2, 3) !important';
+  root.append(probe);
+  const painted = getComputedStyle(probe).backgroundColor;
+  probe.remove();
+  return painted === 'rgb(1, 2, 3)';
 }
