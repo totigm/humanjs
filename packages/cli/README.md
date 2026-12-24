@@ -28,6 +28,8 @@ Two machines it cannot fix for you, and says so instead of printing a stack trac
 
 ## Commands
 
+Where a command takes a URL, `example.com` and `localhost:3000` work as typed: a missing scheme is `https`, or `http` for your own machine.
+
 ### `demo <url>`
 
 Drives any page the way a person would skim it.
@@ -58,7 +60,7 @@ combining…
 
 The robotic lane is not a caricature: it is `speed: 'instant'`, the documented mode that bypasses humanization and runs as plain Playwright. Both lanes execute the identical tour, so the only variable on screen is the motion.
 
-The lanes rarely last the same time, and that asymmetry is the message — the robotic side finishes early and **holds on its final frame** while the other is still moving. Writes `humanjs-compare.mp4` unless you pass `--record`.
+The lanes rarely last the same time, and that asymmetry is the message — the robotic side finishes early and **holds on its final frame** while the other is still moving. Writes `humanjs-compare.mp4` unless you pass `--record`, which takes an `.mp4`, a `.webm` or a `.gif`. A GIF is made to be embedded: at most 1200 pixels wide, 15 frames a second. Each lane has a pace of its own, so `--speed` does not apply here.
 
 ### `check <url>`
 
@@ -89,7 +91,7 @@ Animation does not count as a difference. Each screenshot is taken with time hel
 
 Reduced motion is the honest exception, and the command says so rather than implying a verdict it cannot support. The difference there is in movement, not layout, so proving it needs a recording — see below.
 
-Writes to `humanjs-check/` unless you pass `--out <dir>`.
+Writes to `humanjs-check/` unless you pass `--out <dir>`. With [several sizes](#checking-several-sizes-at-once), each one gets a folder of its own in there.
 
 ### `replay <timeline.json>`
 
@@ -169,12 +171,16 @@ That is the check a screenshot cannot make.
 
 ## Checking several sizes at once
 
-`--viewport` takes a list, and the command runs once per size with the size appended to each output filename:
+`--viewport` takes a list, and the command runs once per size, with the size in the name of everything it writes:
 
 ```bash
 npx @humanjs/cli demo https://tu-app.com --viewport 1440x900,390x844 --record tour.gif
 # → tour-1440x900.gif
 # → tour-390x844.gif
+
+npx @humanjs/cli check https://tu-app.com --viewport 1440x900,390x844
+# → humanjs-check/1440x900/dark.png …
+# → humanjs-check/390x844/dark.png …
 ```
 
 It applies to every command, so a responsive regression check is one invocation rather than two that someone has to remember to keep in sync:
@@ -207,11 +213,19 @@ npx @humanjs/cli run checkout.ts --record checkout.spec.ts --headless
 
 That writes a `@playwright/test` spec with assertions derived from the run. Typed text is captured so the test is runnable — **except password fields, which are always masked**. That is deliberate: read the value from an env var in the generated file rather than pasting the secret back in.
 
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | It ran. For `replay`, every step passed |
+| `1` | It ran and failed: a step of a `replay`, an action in a `run`, a page that did not load, a machine that needs something installed |
+| `2` | The command was typed wrong, and nothing was run |
+
 ## Honest limits
 
 - Built on Playwright — humanizes it, does not replace it. Will not defeat sophisticated bot detection, and is not meant to.
 - `demo` runs against pages it has never seen. It is defensive by design, so on an unusual layout it does less rather than failing.
-- Recording video or GIF needs `ffmpeg`, bundled via `ffmpeg-static`. `.json` timelines and code exports have no such dependency.
+- Recording video or GIF needs `ffmpeg`, which comes with it as `ffmpeg-static`. If your package manager did not run its install script, set `FFMPEG_PATH` or have an `ffmpeg` on the `PATH`; without any, the command says so before it opens a browser. `.json` timelines and code exports have no such dependency.
 - `compare` runs the tour twice and then encodes, so it takes roughly twice as long as `demo` plus the stack.
 
 ## License
