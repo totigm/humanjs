@@ -350,6 +350,119 @@ describe('scroll (integration)', () => {
     }
   });
 
+  describe('pages that scroll in another way', () => {
+    /** Counts the wheel events the page gets. */
+    const COUNT_WHEELS =
+      '<script>window.wheels = 0; addEventListener("wheel", () => { window.wheels++; });</script>';
+    const wheels = () => page.evaluate('window.wheels') as Promise<number>;
+    const bodyY = () => page.evaluate(() => document.body.scrollTop);
+
+    for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+      it(`moves the body where that is what scrolls (${speed})`, async () => {
+        const human = await open(
+          `<!doctype html><style>
+            html { height: 100%; overflow: hidden }
+            body { height: 100%; overflow: auto; margin: 0 }
+          </style><body><div style="height:1500px"></div>
+          <h2 id="goal" style="margin:0;height:50px">Goal</h2><div style="height:2000px"></div>
+          ${COUNT_WHEELS}</body>`,
+          { speed },
+        );
+        expect(await human.scroll()).toMatchObject({ from: 0, to: 600, distance: 600 });
+        expect(await bodyY()).toBe(600);
+        expect(await human.scroll('#goal')).toMatchObject({ from: 600, to: 1500 });
+        expect(await bodyY()).toBe(1500);
+        expect(await human.scroll('end')).toMatchObject({ to: 2950 });
+        expect(await human.scroll('top')).toMatchObject({ to: 0 });
+        if (speed === 'fast') expect(await wheels()).toBeGreaterThan(5);
+      });
+
+      for (const locked of ['body', 'html']) {
+        it(`stays where a page with a locked ${locked} stays (${speed})`, async () => {
+          const human = await open(
+            PAGE.replace('<body', `<style>${locked} { overflow: hidden }</style><body`) +
+              COUNT_WHEELS,
+            { speed },
+          );
+          await human.move({ x: 700, y: 500 });
+          expect(await human.scroll({ by: 700 })).toMatchObject({ from: 0, to: 0, distance: 0 });
+          // Over the list too, where the page is not moved with the wheel.
+          await human.move({ x: 300, y: 250 });
+          expect(await human.scroll('#pricing')).toMatchObject({ from: 0, to: 0, distance: 0 });
+          expect(await pageY()).toBe(0);
+          expect(await listY()).toBe(0);
+          // For a page that listens to the wheel to move by its own means.
+          if (speed === 'fast') expect(await wheels()).toBeGreaterThan(5);
+        });
+      }
+
+      it(`is not stopped by a page that is locked sideways only (${speed})`, async () => {
+        const locked = PAGE.replace(
+          '<body',
+          '<style>html, body { overflow-x: hidden }</style><body',
+        );
+        for (const html of [locked, locked.replace('<!doctype html>', '')]) {
+          const human = await open(html, { speed });
+          expect(await human.scroll({ by: 700 })).toMatchObject({ to: 700 });
+          expect(await pageY()).toBe(700);
+          await page.context().close();
+        }
+      });
+
+      it(`goes up a thread that starts at the bottom (${speed})`, async () => {
+        const human = await open(
+          PAGE.replace(
+            'overflow-y:auto',
+            'overflow-y:auto;display:flex;flex-direction:column-reverse',
+          ).replaceAll('style="height:40px"', 'style="flex:0 0 40px"'),
+          { speed },
+        );
+        const within = '#list';
+        expect(await human.scroll({ by: -300 }, { within })).toMatchObject({ from: 0, to: -300 });
+        expect(await listY()).toBe(-300);
+        expect(await human.scroll('top', { within })).toMatchObject({ to: -LIST_MAX });
+        expect(await topInList('[data-id="39"]')).toBe(0);
+        expect(await human.scroll('[data-id="20"]', { within })).toMatchObject({ to: -540 });
+        expect(await topInList('[data-id="20"]')).toBe(0);
+        expect(await human.scroll('end', { within, overshoot: true })).toMatchObject({ to: 0 });
+        expect(await listY()).toBe(0);
+      });
+
+      it(`goes left where the content runs from right to left (${speed})`, async () => {
+        const human = await open(
+          `<!doctype html><body dir="rtl" style="margin:0"><div style="width:3000px;height:20px"></div>
+          <div id="shelf" style="display:flex;width:400px;overflow-x:auto">${Array.from(
+            { length: 6 },
+            (_, i) => `<div id="s${i}" style="flex:0 0 200px;height:100px">${i}</div>`,
+          ).join('')}</div></body>`,
+          { speed },
+        );
+        expect(await human.scroll({ by: -500 }, { axis: 'x' })).toMatchObject({ to: -500 });
+        await human.scroll('end', { axis: 'x' });
+        const shelf = { within: '#shelf', axis: 'x' } as const;
+        expect(await human.scroll('#s3', shelf)).toMatchObject({ from: 0, to: -400 });
+        expect(await human.scroll('top', shelf)).toMatchObject({ to: -800 });
+        expect(await human.scroll('end', shelf)).toMatchObject({ to: 0 });
+      });
+    }
+
+    it('swipes a thread that starts at the bottom', async () => {
+      const context = await browser.newContext({ viewport: VIEWPORT, hasTouch: true });
+      page = await context.newPage();
+      await page.setContent(
+        PAGE.replace(
+          'overflow-y:auto',
+          'overflow-y:auto;display:flex;flex-direction:column-reverse',
+        ).replaceAll('style="height:40px"', 'style="flex:0 0 40px"'),
+      );
+      const human = await createHuman(page, { personality: 'fast', seed: 'scroll', speed: 'fast' });
+      expect(human.pointer).toBe('touch');
+      const result = await human.scroll({ by: -400 }, { within: '#list' });
+      expect(Math.abs((await listY()) + 400)).toBeLessThanOrEqual(2);
+      expect(result.to).toBe(await listY());
+    });
+  });
+
   describe('the cursor during a container scroll', () => {
     it('walks to the container instead of appearing there', async () => {
       const human = await open(PAGE);

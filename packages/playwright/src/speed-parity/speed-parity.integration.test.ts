@@ -232,6 +232,17 @@ const PRIMITIVES: readonly Primitive[] = [
   ],
   ['read', (human) => human.read('#text'), { scrolled: [0, 0, 0] }],
   ['scroll', (human) => human.scroll(), { scrolled: [0, 700, 0] }],
+  [
+    'scroll a page that is locked',
+    async (human, page) => {
+      await page.evaluate(() => {
+        document.body.style.overflow = 'hidden';
+      });
+      await human.scroll({ by: 500 });
+      await human.scroll('#far');
+    },
+    { scrolled: [0, 0, 0] },
+  ],
   ['scroll to an element', (human) => human.scroll('#far'), { scrolled: [0, 1800, 0] }],
   ['scroll to the end', (human) => human.scroll('end'), { scrolled: [0, 2300, 0] }],
   [
