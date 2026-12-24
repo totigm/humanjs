@@ -12,9 +12,12 @@ const HOME = `<title>Home</title>
 <input id="name">
 <script>let n = 0</script>`;
 
-/** The button jumps 60px down the first time the cursor moves. */
+/**
+ * The button jumps 60px down while the cursor is on its way. Not on its first
+ * move: Chromium 159 on Linux sends one by itself when the first page opens.
+ */
 const MOVING = `<button id="b" style="position: absolute; left: 300px; top: 200px">Go</button>
-<script>addEventListener('mousemove', () => { b.style.top = '260px' }, { once: true })</script>`;
+<script>let moves = 0; addEventListener('mousemove', () => { if (++moves === 5) b.style.top = '260px' })</script>`;
 
 let site: TestSite;
 let server: TestServer;
