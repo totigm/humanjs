@@ -9,7 +9,11 @@
  */
 
 import { spawn } from 'node:child_process';
+import { rmSync } from 'node:fs';
+import { rename } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
 import { resolveFfmpeg } from '@humanjs/playwright';
+import { onEarlyExit } from './exit';
 
 /** One side of the clip. */
 export interface StackInput {
@@ -122,8 +126,10 @@ export function buildStackRuns(
 
 /** Runs ffmpeg, rejecting with its stderr tail so failures are diagnosable. */
 async function runFfmpeg(binary: string, args: readonly string[]): Promise<void> {
-  await new Promise<void>((resolve, reject) => {
+  await new Promise<void>((done, reject) => {
     const child = spawn(binary, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+    // Asked to stop, ffmpeg finishes its file first. Nobody wants that one.
+    const settled = onEarlyExit(() => child.kill('SIGKILL'));
     let stderr = '';
     child.stderr.on('data', (chunk: Buffer) => {
       // ffmpeg is famously chatty; only the tail is ever useful.
@@ -131,20 +137,40 @@ async function runFfmpeg(binary: string, args: readonly string[]): Promise<void>
     });
     child.on('error', reject);
     child.on('close', (code) => {
-      if (code === 0) resolve();
+      settled();
+      if (code === 0) done();
       else reject(new Error(`ffmpeg exited with code ${code}:\n${stderr.trim()}`));
     });
   });
 }
 
-/** Stacks two lanes into `outputPath`. Its working files go next to the lanes. */
+/**
+ * Stacks two lanes into `outputPath`. Its working files go next to the lanes.
+ *
+ * The video is written under another name and gets its own when it is complete,
+ * so an encode that fails or is interrupted leaves what was there before, and
+ * never a file that looks like a video and does not play.
+ */
 export async function stackVideos(
   left: StackInput,
   right: StackInput,
   outputPath: string,
 ): Promise<void> {
   const ffmpeg = await resolveFfmpeg();
-  for (const args of buildStackRuns(left, right, outputPath, `${left.path}.palette.png`)) {
-    await runFfmpeg(ffmpeg, args);
+  // Absolute, because ffmpeg reads more into a name than there is: `-` starts
+  // a flag, and `a:b` is a protocol. In the same folder, so that renaming it
+  // is not a copy, and with the same extension, which picks the format.
+  const output = resolve(outputPath);
+  const unfinished = join(dirname(output), `.unfinished-${process.pid}-${basename(output)}`);
+  const discard = (): void => rmSync(unfinished, { force: true });
+  const settled = onEarlyExit(discard);
+  try {
+    for (const args of buildStackRuns(left, right, unfinished, `${left.path}.palette.png`)) {
+      await runFfmpeg(ffmpeg, args);
+    }
+    await rename(unfinished, output);
+  } finally {
+    settled();
+    discard();
   }
 }

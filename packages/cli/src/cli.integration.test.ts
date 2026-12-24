@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer, type Server } from 'node:http';
@@ -123,6 +124,8 @@ describe('humanjs', () => {
       if (request.url === '/strict') {
         response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'none'");
       }
+      // Whoever asks for it waits until they give up.
+      if (request.url === '/stuck') return;
       // `/status/503` is a page that is broken that way.
       const status = /^\/status\/(\d+)$/.exec(request.url ?? '')?.[1];
       if (status !== undefined) response.statusCode = Number(status);
@@ -381,6 +384,70 @@ describe('humanjs', () => {
       expect(stdout).toContain('left out of the comparison');
       expect(verdict(stdout, 'dark')).toBe('renders differently from baseline');
       expect(stdout).not.toContain('identical');
+    });
+  });
+
+  // Windows ends a process without telling it.
+  describe.skipIf(process.platform === 'win32')('interrupted', () => {
+    /** Runs it, and sends `signal` a second after it asks `site` for something. */
+    async function interrupt(
+      signal: NodeJS.Signals,
+      args: readonly string[],
+      site = server,
+      env: Readonly<Record<string, string>> = {},
+    ): Promise<Run> {
+      const child = spawn(process.execPath, [BIN, ...args, '--headless'], {
+        cwd,
+        env: { ...process.env, TMPDIR: join(cwd, 'tmp'), ...env },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let stdout = '';
+      let stderr = '';
+      child.stdout.on('data', (chunk: Buffer) => {
+        stdout += chunk.toString();
+      });
+      child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString();
+      });
+      const code = once(child, 'close').then(([value]) => value as number | null);
+      await once(site, 'request');
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      child.kill(signal);
+      return { code: await code, stdout, stderr };
+    }
+
+    it.each([
+      ['demo', '/', ['--record', 'tour.mp4'], 'SIGINT', 130],
+      ['compare', '/', [], 'SIGTERM', 143],
+      ['check', '/stuck', [], 'SIGHUP', 129],
+    ] as const)('%s %s leaves nothing behind', async (command, path, flags, signal, code) => {
+      const run = await interrupt(signal, [command, `${host}${path}`, ...flags]);
+      expect(run).toMatchObject({ code, stderr: '' });
+      expect(await readdir(join(cwd, 'tmp'))).toEqual([]);
+      expect((await readdir(cwd)).filter((name) => /mp4/.test(name))).toEqual([]);
+    });
+
+    it('ends the browser download too', async () => {
+      // The start of a file that never ends.
+      const downloads = createServer((_, response) => {
+        response.writeHead(200, { 'Content-Length': 100_000_000 });
+        response.write('PK');
+      });
+      await new Promise<void>((resolve) => downloads.listen(0, '127.0.0.1', resolve));
+      const connections = () =>
+        new Promise<number>((resolve) => downloads.getConnections((_, count) => resolve(count)));
+      try {
+        const run = await interrupt('SIGTERM', ['demo', host], downloads, {
+          HUMANJS_AUTO_INSTALL: 'true',
+          PLAYWRIGHT_BROWSERS_PATH: join(cwd, 'browsers'),
+          PLAYWRIGHT_DOWNLOAD_HOST: `http://127.0.0.1:${(downloads.address() as AddressInfo).port}`,
+        });
+        expect(run.code).toBe(143);
+        await expect.poll(connections, { timeout: 5000 }).toBe(0);
+      } finally {
+        downloads.closeAllConnections();
+        await new Promise((resolve) => downloads.close(resolve));
+      }
     });
   });
 

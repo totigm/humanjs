@@ -23,10 +23,11 @@ export function exitOnSignals(): void {
 
 /**
  * Runs `undo` if the process ends before the returned function is called. It
- * has to be synchronous: nothing else runs any more by then.
+ * has to be synchronous: nothing else runs any more by then. The latest one
+ * runs first, so what writes a file is stopped before the file is deleted.
  */
 export function onEarlyExit(undo: () => void): () => void {
-  process.once('exit', undo);
+  process.prependOnceListener('exit', undo);
   return () => {
     process.off('exit', undo);
   };

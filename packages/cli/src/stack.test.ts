@@ -1,5 +1,8 @@
-import { describe, expect, it } from 'vitest';
-import { buildStackFilter, buildStackRuns } from './stack';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { buildStackFilter, buildStackRuns, stackVideos } from './stack';
 
 describe('buildStackFilter', () => {
   it('pads the shorter lane, never the longer one', () => {
@@ -61,5 +64,48 @@ describe('buildStackRuns', () => {
     expect(second?.join(' ')).toContain('paletteuse');
     // The same frames in both, or the palette would be for another picture.
     for (const args of [first, second]) expect(args?.join(' ')).toContain('fps=15,scale=');
+  });
+});
+
+// The stand-in for ffmpeg is a script, which Windows does not run by its name.
+describe.skipIf(process.platform === 'win32')('stackVideos', () => {
+  let dir: string;
+  const lane = (name: string) => ({ path: join(dir, name), durationMs: 1000 });
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'humanjs-stack-'));
+    // Starts writing the file it was asked for, and fails or not.
+    await writeFile(
+      join(dir, 'ffmpeg'),
+      `#!/bin/sh
+for output; do :; done
+echo encoded > "$output"
+exit $FAKE_FFMPEG_CODE
+`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv('FFMPEG_PATH', join(dir, 'ffmpeg'));
+    await mkdir(join(dir, 'out'));
+    await writeFile(join(dir, 'out', 'clip.mp4'), 'the last one');
+  });
+
+  afterEach(async () => {
+    vi.unstubAllEnvs();
+    await rm(dir, { recursive: true, force: true });
+  });
+
+  it('replaces what was there when the video is complete', async () => {
+    vi.stubEnv('FAKE_FFMPEG_CODE', '0');
+    await stackVideos(lane('left.mp4'), lane('right.mp4'), join(dir, 'out', 'clip.mp4'));
+    expect(await readFile(join(dir, 'out', 'clip.mp4'), 'utf8')).toBe('encoded\n');
+    expect(await readdir(join(dir, 'out'))).toEqual(['clip.mp4']);
+  });
+
+  it('leaves what was there, and nothing else, when the encode fails', async () => {
+    vi.stubEnv('FAKE_FFMPEG_CODE', '1');
+    const stacked = stackVideos(lane('left.mp4'), lane('right.mp4'), join(dir, 'out', 'clip.mp4'));
+    await expect(stacked).rejects.toThrow('ffmpeg exited with code 1');
+    expect(await readFile(join(dir, 'out', 'clip.mp4'), 'utf8')).toBe('the last one');
+    expect(await readdir(join(dir, 'out'))).toEqual(['clip.mp4']);
   });
 });

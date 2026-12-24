@@ -12,12 +12,14 @@
  * the only variable on screen is the motion.
  */
 
+import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { type CliOptions, DEFAULT_PERSONALITY, UsageError } from '../args';
 import { errorPageLine } from '../error-page';
+import { onEarlyExit } from '../exit';
 import { assertRecordFormat, recordNeedsFrames } from '../export';
 import { recordSession } from '../session';
 import { stackVideos } from '../stack';
@@ -130,6 +132,7 @@ export async function runCompare(url: string, options: CliOptions): Promise<void
   const personality = options.personality ?? DEFAULT_PERSONALITY;
 
   const dir = await mkdtemp(join(tmpdir(), 'humanjs-compare-'));
+  const settled = onEarlyExit(() => rmSync(dir, { recursive: true, force: true }));
   try {
     // The pace is what is being compared, so both lanes set their own and
     // `--speed` has no say.
@@ -165,5 +168,6 @@ export async function runCompare(url: string, options: CliOptions): Promise<void
   } finally {
     // The lanes are intermediates; only the composed file is wanted.
     await rm(dir, { recursive: true, force: true });
+    settled();
   }
 }
