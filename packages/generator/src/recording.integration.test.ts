@@ -1,7 +1,7 @@
-import { type Browser, chromium, type Page } from 'playwright';
-import { afterAll, beforeAll, describe, expect, inject, it } from 'vitest';
-import { type Recorded, record } from './testing/recording';
-import { type Site, serveSite } from './testing/site';
+import type { Page } from 'playwright';
+import { describe, expect, inject, it } from 'vitest';
+import { record } from './testing/recording';
+import { drag, html, LOG_CLICKS, playScenarios, type Scenario } from './testing/scenarios';
 
 /**
  * Someone uses a page, and the recorder says what they did.
@@ -10,24 +10,6 @@ import { type Site, serveSite } from './testing/site';
  * steps that should come out. Then the steps are replayed, and exported and
  * run, each on a fresh page that has to end up like the first one.
  */
-
-/** A page that notes down what happens to it. */
-const html = (body: string, script = ''): string => `<!doctype html>
-<meta charset="utf-8">
-<style>* { margin: 0; font: 16px sans-serif } input, button, select { margin: 4px }</style>
-${body}
-<ol id="log"></ol>
-<script>
-  const log = (text) => {
-    const li = document.createElement('li');
-    li.textContent = text + ';';
-    document.querySelector('#log').append(li);
-  };
-  ${script}
-</script>`;
-
-/** Clicks, noted by the id of the element that got them. */
-const LOG_CLICKS = `addEventListener('click', (e) => { if (e.target.id) log('click ' + e.target.id); });`;
 
 const pages: Record<string, string> = {
   '/form': html(
@@ -158,28 +140,8 @@ const VOLUME_POINT = expect.stringMatching(
   /^drag role=slider\[name="Volume"\] -> point\(\d+(\.\d+)?, \d+(\.\d+)?\)$/,
 );
 
-interface Scenario {
-  readonly name: string;
-  readonly path: string;
-  readonly act: (page: Page, steps: () => readonly string[]) => Promise<void>;
-  readonly steps: readonly unknown[];
-  /** Why the result is not compared with a replay, for steps nothing can replay yet. */
-  readonly notReplayed?: string;
-  /** Why running the export does not get to the end. */
-  readonly notExported?: string;
-}
-
 const NAME = 'role=textbox[name="Name"]';
 const CITY = 'role=textbox[name="City"]';
-
-/** Press, move and release, the way a hand does. */
-async function drag(page: Page, from: [number, number], to: [number, number]): Promise<void> {
-  await page.mouse.move(...from);
-  await page.mouse.down();
-  await page.mouse.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, { steps: 4 });
-  await page.mouse.move(...to, { steps: 4 });
-  await page.mouse.up();
-}
 
 const scenarios: Scenario[] = [
   // ────────── typing ──────────
@@ -573,48 +535,13 @@ const scenarios: Scenario[] = [
       'click role=link[name="New tab"]',
       '[popup] click role=button[name="Hello"]',
     ],
-    notExported: 'the steps that will not replay are exported all the same, under a comment',
   },
 ];
 
 const text = (name: string): string => `role=textbox[name="${name}"]`;
 
 describe('recording', () => {
-  let browser: Browser;
-  let site: Site;
-
-  beforeAll(async () => {
-    browser = await chromium.launch({ headless: true });
-    site = await serveSite(pages);
-  });
-  afterAll(async () => {
-    await browser.close();
-    await site.close();
-  });
-
-  for (const { name, path, act, steps, notReplayed, notExported } of scenarios) {
-    describe(name, () => {
-      let recording: Promise<Recorded> | undefined;
-      const recorded = (): Promise<Recorded> => {
-        recording ??= record(browser, inject('recorderPath'), `${site.origin}${path}`, act);
-        return recording;
-      };
-
-      it('is recorded as what the person did', async () => {
-        expect((await recorded()).steps).toEqual([`goto ${path}`, ...steps]);
-      });
-
-      it.skipIf(notReplayed)('ends the same when replayed', async () => {
-        const { replayed, final } = await recorded();
-        expect(await replayed()).toEqual(final);
-      });
-
-      it.skipIf(notReplayed || notExported)('ends the same when exported and run', async () => {
-        const { exported, final } = await recorded();
-        expect(await exported()).toEqual(final);
-      });
-    });
-  }
+  const { browser, site } = playScenarios(pages, scenarios);
 
   it('knows what a field that was empty held after the typing, and no more than that', async () => {
     const act = async (page: Page): Promise<void> => {
@@ -632,7 +559,7 @@ describe('recording', () => {
       await type('#notes', ', and more'); // had text already
     };
     const recorder = inject('recorderPath');
-    const { steps, held } = await record(browser, recorder, `${site.origin}/text`, act);
+    const { steps, held } = await record(browser(), recorder, `${site().origin}/text`, act);
 
     expect(steps.filter((step) => /^type /.test(step))).toEqual([
       `type ${text('Notes')} = "plain"`,

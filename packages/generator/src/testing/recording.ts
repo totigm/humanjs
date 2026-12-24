@@ -27,6 +27,7 @@ function line({ type, params, inputValue, outside }: Session['steps'][number]): 
   const { target, from, to, key, url, within, axis, values, names, text, control } = params;
   const parts = [
     outside && `[${outside.place}]`,
+    Array.isArray(params.modifiers) && `[${params.modifiers.join('+')}]`,
     type,
     target ?? key ?? (url === undefined ? undefined : new URL(String(url)).pathname),
     from !== undefined && `${from} -> ${to}`,
