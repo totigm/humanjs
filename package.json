@@ -39,7 +39,6 @@
     "format": "biome format --write .",
     "changeset": "changeset",
     "version-packages": "changeset version",
-    "release": "turbo run build && changeset publish",
     "release:rehearse": "node scripts/rehearse-release.ts",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm check:exports && pnpm test:integration && pnpm release:rehearse",
     "clean": "turbo run clean && rm -rf node_modules",

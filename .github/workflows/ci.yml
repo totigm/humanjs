@@ -5,11 +5,19 @@ name: CI
 on:
   pull_request:
     branches: [main]
+  # release.yml calls this workflow and publishes nothing unless it passes, so
+  # a push to `main` runs it twice. This run is the one the CI badge in the
+  # READMEs shows.
   push:
     branches: [main]
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # In a called workflow `github.workflow` is the caller's name. The prefix
+  # keeps this group apart from release.yml's own: GitHub compares group names
+  # without case, and a workflow waiting for a group its caller holds is a
+  # deadlock.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
