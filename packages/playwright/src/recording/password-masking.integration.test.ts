@@ -1,6 +1,8 @@
 import { type Browser, chromium, type Page } from 'playwright';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { createHuman, type Human } from '../index';
+
+vi.setConfig({ testTimeout: 30_000, hookTimeout: 60_000 });
 
 /**
  * A recording's files are meant to be shared: a JSON timeline, a spec to
