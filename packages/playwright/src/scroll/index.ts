@@ -4,6 +4,7 @@ import { planScroll, type ScrollSegment } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
 import { type CursorContext, walkCursorTo } from '../internal/mouse-walk';
 import { createPacer, sleep, speedModeFactor } from '../internal/timing';
+import { MAX_ARRIVAL_MS, type Turns, turnsOf } from '../internal/turns';
 import type { TouchGestures } from '../touch/gestures';
 import { type SwipeArea, swipeScroll } from '../touch/swipe';
 
@@ -285,6 +286,7 @@ async function scrollByTouch(
     gestures,
     area,
     axis: surface.axis,
+    turns: turnsFor(surface),
     readPosition: async () => (await readGeometry(surface)).current - min,
     to: scroll.to - min,
     max: max - min,
@@ -594,26 +596,76 @@ async function walkSegments(
   // arrive under it at any step. The question goes out along with the turn
   // before, so it costs no time.
   let isTaken: boolean | undefined;
-  const pace = createPacer();
-  for (const segment of segments) {
-    await pace(segment.delayBeforeMs);
+  await followPlan(surface, segments, async (distance, hasPaused) => {
     // After a pause an overshoot turns back, and other things lie ahead.
-    if (segment.delta === 0) isTaken = undefined;
-    planned += segment.delta;
+    if (hasPaused) isTaken = undefined;
+    planned += distance;
     const delta = Math.round(planned) - sent;
-    if (delta === 0) continue;
+    if (delta === 0) return false;
     sent += delta;
 
     if (!hasWheel) {
       await step(delta);
-      continue;
+      return false;
     }
     isTaken ??= await wheelWouldBeTaken(ctx, axis, delta);
+    const hasTurned = !isTaken;
     const turn = isTaken
       ? step(delta)
       : page.mouse.wheel(axis === 'x' ? delta : 0, axis === 'y' ? delta : 0);
     [isTaken] = await Promise.all([wheelWouldBeTaken(ctx, axis, delta), turn]);
+    return hasTurned && !isLocked;
+  });
+}
+
+/**
+ * Goes through a plan on the clock. `move` gets the distance to cover, and
+ * whether there was a pause before it, and says whether the page has yet to act
+ * on what it did.
+ *
+ * While pictures are taken of the page the two take turns, see {@link Turns}.
+ * A picture lasts longer than the time between two segments, so the ones that
+ * fell due in the meantime are covered in one go: the scroll is over when it
+ * would have been, in fewer steps.
+ */
+async function followPlan(
+  surface: Surface,
+  segments: readonly ScrollSegment[],
+  move: (distance: number, hasPaused: boolean) => Promise<boolean>,
+): Promise<void> {
+  const turns = turnsFor(surface);
+  if (!turns) {
+    const pace = createPacer();
+    for (const { delta, delayBeforeMs } of segments) {
+      await pace(delayBeforeMs);
+      await move(delta, delta === 0);
+    }
+    return;
   }
+
+  const pace = createPacer(MAX_ARRIVAL_MS);
+  const ahead = [...segments];
+  while (ahead[0]) {
+    await pace(ahead[0].delayBeforeMs);
+    await turns.step(async () => {
+      let distance = 0;
+      let hasPaused = false;
+      do {
+        const { delta = 0 } = ahead.shift() ?? {};
+        distance += delta;
+        hasPaused ||= delta === 0;
+      } while (ahead[0] && pace.isDue(ahead[0].delayBeforeMs));
+      return move(distance, hasPaused);
+    });
+  }
+}
+
+/**
+ * The turns to take with the pictures of a recording. None for a container:
+ * it scrolls inside of a page that stays where it is, and so do the pictures.
+ */
+function turnsFor({ page, container }: Surface): Turns | undefined {
+  return container ? undefined : turnsOf(page);
 }
 
 /**
@@ -727,11 +779,10 @@ async function settle(
     personalitySpeed: ctx.personality.speed,
     speedFactor: speedModeFactor(ctx.speed),
   });
-  const pace = createPacer();
-  for (const step of steps) {
-    await pace(step.delayBeforeMs);
-    await moveBy(surface, step.delta);
-  }
+  await followPlan(surface, steps, async (distance) => {
+    await moveBy(surface, distance);
+    return false;
+  });
   return setPosition(surface, goal);
 }
 
@@ -767,7 +818,18 @@ async function moveBy({ page, container, axis }: Surface, delta: number): Promis
 }
 
 /** Puts the surface at `pos` in one go, and returns the position it took. */
-async function setPosition({ page, container, axis }: Surface, pos: number): Promise<number> {
+async function setPosition(surface: Surface, pos: number): Promise<number> {
+  const turns = turnsFor(surface);
+  if (!turns) return jumpTo(surface, pos);
+  let landed = pos;
+  await turns.step(async () => {
+    landed = await jumpTo(surface, pos);
+    return false;
+  });
+  return landed;
+}
+
+async function jumpTo({ page, container, axis }: Surface, pos: number): Promise<number> {
   if (container) {
     return container.evaluate(
       (el, args) => {

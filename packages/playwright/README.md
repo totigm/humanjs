@@ -510,6 +510,8 @@ await rec.toGif('demo.gif', { width: 720 });
 // No explicit cleanup needed for one-shot scripts — see below.
 ```
 
+While the page scrolls, the scroll and the screenshots take turns. A screenshot is of the place the page was at when it was asked for, and one that the scroll overtakes would show everything in the wrong place, fixed headers included. So `human.scroll()`, and the scroll that brings a target into view, take fewer and longer steps while a video is recorded. They end where and when they would have, and nothing changes with `{ video: false }`. A scroll that HumanJS does not do cannot take turns: with `page.mouse.wheel()`, or an animation of the page's own (`scroll-behavior: smooth`, a smooth-scrolling library), most of the frames on the way are still off.
+
 A screenshot can fail on a page under load — a heavy animation or a font swap is enough. The recording carries on without that frame and holds its neighbour a moment longer, and the capture reports the total once, when it finishes:
 
 ```

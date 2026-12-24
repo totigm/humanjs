@@ -1,0 +1,227 @@
+import type { Page } from 'playwright';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { startTurns, turnsOf } from './turns';
+
+/** A page that says where it is, and is asked to say when it has left. */
+function makePage(
+  leaves: () => Promise<void> = async () => undefined,
+  position: () => number = () => 0,
+): Page {
+  return {
+    evaluate: vi.fn(async (_question: unknown, from?: unknown) =>
+      from === undefined ? { x: 0, y: position() } : leaves(),
+    ),
+  } as unknown as Page;
+}
+
+const after = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+const never = () => new Promise<never>(() => {});
+
+describe('taking turns', () => {
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  /** Keeps when each thing started and ended, in milliseconds from now. */
+  function makeLog() {
+    const startedAt = performance.now();
+    const entries: [string, number][] = [];
+    return {
+      entries,
+      note: (what: string) => entries.push([what, Math.round(performance.now() - startedAt)]),
+    };
+  }
+
+  it('is only for a page that is being captured', () => {
+    const page = makePage();
+    expect(turnsOf(page)).toBeUndefined();
+    const turns = startTurns(page);
+    expect(turnsOf(page)).toBe(turns);
+    expect(turnsOf(makePage())).toBeUndefined();
+    turns.end();
+    expect(turnsOf(page)).toBeUndefined();
+  });
+
+  it('holds a step back while a picture is taken', async () => {
+    const turns = startTurns(makePage());
+    const { note, entries } = makeLog();
+    const picture = turns.picture(async () => {
+      await after(40);
+      note('picture taken');
+      return 'picture';
+    });
+    const step = turns.step(async () => {
+      note('step');
+      return true;
+    });
+    await vi.runAllTimersAsync();
+    await step;
+    expect(await picture).toBe('picture');
+    expect(entries).toEqual([
+      ['picture taken', 40],
+      ['step', 40],
+    ]);
+  });
+
+  it('holds a picture back until the step has reached the screen', async () => {
+    const turns = startTurns(makePage(() => after(17)));
+    const { note, entries } = makeLog();
+    const step = turns.step(async () => {
+      await after(10);
+      note('sent');
+      return true;
+    });
+    const picture = turns.picture(async () => note('picture'));
+    await vi.runAllTimersAsync();
+    await Promise.all([step, picture]);
+    expect(entries).toEqual([
+      ['sent', 10],
+      ['picture', 27],
+    ]);
+  });
+
+  it('does not wait for a step that moved nothing', async () => {
+    const turns = startTurns(makePage(never));
+    const { note, entries } = makeLog();
+    void turns.step(async () => false);
+    void turns.picture(async () => note('picture'));
+    await vi.runAllTimersAsync();
+    expect(entries).toEqual([['picture', 0]]);
+  });
+
+  it('lets a step that waited go before the next picture', async () => {
+    const turns = startTurns(makePage());
+    const { note, entries } = makeLog();
+    const pictures = (async () => {
+      for (const name of ['first picture', 'second picture']) {
+        await turns.picture(async () => {
+          note(name);
+          await after(30);
+        });
+      }
+    })();
+    const step = after(10).then(() =>
+      turns.step(async () => {
+        note('step');
+        return true;
+      }),
+    );
+    await vi.runAllTimersAsync();
+    await Promise.all([pictures, step]);
+    expect(entries).toEqual([
+      ['first picture', 0],
+      ['step', 30],
+      ['second picture', 30],
+    ]);
+  });
+
+  it('waits only so long for a picture that never comes back, and only once', async () => {
+    const turns = startTurns(makePage());
+    const { note, entries } = makeLog();
+    void turns.picture(never);
+    const steps = (async () => {
+      for (const name of ['first step', 'second step']) {
+        await turns.step(async () => {
+          note(name);
+          return true;
+        });
+      }
+    })();
+    await vi.runAllTimersAsync();
+    await steps;
+    expect(entries).toEqual([
+      ['first step', 250],
+      ['second step', 250],
+    ]);
+  });
+
+  it('gives a picture more time where pictures take longer, up to a point', async () => {
+    const turns = startTurns(makePage());
+    const { note, entries } = makeLog();
+    /** Takes a picture with a step waiting for it. */
+    const takeWithStep = async (name: string, picture: () => Promise<void>) => {
+      void turns.picture(() => picture().then(() => note(name)));
+      const step = turns.step(async () => {
+        note('step');
+        return true;
+      });
+      await vi.runAllTimersAsync();
+      await step;
+    };
+    const slow = turns.picture(() => after(400));
+    await vi.runAllTimersAsync();
+    await slow;
+    await takeWithStep('slower picture', () => after(800));
+    await takeWithStep('lost picture', never);
+    expect(entries).toEqual([
+      ['slower picture', 1200],
+      ['step', 1200],
+      ['step', 2700],
+    ]);
+  });
+
+  it('waits only so long for a step to reach the screen', async () => {
+    const turns = startTurns(makePage(never));
+    const { note, entries } = makeLog();
+    const step = turns.step(async () => true).then(() => note('step over'));
+    void turns.picture(async () => note('picture'));
+    await vi.runAllTimersAsync();
+    await step;
+    expect(entries.map(([, at]) => at)).toEqual([100, 100]);
+  });
+
+  describe('a page that moves without taking turns', () => {
+    /** Takes `count` pictures of a page that is somewhere else in the ones `moves` says. */
+    async function shoot(count: number, moves: (picture: number) => boolean): Promise<number[]> {
+      let position = 0;
+      const turns = startTurns(makePage(undefined, () => position));
+      const takes: number[] = [];
+      for (let picture = 0; picture < count; picture++) {
+        let times = 0;
+        await turns.picture(async () => {
+          times += 1;
+          if (times === 1 && moves(picture)) position += 100;
+        });
+        takes.push(times);
+      }
+      return takes;
+    }
+
+    it('has its picture taken again when it was at rest', async () => {
+      expect(await shoot(3, (picture) => picture === 0)).toEqual([2, 1, 1]);
+      expect(await shoot(8, (picture) => picture === 2 || picture === 6)).toEqual([
+        1, 1, 2, 1, 1, 1, 2, 1,
+      ]);
+    });
+
+    it('has it taken once when it keeps moving', async () => {
+      expect(await shoot(6, () => true)).toEqual([2, 1, 1, 1, 1, 1]);
+      expect(await shoot(6, (picture) => picture % 2 === 0)).toEqual([2, 1, 1, 1, 1, 1]);
+    });
+  });
+
+  it('goes on after a picture or a step that failed', async () => {
+    const turns = startTurns(makePage());
+    await expect(turns.picture(() => Promise.reject(new Error('no picture')))).rejects.toThrow(
+      'no picture',
+    );
+    await expect(turns.step(() => Promise.reject(new Error('no step')))).rejects.toThrow('no step');
+    const { note, entries } = makeLog();
+    await turns.picture(async () => note('picture'));
+    expect(entries).toEqual([['picture', 0]]);
+  });
+
+  it('does not mind a page that is being left', async () => {
+    const page = makePage();
+    vi.mocked(page.evaluate).mockRejectedValue(new Error('Execution context was destroyed'));
+    const turns = startTurns(page);
+    await turns.step(async () => true);
+    vi.mocked(page.evaluate)
+      .mockResolvedValueOnce({ x: 0, y: 0 })
+      .mockRejectedValue(new Error('Execution context was destroyed'));
+    await turns.step(async () => true);
+  });
+});

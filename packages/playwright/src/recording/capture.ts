@@ -2,6 +2,7 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sleep } from '@humanjs/core';
 import type { Frame, Page } from 'playwright';
+import { startTurns } from '../internal/turns';
 import { createFramesDir, removeFramesDir, sweepAbandonedFrames } from './frames-dir';
 import { type ImageSize, imageSize } from './image-size';
 import type { RecordingQuality } from './index';
@@ -242,14 +243,20 @@ export async function startCapture(
   // When the shot was due that the next one stands in for, if any are owed.
   let missedAtMs: number | null = null;
 
+  // What HumanJS does to the page from here on takes turns with the shots.
+  const turns = startTurns(page);
+
   /** Takes one shot, and stores it unless the page looks the same. Returns why it could not. */
   const shoot = async (): Promise<{ readonly error: unknown } | null> => {
-    const shotAt = Date.now();
+    let shotAt = Date.now();
     try {
-      const buf = await page.screenshot({
-        type: format,
-        quality: format === 'jpeg' ? quality : undefined,
-        timeout: screenshotWaitMs,
+      const buf = await turns.picture(() => {
+        shotAt = Date.now();
+        return page.screenshot({
+          type: format,
+          quality: format === 'jpeg' ? quality : undefined,
+          timeout: screenshotWaitMs,
+        });
       });
       screenshotWaitMs = Math.max(MIN_SCREENSHOT_WAIT_MS, 4 * (Date.now() - shotAt));
       consecutiveFailures = 0;
@@ -302,15 +309,15 @@ export async function startCapture(
     stopped = true;
   };
 
-  /** One turn of the loop: a shot, and the wait until the next one is due. */
-  const turn = async (): Promise<void> => {
-    const turnStart = Date.now();
+  /** Once around the loop: a shot, and the wait until the next one is due. */
+  const tick = async (): Promise<void> => {
+    const tickStart = Date.now();
     const document = navigations;
     const failure = await shoot();
     // The page going away is terminal — there is nothing left to shoot.
     if (failure !== null && page.isClosed()) stopped = true;
     if (stopped) return;
-    const wait = intervalMs - (Date.now() - turnStart);
+    const wait = intervalMs - (Date.now() - tickStart);
     if (wait > 0) await sleep(wait);
     // Only now, because the shot can fail before the navigation is announced.
     if (failure !== null && navigations === document && !page.isClosed()) {
@@ -332,7 +339,8 @@ export async function startCapture(
 
   const captureLoop = async (): Promise<void> => {
     if (first === null) await sleep(intervalMs);
-    while (!stopped) await turn();
+    while (!stopped) await tick();
+    turns.end();
   };
 
   // Kick off the loop but don't await — it runs until stop()/abort().
