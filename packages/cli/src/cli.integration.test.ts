@@ -67,19 +67,45 @@ async function probe(path: string) {
   };
 }
 
-/** Brightness (0-255) of one spot of a frame, `x` and `y` as fractions. */
-async function brightnessAt(path: string, x: number, y: number): Promise<number> {
+/**
+ * Brightness (0-255) of one spot of a frame, `x` and `y` as fractions. The
+ * frame one second in, unless `second` says otherwise.
+ */
+async function brightnessAt(path: string, x: number, y: number, second = 1): Promise<number> {
   const image = join(dirname(path), 'spot.txt');
   await exec(
     ffmpegStatic as string,
     [
-      ...['-v', 'error', '-y', '-i', path, '-ss', '1', '-frames:v', '1'],
+      ...['-v', 'error', '-y', '-i', path, '-ss', String(second), '-frames:v', '1'],
       ...['-vf', `crop=4:4:iw*${x}:ih*${y},scale=1:1,format=gray`, '-f', 'rawvideo', image],
     ],
     dirname(path),
   );
   return (await readFile(image))[0] ?? Number.NaN;
 }
+
+/** Taller than the window, in its own colors, and as tall as the window at the top. */
+const TALL_PAGE = `<!doctype html><title>tall</title><body style="margin:0;color:#fff">
+<section style="background:#246;height:100vh">Hero</section>
+<section style="background:#062;height:2000px">More</section></body>`;
+
+/** Mostly noise, different on every load, above a line that has a dark theme. */
+const RESTLESS_PAGE = `<!doctype html><title>restless</title><style>
+body { margin: 0; background: #fff }
+@media (prefers-color-scheme: dark) { body { background: #111 } }
+canvas { display: block; width: 100vw; height: 80vh }</style><canvas width="300" height="200"></canvas>
+<script>
+const context = document.querySelector('canvas').getContext('2d');
+const noise = context.createImageData(300, 200);
+crypto.getRandomValues(noise.data.subarray(0, 60000));
+crypto.getRandomValues(noise.data.subarray(60000, 120000));
+crypto.getRandomValues(noise.data.subarray(120000, 180000));
+crypto.getRandomValues(noise.data.subarray(180000));
+for (let i = 3; i < noise.data.length; i += 4) noise.data[i] = 255;
+context.putImageData(noise, 0, 0);
+</script>`;
+
+const PAGES: Readonly<Record<string, string>> = { '/tall': TALL_PAGE, '/restless': RESTLESS_PAGE };
 
 const PAGE = `<!doctype html><title>page</title>
 <body style="margin:0;background:#fff"><main style="padding:120px 20px">
@@ -97,8 +123,11 @@ describe('humanjs', () => {
       if (request.url === '/strict') {
         response.setHeader('Content-Security-Policy', "default-src 'none'; style-src 'none'");
       }
+      // `/status/503` is a page that is broken that way.
+      const status = /^\/status\/(\d+)$/.exec(request.url ?? '')?.[1];
+      if (status !== undefined) response.statusCode = Number(status);
       response.setHeader('Content-Type', 'text/html');
-      response.end(PAGE);
+      response.end(PAGES[request.url ?? ''] ?? PAGE);
     });
     await new Promise<void>((resolve) => server.listen(0, 'localhost', resolve));
     host = `localhost:${(server.address() as AddressInfo).port}`;
@@ -142,6 +171,11 @@ describe('humanjs', () => {
       [['run', 'missing.ts'], /not found/],
       [['replay', 'missing.json'], /not found/],
       [['dance'], /Unknown command/],
+      [['check', 'example.com', '--record', 'a.gif'], /check does not use --record/],
+      [['demo', 'example.com', '--record', '.gif'], /only an extension/],
+      [['demo', 'example.com', '--record', 'tmp'], /not supported/],
+      [['demo', 'example.com', '--record', join(BIN, 'a.gif')], /not a folder/],
+      [['check', 'example.com', '--out', BIN], /Cannot write to the folder/],
     ])('humanjs %j exits 2 and says why', async (args, reason) => {
       const { stderr } = await expectExit(2, ...args);
       expect(stderr).toMatch(reason);
@@ -241,8 +275,102 @@ describe('humanjs', () => {
     });
   });
 
+  it.each([
+    ['run', "export default async () => { console.log('ran') };"],
+    ['replay', '{ "events": [] }'],
+  ])('%s does not record over the file it reads', async (command, content) => {
+    const file = command === 'run' ? 'flow.ts' : 'flow.json';
+    await writeFile(join(cwd, file), content);
+    const { stderr } = await expectExit(2, command, file, '--record', join('.', 'tmp', '..', file));
+    expect(stderr).toContain('would replace the file this command reads');
+    expect(await readFile(join(cwd, file), 'utf8')).toBe(content);
+  });
+
+  describe('a page that answers with an error', () => {
+    it('fails the check, and the report says why', async () => {
+      const { stdout } = await expectExit(1, 'check', `${host}/status/503`);
+      expect(stdout).toContain('The site answered 503');
+    });
+
+    it('is named by demo', async () => {
+      const args = ['demo', `${host}/status/404`, '--speed', 'instant'];
+      expect((await expectExit(0, ...args)).stdout).toContain('The site answered 404');
+      const recorded = await expectExit(0, ...args, '--record', 'flow.json');
+      expect(recorded.stdout).toContain('The site answered 404');
+    });
+
+    it.each([
+      ['without --record', []],
+      ['with --record', ['--record', 'again.json']],
+    ])('fails the replay at the step that opens it, %s', async (_, record) => {
+      const goto = (path: string) => ({
+        type: 'goto',
+        params: { url: `http://${host}${path}` },
+        tMs: 0,
+        durationMs: 1,
+      });
+      const events = [goto('/'), goto('/status/500'), goto('/')];
+      await writeFile(
+        join(cwd, 'flow.json'),
+        JSON.stringify({
+          name: 'flow',
+          personality: 'careful',
+          speed: 'instant',
+          seed: null,
+          durationMs: 3,
+          events,
+        }),
+      );
+      const { stdout } = await expectExit(1, 'replay', 'flow.json', ...record);
+      expect(stdout).toContain('The site answered 500');
+      expect(stdout).toContain('FAIL  step 2 of 3 (goto)');
+      expect(stdout).not.toMatch(/3 {2}goto/);
+    });
+  });
+
+  it('explains a page that does not open in one line', async () => {
+    // Nothing listens on a port that was just given back.
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    const { port } = closed.address() as AddressInfo;
+    await new Promise((resolve) => closed.close(resolve));
+    for (const command of ['demo', 'check']) {
+      const { stderr } = await expectExit(1, command, `127.0.0.1:${port}`);
+      expect(stderr.trim().split('\n')).toEqual([
+        expect.stringContaining('Is the server running?'),
+      ]);
+    }
+  });
+
+  describe('check', () => {
+    /** What it says about one condition. */
+    const verdict = (stdout: string, condition: string): string =>
+      /\n +(.*)/.exec(stdout.slice(stdout.indexOf(`  ${condition}`)))?.[1] ?? '';
+
+    it('sees forced colors on a page that scrolls, without stretching it', async () => {
+      const { stdout } = await expectExit(0, 'check', `${host}/tall`, '--viewport', '800x600');
+      expect(verdict(stdout, 'forced-colors')).toBe('renders differently from baseline');
+      expect(verdict(stdout, 'dark')).toContain('identical to baseline');
+
+      const image = join(cwd, 'humanjs-check', 'forced-colors.png');
+      // The first section is as tall as the window, not as the page.
+      const header = await readFile(image);
+      expect([header.readUInt32BE(16), header.readUInt32BE(20)]).toEqual([800, 2600]);
+      expect(await brightnessAt(image, 0.5, 0.1, 0)).toBeGreaterThan(200);
+      expect(await brightnessAt(image, 0.5, 0.9, 0)).toBeGreaterThan(200);
+    });
+
+    it('answers for the rest of a page that is mostly animation', async () => {
+      const { stdout } = await expectExit(0, 'check', `${host}/restless`);
+      expect(stdout).toContain('left out of the comparison');
+      expect(verdict(stdout, 'dark')).toBe('renders differently from baseline');
+      expect(stdout).not.toContain('identical');
+    });
+  });
+
   describe('over several sizes', () => {
-    const sweep = ['--viewport', '800x600,375x667', '--speed', 'instant'];
+    const sizes = ['--viewport', '800x600,375x667'];
+    const sweep = [...sizes, '--speed', 'instant'];
 
     it('demo writes one recording per size', async () => {
       await expectExit(0, 'demo', host, '--record', 'tour.json', ...sweep);
@@ -254,7 +382,7 @@ describe('humanjs', () => {
     });
 
     it('check keeps the screenshots of every size', async () => {
-      const { stdout } = await expectExit(0, 'check', host, ...sweep);
+      const { stdout } = await expectExit(0, 'check', host, ...sizes);
       const conditions = ['baseline.png', 'dark.png', 'forced-colors.png', 'reduced-motion.png'];
       for (const size of ['800x600', '375x667']) {
         const folder = join('humanjs-check', size);
@@ -264,7 +392,7 @@ describe('humanjs', () => {
     });
 
     it('compare writes one video per size, also without --record', async () => {
-      await expectExit(0, 'compare', host, ...sweep);
+      await expectExit(0, 'compare', host, ...sizes);
       expect((await readdir(cwd)).sort()).toEqual([
         'humanjs-compare-375x667.mp4',
         'humanjs-compare-800x600.mp4',

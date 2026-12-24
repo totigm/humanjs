@@ -26,6 +26,7 @@ import { join } from 'node:path';
 import type { Browser, Page } from 'playwright';
 import type { CliOptions } from '../args';
 import { launchBrowser } from '../browser';
+import { errorPageLine } from '../error-page';
 import type { MediaSettings } from '../media';
 import { openContext } from '../session';
 
@@ -354,9 +355,7 @@ export async function runCheck(url: string, options: CliOptions): Promise<boolea
   }
 
   console.log(`\nchecked ${url} at ${options.viewport.width}×${options.viewport.height}\n`);
-  if (failedWith !== null) {
-    console.log(`The site answered ${failedWith}, so this is its error page.\n`);
-  }
+  if (failedWith !== null) console.log(`${errorPageLine(failedWith)}\n`);
   const movementLine = describeMovement(movement);
   if (movementLine) console.log(`${movementLine}\n`);
   for (const result of results) console.log(describeResult(result, movement));

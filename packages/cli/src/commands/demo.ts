@@ -15,6 +15,7 @@
 import type { Human } from '@humanjs/playwright';
 import type { Page } from 'playwright';
 import type { CliOptions } from '../args';
+import { errorPageLine, watchAnswers } from '../error-page';
 import { runSession } from '../session';
 
 /**
@@ -154,6 +155,8 @@ export interface TourOptions {
 export interface TourResult {
   /** The narrowed selector that was hovered, or `null` if nothing was. */
   readonly hoverTarget: string | null;
+  /** What the site answered, when it was an error page that got the tour. */
+  readonly errorStatus: number | undefined;
 }
 
 export async function tour(
@@ -162,7 +165,9 @@ export async function tour(
   url: string,
   options: TourOptions = {},
 ): Promise<TourResult> {
+  const answers = watchAnswers(page);
   await human.goto(url);
+  const errorStatus = answers.errorStatus();
   if (options.afterLoad) await options.afterLoad(page);
   await human.sleep(600);
 
@@ -191,15 +196,20 @@ export async function tour(
     await human.hover(hoverTarget);
     await human.sleep(700);
   }
-  return { hoverTarget };
+  return { hoverTarget, errorStatus };
 }
 
 export async function runDemo(url: string, options: CliOptions): Promise<void> {
   const { viewport } = options;
-  const startedAt = Date.now();
+  // Opening the browser is not part of the tour, and neither is a download.
+  let seconds = 0;
+  let errorStatus: number | undefined;
   const recorded = await runSession(options, `humanjs demo ${url}`, async (human, page) => {
-    await tour(human, page, url);
+    const startedAt = Date.now();
+    ({ errorStatus } = await tour(human, page, url));
+    seconds = (Date.now() - startedAt) / 1000;
   });
+  if (errorStatus !== undefined) console.log(errorPageLine(errorStatus));
   if (recorded !== null) {
     console.log(`Recorded ${recorded} actions to ${options.record}`);
     return;
@@ -207,6 +217,5 @@ export async function runDemo(url: string, options: CliOptions): Promise<void> {
   // Without this the command prints nothing at all when it is not
   // recording, which reads as "it did not run" — especially in headless,
   // where there was no window to watch either.
-  const seconds = ((Date.now() - startedAt) / 1000).toFixed(1);
-  console.log(`toured ${url} at ${viewport.width}×${viewport.height} in ${seconds}s`);
+  console.log(`toured ${url} at ${viewport.width}×${viewport.height} in ${seconds.toFixed(1)}s`);
 }

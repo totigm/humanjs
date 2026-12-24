@@ -17,10 +17,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { type CliOptions, DEFAULT_PERSONALITY, UsageError } from '../args';
+import { errorPageLine } from '../error-page';
 import { assertRecordFormat, recordNeedsFrames } from '../export';
 import { recordSession } from '../session';
 import { stackVideos } from '../stack';
-import { tour } from './demo';
+import { type TourResult, tour } from './demo';
 
 /** Where the composed file lands when `--record` is not given. */
 export const DEFAULT_OUTPUT = 'humanjs-compare.mp4';
@@ -85,12 +86,10 @@ async function paintLabel(page: Page, css: string): Promise<void> {
  */
 const LANE_ENCODING = { crf: 8, preset: 'ultrafast' } as const;
 
-/** One recorded lane. */
-interface Lane {
+/** One recorded lane, with what its tour found on the page. */
+interface Lane extends TourResult {
   readonly path: string;
   readonly durationMs: number;
-  /** What this lane's tour ended up hovering, for the other lane to match. */
-  readonly hoverTarget: string | null;
 }
 
 async function recordLane(
@@ -102,16 +101,15 @@ async function recordLane(
   /** Omit on the first lane, so it chooses; pass its choice to the second. */
   hoverTarget?: string | null,
 ): Promise<Lane> {
-  let hovered: string | null = null;
+  let found: TourResult = { hoverTarget: null, errorStatus: undefined };
   const recording = await recordSession(
     options,
     { name: label, video: true },
     async (human, page) => {
-      const result = await tour(human, page, url, {
+      found = await tour(human, page, url, {
         afterLoad: (p) => paintLabel(p, laneLabelCss(label, accent)),
         hoverTarget,
       });
-      hovered = result.hoverTarget;
     },
   );
   try {
@@ -119,7 +117,7 @@ async function recordLane(
   } finally {
     await recording.dispose();
   }
-  return { path: outputPath, durationMs: recording.durationMs, hoverTarget: hovered };
+  return { path: outputPath, durationMs: recording.durationMs, ...found };
 }
 
 export async function runCompare(url: string, options: CliOptions): Promise<void> {
@@ -144,6 +142,7 @@ export async function runCompare(url: string, options: CliOptions): Promise<void
       { ...options, speed: 'instant' },
     );
 
+    if (left.errorStatus !== undefined) console.log(errorPageLine(left.errorStatus));
     console.log(`recording the HumanJS lane (${personality})…`);
     const right = await recordLane(
       url,
