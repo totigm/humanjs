@@ -1,20 +1,11 @@
-import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { BrowserContext } from 'playwright';
 import { NAV_INTENT, parseCapturedAction } from './parse';
 import type { CapturedAction } from './types';
 
-let injectedSource: string | null = null;
-
-/** The bundled in-page recorder (dist/injected.js), read once and cached. */
-function loadInjectedScript(): string {
-  if (injectedSource === null) {
-    const dir = dirname(fileURLToPath(import.meta.url));
-    injectedSource = readFileSync(join(dir, 'injected.js'), 'utf8');
-  }
-  return injectedSource;
-}
+/** The in-page recorder, bundled next to the CLI in `dist/`. */
+const RECORDER_PATH = join(dirname(fileURLToPath(import.meta.url)), 'injected.js');
 
 /**
  * A main-frame navigation within this window of the last in-page gesture
@@ -39,6 +30,7 @@ const NAV_AFTER_GESTURE_MS = 2500;
 export async function attachCapture(
   context: BrowserContext,
   onAction: (action: CapturedAction) => void,
+  recorderPath: string = RECORDER_PATH,
 ): Promise<void> {
   // Timestamp of the last in-page gesture (or recorded action). Used to tell a
   // user-driven navigation from one caused by an interaction we already logged.
@@ -52,7 +44,7 @@ export async function attachCapture(
     if (action.type === NAV_INTENT) return;
     onAction(action);
   });
-  await context.addInitScript({ content: loadInjectedScript() });
+  await context.addInitScript({ path: recorderPath });
 
   // Main-frame navigations become `goto` steps. Dedupe consecutive identical
   // URLs (a single navigation can fire more than once) and ignore blanks.

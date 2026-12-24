@@ -1,8 +1,17 @@
 import { useEffect, useRef, useState } from 'react';
-import type { ClientMessage, ReplayStatus, ServerMessage, Step } from '../../src/protocol';
+import type {
+  Activity,
+  ClientMessage,
+  RecordingStatus,
+  ReplayStatus,
+  ServerMessage,
+  Step,
+} from '../../src/protocol';
 
 export interface GeneratorState {
   readonly targetUrl: string;
+  readonly recording: RecordingStatus;
+  readonly activity: Activity | null;
   readonly steps: readonly Step[];
   readonly personality: string;
   readonly personalities: readonly string[];
@@ -54,8 +63,9 @@ export function useGenerator(): Generator {
   const socketRef = useRef<WebSocket | null>(null);
 
   useEffect(() => {
-    const scheme = location.protocol === 'https:' ? 'wss://' : 'ws://';
-    const socket = new WebSocket(scheme + location.host);
+    // The CLI puts this run's token in the fragment of the link it opens.
+    const token = location.hash.slice(1);
+    const socket = new WebSocket(`ws://${location.host}/?token=${token}`);
     socketRef.current = socket;
     socket.onopen = () => setConnected(true);
     socket.onclose = () => setConnected(false);
@@ -69,6 +79,8 @@ export function useGenerator(): Generator {
       if (message.type === 'state') {
         setState({
           targetUrl: message.targetUrl,
+          recording: message.recording,
+          activity: message.activity,
           steps: message.steps,
           personality: message.personality,
           personalities: message.personalities,

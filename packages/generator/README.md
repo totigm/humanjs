@@ -21,11 +21,13 @@ It launches a real Chromium window and a local dashboard. You click through your
 
 ## How it works
 
-1. `npx @humanjs/generator <url>` opens a real Chromium window at your URL and a local dashboard (loopback only) in your browser.
+1. `npx @humanjs/generator <url>` opens a real Chromium window at your URL and a local dashboard in your browser. The dashboard opens with the link printed in the terminal, which is different on every run.
 2. Interact with the site in the Chromium window — clicks, typing, scrolling, drag, navigation. Each action streams into the dashboard as a step, captured with a robust, role-first selector.
 3. Curate the timeline in the editor (below), pick a personality, and watch the generated test update live.
 4. Hit **Run** to replay the recording in a fresh window and see each step go green or red — verify it passes before you ship it.
 5. Hit **Export** to write a `.spec.ts` (a `@humanjs/playwright/test` spec) or a standalone `.ts` script to your working directory — or an **`.mp4` / `.gif`** of the clean replayed flow for a demo or tutorial.
+
+Closing the Chromium window ends the recording, not the session: you can still edit, run and export from the dashboard. Press Ctrl+C in the terminal when you are done. Nothing is saved until you export.
 
 ## The editor
 
@@ -72,7 +74,8 @@ Export as `.spec.ts` / `.test.ts` for the spec above, or `.ts` for a standalone 
 ## Honest limits
 
 - Records in a real browser (no iframe), so it works on sites that block framing — but it does not, and will not, defeat bot detection, fingerprinting, or captchas.
-- The local dashboard binds to `127.0.0.1` only.
+- The local dashboard binds to `127.0.0.1` only, and its data goes only to a page opened with the link of that run. Anyone with that link and access to your machine can see what you recorded, so treat it like the recording.
+- A recording holds up to 2,000 steps, and 10 million characters in all. The terminal and the dashboard say when it is full.
 - Password fields are masked, also after a "show password" toggle, and so are fields the page declares as a one-time code or a card number (`autocomplete`). A page can show a password in a way that says nothing of the sort, such as a different field somewhere else, so look through the steps of a login before you share them. Use the secret-field toggle to wire masked fields, or anything else, to environment variables.
 
 See [`ROADMAP.md`](./ROADMAP.md) for what's next (inserting and re-recording steps mid-timeline).

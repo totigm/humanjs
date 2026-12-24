@@ -1,8 +1,16 @@
 import { Reorder, useDragControls } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
-import type { AssertKind, ClientMessage, ReplayStatus, Step } from '../../src/protocol';
+import {
+  type AssertKind,
+  type ClientMessage,
+  MAX_TEXT,
+  MAX_VALUE,
+  type ReplayStatus,
+  type Step,
+} from '../../src/protocol';
 import { type Generator, type ReplayResultState, type ReplayStepState, useGenerator } from './api';
 import { CodePreview } from './components/CodePreview';
+import { RecordingNote } from './components/RecordingNote';
 import { Select } from './components/Select';
 
 const ASSERT_KINDS: AssertKind[] = ['visible', 'text', 'url'];
@@ -66,6 +74,7 @@ function AssertForm({ afterId, send }: { afterId: string; send: Generator['send'
       {kind !== 'url' && (
         <input
           aria-label="assertion target"
+          maxLength={MAX_TEXT}
           placeholder="selector"
           value={target}
           onChange={(e) => setTarget(e.target.value)}
@@ -74,6 +83,7 @@ function AssertForm({ afterId, send }: { afterId: string; send: Generator['send'
       {kind !== 'visible' && (
         <input
           aria-label="assertion value"
+          maxLength={MAX_VALUE}
           placeholder={kind === 'url' ? 'url' : 'expected text'}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -172,6 +182,7 @@ function StepRow({
           <input
             aria-label="value"
             className="value"
+            maxLength={MAX_VALUE}
             defaultValue={step.inputValue ?? ''}
             placeholder={step.inputValue === undefined ? '(masked)' : ''}
             onBlur={(e) => {
@@ -201,6 +212,7 @@ function StepRow({
               <input
                 aria-label="env var name"
                 className="env"
+                maxLength={MAX_TEXT}
                 defaultValue={secret}
                 onBlur={(e) =>
                   send({ type: 'update', id: step.id, patch: { secret: e.target.value || null } })
@@ -213,6 +225,7 @@ function StepRow({
         <input
           aria-label="label"
           className="label"
+          maxLength={MAX_TEXT}
           placeholder="label…"
           defaultValue={label}
           onBlur={(e) => send({ type: 'update', id: step.id, patch: { label: e.target.value } })}
@@ -254,8 +267,8 @@ export function App() {
   const stepCount = state?.steps.length ?? 0;
 
   // Mirror the server's step order locally so framer-motion can animate
-  // reordering. Don't clobber the local order mid-drag (the server echoes our
-  // own reorder back, which would otherwise interrupt the animation).
+  // reordering. Don't clobber the local order mid-drag: an action captured
+  // meanwhile would interrupt it. The reply to our `reorder` brings it in.
   useEffect(() => {
     if (state && !dragging.current) setOrder([...state.steps]);
   }, [state]);
@@ -278,10 +291,17 @@ export function App() {
         <h1>
           <span className="accent">HumanJS</span> Generator
         </h1>
-        <p className="muted">{connected ? 'Waiting for the session…' : 'Connecting…'}</p>
+        <p className="muted">
+          {connected
+            ? 'Waiting for the session…'
+            : 'Not connected. Open this dashboard with the link the generator printed in your terminal.'}
+        </p>
       </main>
     );
   }
+
+  const running = replay.running || state.activity === 'replay';
+  const canStart = order.length > 0 && !running && state.activity === null;
 
   return (
     <div className="layout">
@@ -298,6 +318,7 @@ export function App() {
             <span className="accent">HumanJS</span> Generator
           </h1>
           <p className="muted target">Recording: {state.targetUrl}</p>
+          <RecordingNote status={connected ? state.recording : 'ended'} />
           <div className="controls">
             <div className="field">
               <span>Personality</span>
@@ -308,7 +329,7 @@ export function App() {
                 onChange={(v) => send({ type: 'setPersonality', personality: v })}
               />
             </div>
-            {replay.running ? (
+            {running ? (
               <button
                 type="button"
                 className="run running"
@@ -320,7 +341,7 @@ export function App() {
               <button
                 type="button"
                 className="run"
-                disabled={order.length === 0}
+                disabled={!canStart}
                 onClick={() => send({ type: 'replay' })}
               >
                 ▶ Run
@@ -334,19 +355,22 @@ export function App() {
             </button>
             <button
               type="button"
-              disabled={order.length === 0 || replay.running}
+              disabled={!canStart}
               onClick={() => send({ type: 'export', format: 'mp4' })}
             >
               Export .mp4
             </button>
             <button
               type="button"
-              disabled={order.length === 0 || replay.running}
+              disabled={!canStart}
               onClick={() => send({ type: 'export', format: 'gif' })}
             >
               Export .gif
             </button>
           </div>
+          {state.activity === 'export' && (
+            <p className="muted">Exporting the video. You can run the steps when it is done.</p>
+          )}
           {replay.result && (
             <ReplayBanner
               result={replay.result}
@@ -376,15 +400,7 @@ export function App() {
             No steps yet — interact with the Chromium window. Drag the handle to reorder.
           </p>
         ) : (
-          <Reorder.Group
-            axis="y"
-            values={order}
-            onReorder={(next) => {
-              setOrder(next);
-              send({ type: 'reorder', ids: next.map((s) => s.id) });
-            }}
-            className="steps"
-          >
+          <Reorder.Group axis="y" values={order} onReorder={setOrder} className="steps">
             {order.map((step) => (
               <StepRow
                 key={step.id}
@@ -396,6 +412,7 @@ export function App() {
                 }}
                 onDragEnd={() => {
                   dragging.current = false;
+                  send({ type: 'reorder', ids: order.map((s) => s.id) });
                 }}
               />
             ))}

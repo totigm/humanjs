@@ -51,6 +51,7 @@ describe('parseCapturedAction', () => {
       { type: 'type', params: { target: '#a' }, inputValue: { length: 1 } },
       { type: 'type', params: { target: '#a' }, inputValue: 'x'.repeat(100_001) },
       { type: 'selectOption', params: { target: '#a', values: Array(1_000).fill('x') } },
+      { type: 'selectOption', params: { target: '#a', values: ['x'.repeat(5_000)] } },
     ]) {
       expect(parseCapturedAction(payload)).toBeNull();
     }
