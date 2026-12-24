@@ -26,6 +26,7 @@ function makePage(behaviour: {
     on: events.on.bind(events),
     off: events.off.bind(events),
     mainFrame: () => mainFrame,
+    viewportSize: () => ({ width: 800, height: 600 }),
     screenshot: () => {
       const n = call++;
       return behaviour.screenshot(n);

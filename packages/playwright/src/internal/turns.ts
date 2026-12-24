@@ -60,8 +60,14 @@ export function turnsOf(page: Page): Turns | undefined {
   return captured.get(page);
 }
 
-/** Has what HumanJS does to `page` take turns with the pictures, until `end()`. */
-export function startTurns(page: Page): Turns & { end(): void } {
+/**
+ * Has what HumanJS does to `page` take turns with the pictures, until `end()`.
+ *
+ * `areNeeded` says whether a step can spoil the pictures of the moment. While it
+ * cannot, a step runs at once: the pictures still slow it down, but there is
+ * nothing to wait for.
+ */
+export function startTurns(page: Page, areNeeded = () => true): Turns & { end(): void } {
   let last: Promise<void> = Promise.resolve();
   let pictureMs = 0;
   let stillPictures = AT_REST_AFTER;
@@ -94,6 +100,10 @@ export function startTurns(page: Page): Turns & { end(): void } {
       }
     },
     async step(move: () => Promise<boolean>): Promise<void> {
+      if (!areNeeded()) {
+        await move();
+        return;
+      }
       const finish = await takeTurn();
       try {
         // Asked for along with the step, and answered before it can arrive.

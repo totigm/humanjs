@@ -45,6 +45,25 @@ describe('taking turns', () => {
     expect(turnsOf(page)).toBeUndefined();
   });
 
+  it('has a step wait only while it could spoil the picture', async () => {
+    const page = makePage(() => after(17));
+    let areNeeded = false;
+    const turns = startTurns(page, () => areNeeded);
+    const { note, entries } = makeLog();
+    const step = () => turns.step(async () => true);
+    void turns.picture(() => after(40));
+
+    await Promise.all([step().then(() => note('step')), vi.advanceTimersByTimeAsync(0)]);
+    expect(page.evaluate).toHaveBeenCalledTimes(1);
+    areNeeded = true;
+    await Promise.all([step().then(() => note('step in turn')), vi.advanceTimersByTimeAsync(100)]);
+
+    expect(entries).toEqual([
+      ['step', 0],
+      ['step in turn', 57],
+    ]);
+  });
+
   it('holds a step back while a picture is taken', async () => {
     const turns = startTurns(makePage());
     const { note, entries } = makeLog();
