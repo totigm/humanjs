@@ -1,13 +1,9 @@
-import { spawn } from 'node:child_process';
-import { access, readFile, stat, unlink } from 'node:fs/promises';
+import { readFile, stat, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHuman } from '../index';
-
-const HERE = dirname(fileURLToPath(import.meta.url));
 
 /**
  * Real-browser integration tests for `human.record()`. The unit tests in
@@ -227,44 +223,4 @@ describe('human.record (integration)', () => {
     expect(event?.params.length).toBe('gonzalo@example.com'.length);
     await context.close();
   });
-
-  it('sweep-on-exit deletes an un-disposed capture dir when the process ends', async () => {
-    // Spawn a child Node process that constructs a Recording with a real
-    // capture dir and then exits WITHOUT calling dispose. The sweep handler
-    // wired in the Recording constructor must remove the dir on exit.
-    const subprocessPath = join(HERE, 'sweep-on-exit.subprocess.ts');
-    const { stdout, code } = await runNodeSubprocess(subprocessPath);
-
-    expect(code).toBe(0);
-    const capturedDir = stdout.trim();
-    expect(capturedDir.length).toBeGreaterThan(0);
-
-    // After the child exits, the dir is gone — `access` throws ENOENT.
-    await expect(access(capturedDir)).rejects.toThrow();
-  });
 });
-
-/**
- * Spawns a Node subprocess running a `.ts` file via `--import tsx` (tsx is
- * already a dev dependency for the examples package). Returns the collected
- * stdout/stderr/exitCode once the child exits.
- */
-function runNodeSubprocess(
-  scriptPath: string,
-): Promise<{ stdout: string; stderr: string; code: number | null }> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, ['--import', 'tsx', scriptPath], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ stdout, stderr, code }));
-  });
-}

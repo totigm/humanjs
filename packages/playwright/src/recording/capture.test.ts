@@ -1,4 +1,5 @@
-import { writeFile } from 'node:fs/promises';
+import { EventEmitter } from 'node:events';
+import { readFile, writeFile } from 'node:fs/promises';
 import type { Page } from 'playwright';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { describeDroppedFrames, startCapture } from './capture';
@@ -17,19 +18,26 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 function makePage(behaviour: {
   screenshot: (call: number) => Promise<Buffer>;
   isClosed?: () => boolean;
-}): { page: Page; calls: () => number } {
+}): { page: Page; calls: () => number; navigate: () => void } {
   let call = 0;
+  const events = new EventEmitter();
+  const mainFrame = {};
   const page = {
+    on: events.on.bind(events),
+    off: events.off.bind(events),
+    mainFrame: () => mainFrame,
     screenshot: () => {
       const n = call++;
       return behaviour.screenshot(n);
     },
     isClosed: behaviour.isClosed ?? ((): boolean => false),
   } as unknown as Page;
-  return { page, calls: () => call };
+  return { page, calls: () => call, navigate: () => events.emit('framenavigated', mainFrame) };
 }
 
-const frame = (): Promise<Buffer> => Promise.resolve(Buffer.from('x'));
+/** A picture nobody has seen before, as every shot of a moving page is. */
+let pictures = 0;
+const frame = (): Promise<Buffer> => Promise.resolve(Buffer.from(`picture ${pictures++}`));
 const boom = (): Promise<Buffer> => Promise.reject(new Error('Unable to capture screenshot'));
 
 /** Waits for real time to pass so the capture loop can tick. */
@@ -63,6 +71,52 @@ describe('startCapture failure handling', () => {
     const result = await session.stop();
 
     expect(result.frames.length).toBeGreaterThan(1);
+  });
+
+  it('gives up on a screenshot that never comes back, and takes the next one', async () => {
+    // What Chromium does to a shot that a navigation overtakes. Playwright
+    // would wait 30 seconds for it, with every other shot queued behind.
+    const waited: number[] = [];
+    const { page } = makePage({ screenshot: () => frame() });
+    Object.assign(page, {
+      screenshot: ({ timeout }: { timeout: number }) => {
+        waited.push(timeout);
+        if (waited.length > 3) return frame();
+        return new Promise((_, reject) => {
+          const late = new Error(`Timeout ${timeout}ms exceeded.`);
+          late.name = 'TimeoutError';
+          // A thousandth of the real wait: what matters is what was asked for.
+          setTimeout(reject, timeout / 1000, late);
+        });
+      },
+    });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(waited.length).toBeGreaterThan(5));
+    const result = await session.stop();
+
+    // Time for a browser that is only starting. After that, longer after each
+    // miss, in case the page is slow and not stuck, and back to the short wait
+    // once screenshots arrive on time.
+    expect(waited.slice(0, 6)).toEqual([5000, 1000, 2000, 4000, 500, 500]);
+    expect(result.droppedFrames).toBe(3);
+    expect(result.frames.length).toBeGreaterThan(1);
+  });
+
+  it('does not take a slow start for a slow page', async () => {
+    const waited: number[] = [];
+    const { page } = makePage({ screenshot: () => frame() });
+    Object.assign(page, {
+      screenshot: async ({ timeout }: { timeout: number }) => {
+        waited.push(timeout);
+        if (waited.length === 1) await tick(600);
+        return frame();
+      },
+    });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(waited.length).toBeGreaterThan(2));
+    await session.stop();
+
+    expect(waited.slice(0, 3)).toEqual([5000, 2000, 500]);
   });
 
   it('says nothing at all when no frame was lost', async () => {
@@ -213,6 +267,193 @@ describe('startCapture failure handling', () => {
         .mocked(console.warn)
         .mock.calls.some(([msg]) => String(msg).includes('consecutive screenshot failures')),
     ).toBe(false);
+  });
+});
+
+describe('startCapture around a navigation, and at both ends', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
+  const picturesOf = ({ frames }: { frames: readonly { path: string }[] }) =>
+    Promise.all(frames.map(({ path }) => readFile(path, 'utf8')));
+
+  it('has a picture before anything can happen to the page', async () => {
+    let taken = 0;
+    const { page } = makePage({
+      screenshot: async () => {
+        await tick(50);
+        taken += 1;
+        return frame();
+      },
+    });
+    const session = await startCapture(page, { fps: 1 });
+    expect(taken).toBe(1);
+    const result = await session.stop();
+    expect(result.frames[0]?.tMs).toBe(0);
+    await result.cleanup();
+  });
+
+  it.each(['before', 'after'])(
+    'a shot that a navigation overtakes is not a lost frame, told %s it fails',
+    async (when) => {
+      const { page, navigate } = makePage({
+        screenshot: async (n) => {
+          if (n !== 1) return frame();
+          if (when === 'before') navigate();
+          else setTimeout(navigate, 2);
+          return boom();
+        },
+      });
+      const session = await startCapture(page, { fps: 40 });
+      await tick(200);
+      const result = await session.stop();
+
+      expect(result.droppedFrames).toBe(0);
+      expect(console.warn).not.toHaveBeenCalled();
+      await result.cleanup();
+    },
+  );
+
+  it('still reports a real failure on a page that navigated', async () => {
+    const { page, calls, navigate } = makePage({
+      screenshot: async (n) => {
+        if (n === 1) navigate();
+        return n === 1 || n === 4 ? boom() : frame();
+      },
+    });
+    const session = await startCapture(page, { fps: 40 });
+    await vi.waitFor(() => expect(calls()).toBeGreaterThan(6));
+    const result = await session.stop();
+
+    expect(result.droppedFrames).toBe(1);
+    expect(warnings()).toHaveLength(1);
+    await result.cleanup();
+  });
+
+  it('keeps the shot that was in flight when it was told to stop', async () => {
+    const { page, calls } = makePage({
+      screenshot: async (n) => {
+        if (n > 0) await tick(80);
+        return Buffer.from(n === 0 ? 'start' : 'end');
+      },
+    });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(calls()).toBe(2));
+    const result = await session.stop();
+
+    expect(await picturesOf(result)).toEqual(['start', 'end']);
+    expect(result.droppedFrames).toBe(0);
+    await result.cleanup();
+  });
+
+  it('takes the last picture again when the one in flight never came back', async () => {
+    // A `goto` and a click at `speed: 'instant'` are over before a stuck shot is.
+    let giveUp = (): void => undefined;
+    const { page, calls, navigate } = makePage({
+      screenshot: async (n) => {
+        if (n === 0) return Buffer.from('blank');
+        if (n > 1) return Buffer.from('the page');
+        navigate();
+        await new Promise<void>((resolve) => {
+          giveUp = resolve;
+        });
+        return boom();
+      },
+    });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(calls()).toBe(2));
+    await tick(30);
+    const stopping = session.stop();
+    giveUp();
+    const result = await stopping;
+
+    expect(await picturesOf(result)).toEqual(['blank', 'the page']);
+    // On screen since the shot that failed, not for the last instant only.
+    expect(result.stoppedAtMs - result.startedAtMs - (result.frames[1]?.tMs ?? 0)).toBeGreaterThan(
+      20,
+    );
+    expect(result.droppedFrames).toBe(0);
+    await result.cleanup();
+  });
+});
+
+describe('startCapture storage', () => {
+  beforeEach(() => {
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+  });
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.mocked(writeFile).mockClear();
+  });
+
+  it('stores a page that stands still once, and each change after that', async () => {
+    let picture = 'before';
+    const { page, calls } = makePage({
+      screenshot: () => Promise.resolve(Buffer.from(picture)),
+    });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(calls()).toBeGreaterThan(5));
+    picture = 'after';
+    const seen = calls();
+    await vi.waitFor(() => expect(calls()).toBeGreaterThan(seen + 5));
+    const result = await session.stop();
+
+    expect(await Promise.all(result.frames.map(({ path }) => readFile(path, 'utf8')))).toEqual([
+      'before',
+      'after',
+    ]);
+    // The gap between the two is what says how long the first one lasted.
+    expect(result.frames[1]?.tMs).toBeGreaterThan(result.frames[0]?.tMs ?? 0);
+    await result.cleanup();
+  });
+
+  it('keeps a repeated picture when the first copy never reached the disk', async () => {
+    vi.mocked(writeFile).mockRejectedValueOnce(new Error('EIO'));
+    const { page, calls } = makePage({ screenshot: () => Promise.resolve(Buffer.from('same')) });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(calls()).toBeGreaterThan(5));
+    const result = await session.stop();
+
+    expect(result.droppedFrames).toBe(1);
+    expect(result.frames).toHaveLength(1);
+    await result.cleanup();
+  });
+
+  it('waits for the disk instead of piling frames up in memory', async () => {
+    let release = (): void => {};
+    const diskIsBack = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const actual = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises');
+    let asked = 0;
+    vi.mocked(writeFile).mockImplementation(async (...args) => {
+      asked += 1;
+      await diskIsBack;
+      return actual.writeFile(...args);
+    });
+
+    const { page, calls } = makePage({ screenshot: () => frame() });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(asked).toBe(4));
+    await tick(200);
+    // Four on their way to disk and one in hand; at 60 fps an unbounded loop
+    // would be past a dozen by now.
+    expect(asked).toBe(4);
+    expect(calls()).toBeLessThanOrEqual(5);
+
+    release();
+    await vi.waitFor(() => expect(asked).toBeGreaterThan(8));
+    const result = await session.stop();
+    // Slow is not lost.
+    expect(result.droppedFrames).toBe(0);
+    expect(result.frames.length).toBe(asked);
+    await result.cleanup();
   });
 });
 

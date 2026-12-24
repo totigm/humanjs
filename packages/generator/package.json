@@ -54,6 +54,7 @@
   },
   "dependencies": {
     "@humanjs/playwright": "workspace:*",
+    "ffmpeg-static": "^5.2.0",
     "playwright": "^1.65.0",
     "ws": "^8.22.2"
   },

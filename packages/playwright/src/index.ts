@@ -132,14 +132,18 @@ export {
   generatePlaywrightTest,
   type PlaywrightTestOptions,
   Recording,
+  type RecordingFormat,
   type RecordingQuality,
   type RecordReplayOptions,
   type ReplayOptions,
   type ReplayResult,
   type ReplayStepResult,
   type ReplayStepUpdate,
+  recordingNeedsFrames,
   recordReplay,
   replayTimeline,
+  resolveFfmpeg,
+  resolveRecordingFormat,
   type Timeline,
   type TimelineEvent,
   type ToGifOptions,
@@ -756,6 +760,12 @@ export interface HumanRecordOptions {
    */
   readonly name?: string;
   /**
+   * The address to open first. It is the first step of the timeline, so a
+   * replay and the exported code start where this does, and the video starts
+   * with the page already there. A `goto` in the callback shows it loading.
+   */
+  readonly url?: string;
+  /**
    * Whether to capture frames for video output. Defaults to `true`.
    * Set to `false` for timeline-only recordings (no capture loop, no
    * temp files, no encoding overhead — `toTimeline()` still works).
@@ -763,8 +773,8 @@ export interface HumanRecordOptions {
   readonly video?: boolean;
   /**
    * Capture quality preset. Controls per-frame JPEG quality (or PNG for
-   * lossless) AND the ffmpeg encode settings used by `toVideo()`.
-   * Defaults to `'high'`. Ignored when `video: false`.
+   * lossless) AND the ffmpeg encode settings `toVideo()` uses unless it is
+   * given its own. Defaults to `'high'`. Ignored when `video: false`.
    */
   readonly quality?: RecordingQuality;
   /**
@@ -1276,18 +1286,26 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       const captureEnabled = recordOptions.video !== false;
       const captureQuality = recordOptions.quality ?? 'high';
 
+      const { url } = recordOptions;
+      if (url !== undefined) {
+        await performAction({ type: 'goto', params: { url } }, async () => {
+          await page.goto(url);
+        });
+      }
+
       // Start frame capture before any action runs so the first action's
       // motion is in the recording.
       let captureSession: Awaited<ReturnType<typeof startCapture>> | null = null;
       if (captureEnabled) {
         const { format, quality, fps } = getCaptureSettingsForQuality(captureQuality);
-        captureSession = await startCapture(page, { format, quality, fps });
+        captureSession = await startCapture(page, { format, quality, fps, preset: captureQuality });
       }
 
       // Arm the timeline buffer. `performAction` pushes a TimelineEvent for
       // every child action while this is non-null; the wrapper `record` action
       // is filtered out there.
-      const events: TimelineEvent[] = [];
+      const events: TimelineEvent[] =
+        url === undefined ? [] : [{ type: 'goto', params: { url }, tMs: 0, durationMs: 0 }];
       const windowStartMs = Date.now();
       activeRecordingEvents = events;
       activeRecordingStartMs = windowStartMs;

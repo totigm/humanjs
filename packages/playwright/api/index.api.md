@@ -39,6 +39,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `PlaywrightTestOptions`
 - `PluginContext from '@humanjs/core'`
 - `Point from '@humanjs/core'`
+- `Pointer from '@humanjs/core'`
 - `PresetName from '@humanjs/core'`
 - `PressResult`
 - `ReadKind from '@humanjs/core'`
@@ -48,6 +49,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `ReadingProfile from '@humanjs/core'`
 - `RecordReplayOptions`
 - `Recording`
+- `RecordingFormat`
 - `RecordingQuality`
 - `ReplayOptions`
 - `ReplayResult`
@@ -62,6 +64,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `SelectOptionValues`
 - `SelectTextOptions`
 - `Speed`
+- `TargetShift from '@humanjs/core'`
 - `Timeline`
 - `TimelineEvent`
 - `ToGifOptions`
@@ -78,6 +81,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `countWords from '@humanjs/core'`
 - `createHuman`
 - `createRng from '@humanjs/core'`
+- `describeTargetShifts`
 - `distracted from '@humanjs/core'`
 - `fast from '@humanjs/core'`
 - `firefox from 'playwright'`
@@ -89,9 +93,13 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `planTypeKeystrokes from '@humanjs/core'`
 - `precise from '@humanjs/core'`
 - `recordReplay`
+- `recordingNeedsFrames`
 - `replayTimeline`
+- `resolveFfmpeg`
 - `resolvePersonality from '@humanjs/core'`
+- `resolveRecordingFormat`
 - `sleep from '@humanjs/core'`
+- `targetShiftReporter`
 - `webkit from 'playwright'`
 
 ## Declarations
@@ -100,7 +108,7 @@ Includes types that are not exported themselves and that an export mentions.
 
 ```ts
 import { BrowserContext, Locator, Page } from 'playwright';
-import { HumanPlugin, Personality, PersonalityConfig, Point, ReadKind } from '@humanjs/core';
+import { HumanPlugin, Personality, PersonalityConfig, Point, Pointer, ReadKind, TargetShift } from '@humanjs/core';
 
 interface CaptureResult {
     readonly dir: string;
@@ -109,12 +117,15 @@ interface CaptureResult {
     readonly stoppedAtMs: number;
     readonly format: 'jpeg' | 'png';
     readonly fps: number;
+    readonly preset?: RecordingQuality;
+    readonly droppedFrames: number;
     cleanup(): Promise<void>;
 }
 
 interface CapturedFrame {
     readonly path: string;
     readonly tMs: number;
+    readonly size?: ImageSize;
 }
 
 interface CreateHumanOptions {
@@ -123,6 +134,7 @@ interface CreateHumanOptions {
     readonly speed?: Speed;
     readonly plugins?: readonly HumanPlugin[];
     readonly cursor?: boolean | InstallMouseHelperOptions;
+    readonly pointer?: 'auto' | Pointer;
     readonly initialMousePosition?: Point;
 }
 
@@ -133,6 +145,7 @@ type FfmpegTune = 'animation' | 'fastdecode' | 'film' | 'grain' | 'stillimage' |
 interface Human {
     readonly personality: Personality;
     readonly speed: Speed;
+    readonly pointer: Pointer;
     goto(url: string): Promise<void>;
     click(target: MouseTarget): Promise<void>;
     rightClick(target: MouseTarget): Promise<void>;
@@ -175,9 +188,15 @@ interface Human {
 
 interface HumanRecordOptions {
     readonly name?: string;
+    readonly url?: string;
     readonly video?: boolean;
     readonly quality?: RecordingQuality;
     readonly captureInputs?: boolean;
+}
+
+interface ImageSize {
+    readonly width: number;
+    readonly height: number;
 }
 
 interface InstallMouseHelperOptions {
@@ -185,6 +204,7 @@ interface InstallMouseHelperOptions {
     readonly size?: number;
     readonly showClicks?: boolean;
     readonly haloOpacity?: number;
+    readonly pointer?: 'auto' | 'mouse' | 'touch';
 }
 
 type KeyModifier = 'Mod' | 'CmdOrCtrl' | 'CommandOrControl' | 'Cmd' | 'Command' | 'Meta' | 'Win' | 'Super' | 'Ctrl' | 'Control' | 'Alt' | 'Option' | 'Opt' | 'Shift';
@@ -236,6 +256,7 @@ declare class Recording {
     get durationMs(): number;
     get hasVideo(): boolean;
     get timeline(): Timeline;
+    save(outputPath: string): Promise<string>;
     toVideo(outputPath: string, options?: ToVideoOptions): Promise<string>;
     toGif(outputPath: string, options?: ToGifOptions): Promise<string>;
     toTimeline(outputPath: string): Promise<string>;
@@ -245,6 +266,8 @@ declare class Recording {
     [Symbol.asyncDispose](): Promise<void>;
 }
 
+type RecordingFormat = 'gif' | 'humanjs' | 'playwright' | 'timeline' | 'video';
+
 type RecordingQuality = 'fast' | 'high' | 'lossless' | 'standard';
 
 interface RecordingTimelineSource {
@@ -252,6 +275,7 @@ interface RecordingTimelineSource {
     readonly personality: string;
     readonly seed: string | null;
     readonly speed: string;
+    readonly pointer?: Pointer;
     readonly events: readonly TimelineEvent[];
 }
 
@@ -320,6 +344,7 @@ interface Timeline {
     readonly personality: string;
     readonly seed: string | null;
     readonly speed: string;
+    readonly pointer?: Pointer;
     readonly durationMs: number;
     readonly events: readonly TimelineEvent[];
 }
@@ -331,6 +356,7 @@ interface TimelineEvent {
     readonly durationMs: number;
     readonly error?: string;
     readonly inputValue?: string;
+    readonly targetShifts?: readonly TargetShift[];
 }
 
 interface ToGifOptions {
@@ -349,6 +375,8 @@ type UploadFiles = Parameters<Locator['setInputFiles']>[0];
 
 declare function createHuman(page: Page, options?: CreateHumanOptions): Promise<Human>;
 
+declare function describeTargetShifts(shifts: readonly TargetShift[]): string;
+
 declare function generateHumanJS(timeline: Timeline): string;
 
 declare function generatePlaywrightTest(timeline: Timeline, options?: PlaywrightTestOptions): string;
@@ -357,5 +385,13 @@ declare function installMouseHelper(target: BrowserContext | Page, options?: Ins
 
 declare function recordReplay(page: Page, timeline: Timeline | readonly TimelineEvent[], options?: RecordReplayOptions): Promise<Recording>;
 
+declare function recordingNeedsFrames(format: RecordingFormat): boolean;
+
 declare function replayTimeline(page: Page, timeline: Timeline | readonly TimelineEvent[], options?: ReplayOptions): Promise<ReplayResult>;
+
+declare function resolveFfmpeg(): Promise<string>;
+
+declare function resolveRecordingFormat(path: string): RecordingFormat;
+
+declare function targetShiftReporter(report: (message: string) => void): HumanPlugin;
 ```

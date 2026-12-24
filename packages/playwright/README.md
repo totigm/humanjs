@@ -17,6 +17,8 @@ Humanize Playwright sessions for AI agents, QA tests, and demos. Drop-in adapter
 pnpm add @humanjs/playwright playwright
 ```
 
+That is all it takes to drive a browser. [Exporting a recording](#recording) as video or GIF also needs ffmpeg, which is not installed for you: see [Getting ffmpeg](#getting-ffmpeg).
+
 `playwright` is a peer dependency — bring your own version.
 
 ## Quick start
@@ -491,8 +493,11 @@ await browser.close();
 
 `human.record(cb)` polls `page.screenshot()` at the target FPS, writes each frame to a temp directory, then assembles them via ffmpeg when you call an exporter:
 
-- `rec.toVideo(path)` — `.mp4` (H.264 / yuv420p) or `.webm` (VP9)
+- `rec.save(path)` — picks the exporter from the extension: `.mp4` `.webm` `.gif` `.json` `.spec.ts` / `.test.ts` `.ts`. Anything else is refused before any work is done.
+- `rec.toVideo(path)` — `.mp4` (H.264 / yuv420p) or `.webm` (VP9). H.264 needs even sides, so an `.mp4` of an odd viewport (375×667, say) loses its last column or row of pixels. If the page changes size while you record, the video has room for the largest, and shows each at its own scale.
 - `rec.toGif(path, { fps?, width? })` — palette-optimized animated GIF (`palettegen` + `paletteuse`, Bayer dither). Defaults to 15 fps, source viewport size.
+
+A recording that should begin on a page takes it as an option: `human.record({ url: 'https://example.com' }, fn)`. The video starts once the page has loaded, and opening it is the first step of the timeline and of exported code. A `human.goto()` inside the callback works too, and shows the page loading.
 
 Both exporters are **repeatable and interleavable** — they read the captured frames, they don't consume them. Want an mp4 for the landing page *and* a GIF for the README from the same recording? Just call both:
 
@@ -511,7 +516,7 @@ humanjs capture: dropped 2 of 412 frames (page.screenshot: Protocol error (Page.
 
 Set `HUMANJS_DEBUG=1` to print every failure in full as it happens. Ten in a row is treated differently: the capture stops and says the recording ends early, and an export with no frames at all still throws.
 
-Captured frames live in a temp directory under `os.tmpdir()`. Cleanup happens automatically at process exit (a single `process.on('exit')` handler sweeps any un-disposed frame dirs), so casual scripts don't have to think about it. For long-running services, batch jobs, or anywhere you want predictable disk usage, release them proactively:
+Captured frames live in a temp directory under `os.tmpdir()`. A picture identical to the one before it is not stored again, so a page that stands still costs nothing while it does. Cleanup is automatic: frames are deleted when the process exits, and if it was killed first (Ctrl-C, for one), the next recording on that machine deletes them. For long-running services, batch jobs, or anywhere you want predictable disk usage, release them proactively:
 
 ```ts
 await rec.dispose();                  // explicit, idempotent
@@ -527,6 +532,16 @@ const timeline = rec.timeline;          // → in-memory object
 ```
 
 The shape (`Timeline` with `personality`, `seed`, `speed`, `durationMs`, and an `events` array of `{ type, params, tMs, durationMs }`, plus `inputValue` on captured `type`/`paste` events) is intended for observability pipelines, replay infrastructure, analytics, and debugger UIs. `toTimeline()` doesn't touch the browser context — call it before or after `toVideo()`, multiple times, in any order.
+
+#### Getting ffmpeg
+
+`toVideo()` and `toGif()` run ffmpeg. They look for it in this order, when the export starts:
+
+1. `FFMPEG_PATH`, the path of an ffmpeg binary;
+2. [`ffmpeg-static`](https://www.npmjs.com/package/ffmpeg-static), if you install it next to this package: `pnpm add ffmpeg-static`. It downloads its binary from an install script, which pnpm does not run until you allow it with `pnpm approve-builds`;
+3. `ffmpeg` on the `PATH`.
+
+With none of them the export fails and says what to do. To find out before a long recording rather than after, `await resolveFfmpeg()` returns the binary that will be used, or throws the same error. Timelines and code exports never need it. [`@humanjs/recorder`](../recorder) and [`@humanjs/cli`](../cli) bring `ffmpeg-static` with them.
 
 **Code export** — turn the same recording into runnable code:
 
@@ -577,7 +592,7 @@ await clip.toVideo('demo.mp4');
 await clip.dispose();
 ```
 
-The humanized cursor is visible (the point is to show the motion). It returns the `Recording` even if the replay fails partway — the video stops there; verify with `replayTimeline` first for a clean take. No new dependencies — it composes `replayTimeline`, the frame poller, and the `ffmpeg-static`-backed assembly. This is the engine behind the generator's **Export .mp4 / .gif** buttons.
+The humanized cursor is visible (the point is to show the motion). It returns the `Recording` even if the replay fails partway — the video stops there; verify with `replayTimeline` first for a clean take. It composes `replayTimeline`, the frame poller, and the same [ffmpeg](#getting-ffmpeg) assembly. This is the engine behind the generator's **Export .mp4 / .gif** buttons.
 
 By default the actual typed/pasted text is captured into the timeline (and the exported code). Values typed into a password field are always masked, also while a "show password" toggle has it as plain text (through `autocomplete`), and so are fields the page declares as a one-time code or a card number, and any value whose field could not be inspected. A text that goes on into the next field, after a tab for instance, is masked whole if one of the fields is one of those. Set `captureInputs: false` to record none — exports then emit empty-string placeholders:
 
@@ -589,10 +604,12 @@ await human.record({ captureInputs: false }, fn);
 
 Two limits, by design: a target passed as a `Locator` or a raw `point(x, y)` doesn't round-trip to a clean selector (points are emitted verbatim with a flag comment — locator/point → selector synthesis is a planned follow-up), and reads driven by word-count or raw text emit a note instead of code.
 
-**Quality presets** trade off file size, encoding time, and visual fidelity. Defaults to `'high'`:
+**Quality presets** trade off file size, encoding time, and visual fidelity. The one a recording is made with (`'high'` unless you say otherwise) is also the one it is encoded with; pass `quality` to `toVideo()` to encode differently:
 
 ```ts
-await rec.toVideo('demo.mp4', { quality: 'high' });
+const rec = await human.record({ quality: 'fast' }, fn);
+await rec.toVideo('draft.mp4');                       // encodes as 'fast'
+await rec.toVideo('final.mp4', { quality: 'high' });  // same frames, better encode
 // 'fast'     — JPEG q=85, CRF 23, preset fast            (iteration)
 // 'standard' — JPEG q=90, CRF 20, preset fast            (balanced)
 // 'high'     — JPEG q=95, CRF 18, preset slow, animation (DEFAULT)
@@ -614,7 +631,7 @@ await rec.toTimeline('session.json');   // works
 **Lifecycle notes**:
 
 - Each session can produce **one** recording. `human.record()` throws if called twice on the same session — open a new context (and a new human) to record a separate clip.
-- `Recording.toVideo()` / `Recording.toGif()` are repeatable and interleavable. Frames live until `rec.dispose()` (or `await using` goes out of scope, or the process exits — a sweep-on-exit handler covers forgotten disposes).
+- `Recording.toVideo()` / `Recording.toGif()` are repeatable and interleavable. Frames live until `rec.dispose()` (or `await using` goes out of scope, or the process exits).
 - For a one-call API that owns the entire lifecycle (launch → record → close), use [`@humanjs/recorder`](../recorder)'s `record(options, fn)` instead.
 
 Every recording is a regular plugin action — `beforeAction` and `afterAction` observe `{ type: 'record' }` exactly like `'click'` or `'scroll'`. A plugin that throws does not affect it: hooks observe, and an error in one is reported as a console warning, once per plugin and hook. See [Writing a plugin](https://github.com/totigm/humanjs/tree/main/packages/core#writing-a-plugin).

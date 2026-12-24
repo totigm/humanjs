@@ -73,15 +73,18 @@
     "clean": "rm -rf dist .turbo"
   },
   "dependencies": {
-    "@humanjs/core": "workspace:^",
-    "ffmpeg-static": "^5.2.0"
+    "@humanjs/core": "workspace:^"
   },
   "peerDependencies": {
     "playwright": ">=1.49.0",
-    "@playwright/test": ">=1.49.0"
+    "@playwright/test": ">=1.49.0",
+    "ffmpeg-static": "^5.2.0"
   },
   "peerDependenciesMeta": {
     "@playwright/test": {
+      "optional": true
+    },
+    "ffmpeg-static": {
       "optional": true
     }
   },
@@ -90,6 +93,7 @@
   },
   "devDependencies": {
     "@playwright/test": "^1.65.0",
+    "ffmpeg-static": "^5.2.0",
     "playwright": "^1.65.0"
   }
 }
