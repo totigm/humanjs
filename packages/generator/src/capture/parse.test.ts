@@ -138,7 +138,6 @@ describe('parseCapturedAction', () => {
       { type: 'click', params: { target: '#a' }, key: '' },
       { type: 'click', params: { target: '#a' }, key: 'x'.repeat(65) },
       { type: 'scroll', params: { target: 'to:1', axis: 'z' } },
-      { type: 'type', params: { target: '#a', control: 'file' }, inputValue: 'x' },
     ]) {
       expect(parseCapturedAction(payload)).toBeNull();
     }

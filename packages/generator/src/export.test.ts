@@ -84,7 +84,6 @@ describe('generateCode', () => {
           ...ev('click', { target: '#pay', label: 'pay' }),
           outside: { place: 'iframe', url: 'https://pay.example/' },
         },
-        ev('type', { target: '#day', control: 'date' }, '2026-03-09'),
         ev('click', { target: '#next' }),
       ],
       { format: 'script' },
@@ -93,10 +92,6 @@ describe('generateCode', () => {
     expect(out).toMatch(
       /\/\/ pay \(recorded in an iframe \(pay\.example\), will not replay.*\n {2}\/\/ await human\.click\('#pay'\);\n/,
     );
-    expect(out).toMatch(
-      /\/\/ will not replay: human\.type\(\) cannot set a date field.*\n {2}\/\/ await human\.type\('#day', '2026-03-09'\);\n/,
-    );
-    expect(out).not.toContain('unsupported');
   });
 
   it('leaves the assertion of a step that will not replay out with it', () => {

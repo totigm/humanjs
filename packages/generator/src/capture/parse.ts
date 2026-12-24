@@ -20,13 +20,7 @@ const MAX_LIST = 200;
 const MAX_CANDIDATES = 20;
 const MAX_KEY = 64;
 
-type ParamKind = 'selector' | 'selectors' | 'text' | 'texts' | 'axis' | 'control' | 'modifiers';
-
-/** The values of the params that are one of a few words. */
-const WORDS: Readonly<Partial<Record<ParamKind, readonly string[]>>> = {
-  axis: ['x', 'y'],
-  control: ['date', 'time', 'datetime-local', 'month', 'week', 'color'],
-};
+type ParamKind = 'selector' | 'selectors' | 'text' | 'texts' | 'axis' | 'modifiers';
 
 const MODIFIERS = ['Mod', 'Shift', 'Alt'];
 
@@ -35,7 +29,7 @@ const ACTIONS: Readonly<Record<string, Readonly<Record<string, ParamKind>>>> = {
   click: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
   doubleClick: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
   rightClick: { target: 'selector', candidates: 'selectors' },
-  type: { target: 'selector', candidates: 'selectors', control: 'control' },
+  type: { target: 'selector', candidates: 'selectors' },
   paste: { target: 'selector', candidates: 'selectors' },
   clear: { target: 'selector', candidates: 'selectors' },
   check: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
@@ -61,8 +55,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseParam(value: unknown, kind: ParamKind): string | string[] | undefined {
-  const words = WORDS[kind];
-  if (words) return words.find((word) => word === value);
+  if (kind === 'axis') return value === 'x' || value === 'y' ? value : undefined;
   if (kind === 'modifiers') {
     if (!Array.isArray(value)) return undefined;
     const held = MODIFIERS.filter((name) => value.includes(name));

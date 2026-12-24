@@ -436,8 +436,7 @@ const scenarios: Scenario[] = [
       await page.locator('#day').focus();
       await page.keyboard.type('03092026');
     },
-    steps: ['type role=textbox[name="Day"] (date) = "2026-03-09"'],
-    notReplayed: 'no primitive sets a date field',
+    steps: ['type role=textbox[name="Day"] = "2026-03-09"'],
   },
   {
     name: 'files are an upload, not a click on what opens the dialog',
@@ -496,7 +495,6 @@ const scenarios: Scenario[] = [
       'scroll to:250 in #wide x',
       'click role=button[name="Follow"]',
     ],
-    notReplayed: '`within` reaches replay and codegen with another change',
   },
   {
     name: 'a drag on one element goes where the pointer went',

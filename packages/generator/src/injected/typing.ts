@@ -139,10 +139,9 @@ export class Typing {
     this.#steps.flush();
     this.close();
     const found = this.#next?.field === field ? this.#next.params : targetParams(field);
-    const control = isPicker(field) ? { control: field.type } : {};
     this.#edit = {
       field,
-      params: { ...found, ...control },
+      params: found,
       key: this.#steps.newKey(),
       startsWithText: !isPicker(field) && this.#before(field) !== '',
       type: pasted ? 'paste' : 'type',
@@ -184,8 +183,7 @@ export class Typing {
     const masked = edit.masked || (isInputOrArea(field) && this.#sensitive.has(field));
     if (edit.startsWithText && !edit.cleared) {
       edit.cleared = true;
-      const { control: _, ...target } = params;
-      this.#steps.put(this.#steps.newKey(), { type: 'clear', params: target });
+      this.#steps.put(this.#steps.newKey(), { type: 'clear', params });
     }
     if (value !== '') {
       // An editable element has no value to assert, and in a field that had

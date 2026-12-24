@@ -24,7 +24,7 @@ export interface Recorded {
 
 /** What one of the recorded steps says, without its other candidates. */
 function line({ type, params, inputValue, outside }: Session['steps'][number]): string {
-  const { target, from, to, key, url, within, axis, values, names, text, control } = params;
+  const { target, from, to, key, url, within, axis, values, names, text } = params;
   const parts = [
     outside && `[${outside.place}]`,
     Array.isArray(params.modifiers) && `[${params.modifiers.join('+')}]`,
@@ -33,7 +33,6 @@ function line({ type, params, inputValue, outside }: Session['steps'][number]): 
     from !== undefined && `${from} -> ${to}`,
     within !== undefined && `in ${within}`,
     axis,
-    control !== undefined && `(${control})`,
     (inputValue ?? text ?? values ?? names) !== undefined &&
       `= ${JSON.stringify(inputValue ?? text ?? values ?? names)}`,
   ];
