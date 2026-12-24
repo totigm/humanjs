@@ -1,4 +1,11 @@
-import type { AssertKind, ClientMessage, ExportFormat, StepPatch } from './protocol';
+import {
+  type AssertKind,
+  type ClientMessage,
+  type ExportFormat,
+  MAX_TEXT,
+  MAX_VALUE,
+  type StepPatch,
+} from './protocol';
 
 /**
  * Checks what arrives over the dashboard's WebSocket.
@@ -8,10 +15,6 @@ import type { AssertKind, ClientMessage, ExportFormat, StepPatch } from './proto
  * One that does not fit is refused whole.
  */
 
-/** Same ceiling as a captured value: editing one must never be refused. */
-const MAX_VALUE = 100_000;
-/** Selectors, labels, variable names, URLs. */
-const MAX_TEXT = 4_000;
 const MAX_IDS = 10_000;
 const MAX_FILES = 200;
 

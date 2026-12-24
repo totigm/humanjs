@@ -59,6 +59,23 @@ describe('openSession', () => {
     });
   }
 
+  it('can start the next run as soon as it says that one is over', async () => {
+    for (let run = 0; run < 2; run += 1) {
+      dashboard.send({ type: 'replay' });
+      expect(await dashboard.next('replayDone')).toMatchObject({ status: 'pass' });
+    }
+  });
+
+  it('says that it is busy with a video export until it is done', { timeout: 60_000 }, async () => {
+    dashboard.send({ type: 'export', format: 'gif' });
+    await dashboard.next('state', (state) => state.activity === 'export');
+    // However it ended: without ffmpeg on this machine it fails.
+    await dashboard.next('state', (state) => state.activity === null);
+
+    dashboard.send({ type: 'replay' });
+    expect(await dashboard.next('replayDone')).toMatchObject({ status: 'pass' });
+  });
+
   it('is not a closed recording when the session itself ends', async () => {
     await session.close();
     expect(onRecordingClosed).not.toHaveBeenCalled();

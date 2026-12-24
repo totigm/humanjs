@@ -10,6 +10,20 @@ import type { AssertKind, Step, StepPatch } from './protocol';
 export const MAX_STEPS = 2_000;
 
 /**
+ * How many characters those steps hold together, selectors and typed text and
+ * all. A step alone can be long, and 2,000 of the longest would be gigabytes.
+ */
+export const MAX_SIZE = 10_000_000;
+
+/** What a step weighs. It never changes, so neither does its size. */
+const sizes = new WeakMap<TimelineEvent, number>();
+function sizeOf(step: TimelineEvent): number {
+  const size = sizes.get(step) ?? JSON.stringify(step).length;
+  sizes.set(step, size);
+  return size;
+}
+
+/**
  * The canonical, editable timeline held by the CLI. Capture appends events;
  * the dashboard issues edit commands (delete / move / update / addAssert) that
  * change this list. Every step carries a stable id so edits can target it.
@@ -31,9 +45,13 @@ export class TimelineStore {
     return this.#steps;
   }
 
-  /** Whether the recording reached {@link MAX_STEPS} and takes no more captures. */
+  /** Whether the recording reached one of its limits and takes no more captures. */
   get full(): boolean {
-    return this.#steps.length >= MAX_STEPS;
+    return this.#steps.length >= MAX_STEPS || this.#size >= MAX_SIZE;
+  }
+
+  get #size(): number {
+    return this.#steps.reduce((total, step) => total + sizeOf(step), 0);
   }
 
   /** Append an event, assigning it an id. Returns false when full. */

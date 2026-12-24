@@ -1,7 +1,7 @@
 import { tmpdir } from 'node:os';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, inject, it } from 'vitest';
-import type { ClientMessage } from './protocol';
+import { type ClientMessage, MAX_VALUE } from './protocol';
 import { createDashboardServer, type DashboardServer } from './server';
 import { Session } from './session';
 
@@ -56,6 +56,15 @@ describe('dashboard', () => {
     expect(await details()).toEqual([]);
   });
 
+  it('opens from the single-use link, and from the printed one after that', async () => {
+    click('#a');
+    await page.goto(server.singleUseUrl);
+    await expect.poll(details).toEqual(['#a']);
+    // The address it ends up at is the full link, so reloading works.
+    await page.reload();
+    await expect.poll(details).toEqual(['#a']);
+  });
+
   it('sends one reorder per drag, when the row is let go', async () => {
     for (const target of ['#a', '#b', '#c']) click(target);
     await page.goto(server.url);
@@ -77,6 +86,42 @@ describe('dashboard', () => {
     await page.mouse.up();
     await expect.poll(details).toEqual(['#b', '#c', '#a', '#d']);
     expect(commands.map((command) => command.type)).toEqual(['reorder']);
+  });
+
+  it('offers to start something only while nothing is running', async () => {
+    click('#a');
+    await page.goto(server.url);
+    const run = page.getByRole('button', { name: 'Run' });
+    const video = page.getByRole('button', { name: 'Export .mp4' });
+    await expect.poll(() => run.isEnabled()).toBe(true);
+
+    session.activity = 'export';
+    await page.getByText('Exporting the video').waitFor();
+    expect(await run.isDisabled()).toBe(true);
+    expect(await video.isDisabled()).toBe(true);
+
+    // A dashboard opened halfway through a run did not hear it start.
+    session.activity = 'replay';
+    await page.getByRole('button', { name: 'Cancel' }).waitFor();
+    expect(await video.isDisabled()).toBe(true);
+
+    session.activity = null;
+    await expect.poll(() => run.isEnabled()).toBe(true);
+    expect(await video.isEnabled()).toBe(true);
+  });
+
+  it('takes any edit, however long', async () => {
+    session.capture({ type: 'type', params: { target: '#a' }, inputValue: 'short' });
+    await page.goto(server.url);
+    const value = page.getByRole('textbox', { name: 'value' });
+    // Pasting is what cuts a text to the length of the field; `fill` does not.
+    await value.selectText();
+    await page.keyboard.insertText('é'.repeat(1_500_000));
+    await value.blur();
+
+    await expect.poll(() => commands.length).toBe(1);
+    await expect.poll(async () => (await details())[0]?.length).toBe(MAX_VALUE + 2);
+    expect(await page.getByText('The session has ended').count()).toBe(0);
   });
 
   it('says when the recording window closes, and when the session ends', async () => {

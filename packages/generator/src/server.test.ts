@@ -92,6 +92,19 @@ describe('createDashboardServer', () => {
     expect(await openSocket(valid)).toBe('401');
   });
 
+  it('leads to the dashboard once from the link another program is given', async () => {
+    expect(server.singleUseUrl).not.toContain(token);
+    const open = () => fetch(server.singleUseUrl, { redirect: 'manual' });
+
+    const first = await open();
+    expect(first.status).toBe(303);
+    expect(new URL(first.headers.get('location') ?? '', origin).href).toBe(server.url);
+
+    const second = await open();
+    expect(second.status).toBe(404);
+    expect(second.headers.get('location')).toBeNull();
+  });
+
   it('answers only requests addressed to it', async () => {
     const get = (headers: Record<string, string>): Promise<number | undefined> =>
       new Promise((resolve, reject) => {

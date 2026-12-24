@@ -1,6 +1,13 @@
 import { Reorder, useDragControls } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
-import type { AssertKind, ClientMessage, ReplayStatus, Step } from '../../src/protocol';
+import {
+  type AssertKind,
+  type ClientMessage,
+  MAX_TEXT,
+  MAX_VALUE,
+  type ReplayStatus,
+  type Step,
+} from '../../src/protocol';
 import { type Generator, type ReplayResultState, useGenerator } from './api';
 import { CodePreview } from './components/CodePreview';
 import { FilePaths } from './components/FilePaths';
@@ -78,6 +85,7 @@ function AssertForm({ afterId, send }: { afterId: string; send: Generator['send'
       {kind !== 'url' && (
         <input
           aria-label="assertion target"
+          maxLength={MAX_TEXT}
           placeholder="selector"
           value={target}
           onChange={(e) => setTarget(e.target.value)}
@@ -86,6 +94,7 @@ function AssertForm({ afterId, send }: { afterId: string; send: Generator['send'
       {kind !== 'visible' && (
         <input
           aria-label="assertion value"
+          maxLength={MAX_VALUE}
           placeholder={kind === 'url' ? 'url' : 'expected text'}
           value={value}
           onChange={(e) => setValue(e.target.value)}
@@ -190,6 +199,7 @@ function StepRow({
             key={step.inputValue}
             aria-label="value"
             className="value"
+            maxLength={MAX_VALUE}
             defaultValue={step.inputValue ?? ''}
             placeholder={step.inputValue === undefined ? '(masked)' : ''}
             onBlur={(e) => {
@@ -219,6 +229,7 @@ function StepRow({
               <input
                 aria-label="env var name"
                 className="env"
+                maxLength={MAX_TEXT}
                 defaultValue={secret}
                 onBlur={(e) =>
                   send({ type: 'update', id: step.id, patch: { secret: e.target.value || null } })
@@ -231,6 +242,7 @@ function StepRow({
         <input
           aria-label="label"
           className="label"
+          maxLength={MAX_TEXT}
           placeholder="label…"
           defaultValue={label}
           onBlur={(e) => send({ type: 'update', id: step.id, patch: { label: e.target.value } })}
@@ -298,6 +310,9 @@ export function App() {
     );
   }
 
+  const running = replay.running || state.activity === 'replay';
+  const canStart = order.length > 0 && !running && state.activity === null;
+
   return (
     <div className="layout">
       <section
@@ -325,7 +340,7 @@ export function App() {
                 onChange={(v) => send({ type: 'setPersonality', personality: v })}
               />
             </div>
-            {replay.running ? (
+            {running ? (
               <button
                 type="button"
                 className="run running"
@@ -337,7 +352,7 @@ export function App() {
               <button
                 type="button"
                 className="run"
-                disabled={order.length === 0}
+                disabled={!canStart}
                 onClick={() => send({ type: 'replay' })}
               >
                 ▶ Run
@@ -351,19 +366,22 @@ export function App() {
             </button>
             <button
               type="button"
-              disabled={order.length === 0 || replay.running}
+              disabled={!canStart}
               onClick={() => send({ type: 'export', format: 'mp4' })}
             >
               Export .mp4
             </button>
             <button
               type="button"
-              disabled={order.length === 0 || replay.running}
+              disabled={!canStart}
               onClick={() => send({ type: 'export', format: 'gif' })}
             >
               Export .gif
             </button>
           </div>
+          {state.activity === 'export' && (
+            <p className="muted">Exporting the video. You can run the steps when it is done.</p>
+          )}
           {replay.result && (
             <ReplayBanner
               result={replay.result}

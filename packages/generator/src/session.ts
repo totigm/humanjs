@@ -5,10 +5,10 @@ import type { WebSocket } from 'ws';
 import { type CapturedAction, RETRACT } from './capture/types';
 import { parseCommand } from './commands';
 import { type ExportFormat as CodeFormat, generateCode } from './export';
-import type { ClientMessage, RecordingStatus, ServerMessage, Step } from './protocol';
+import type { Activity, ClientMessage, RecordingStatus, ServerMessage, Step } from './protocol';
 import { replayNote } from './replay-note';
 import type { DashboardServer } from './server';
-import { MAX_STEPS, TimelineStore } from './timeline-store';
+import { TimelineStore } from './timeline-store';
 
 /** Built-in personalities the dashboard switcher offers. */
 const PERSONALITIES: readonly PresetName[] = ['careful', 'fast', 'distracted', 'precise'];
@@ -46,6 +46,7 @@ export class Session {
   readonly #store = new TimelineStore();
   #personality: PresetName = 'careful';
   #closed = false;
+  #activity: Activity | null = null;
   #warnedFull = false;
   #stateTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -82,10 +83,21 @@ export class Session {
     if (added) this.#warnedFull = false;
     if (this.#store.full && !this.#warnedFull) {
       this.#warnedFull = true;
-      console.warn(`  The recording is full (${MAX_STEPS} steps). New actions are not recorded.`);
+      const steps = this.#store.list().length;
+      console.warn(`  The recording is full, at ${steps} steps. New actions are not recorded.`);
       console.warn('  Delete steps in the dashboard to go on, or export what you have.');
     }
     if (added) this.#stateChanged();
+  }
+
+  /** What the browser is busy with. Dashboards offer to start something when it is null. */
+  get activity(): Activity | null {
+    return this.#activity;
+  }
+
+  set activity(activity: Activity | null) {
+    this.#activity = activity;
+    this.#stateChanged();
   }
 
   /** The recording window is gone. Everything else goes on working. */
@@ -176,6 +188,7 @@ export class Session {
       type: 'state',
       targetUrl: this.#options.targetUrl,
       recording: this.#recording(),
+      activity: this.#activity,
       steps: this.#store.list(),
       personality: this.#personality,
       personalities: PERSONALITIES,

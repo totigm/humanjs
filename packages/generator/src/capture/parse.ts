@@ -1,3 +1,4 @@
+import { MAX_TEXT, MAX_VALUE } from '../protocol';
 import { type CapturedAction, NAV_INTENT, RETRACT } from './types';
 
 /**
@@ -14,10 +15,6 @@ import { type CapturedAction, NAV_INTENT, RETRACT } from './types';
  * stays something the user starts, and why the steps are shown first.
  */
 
-/** The longest string worth keeping: a long textarea fits, a flood does not. */
-const MAX_STRING = 100_000;
-/** Selectors and keys are short; past this it is not one the recorder wrote. */
-const MAX_SELECTOR = 4_000;
 const MAX_LIST = 200;
 /** The recorder offers one candidate per way of finding an element. */
 const MAX_CANDIDATES = 20;
@@ -63,14 +60,15 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function parseParam(value: unknown, kind: ParamKind): string | string[] | undefined {
   const words = WORDS[kind];
   if (words) return words.find((word) => word === value);
-  const limit = kind === 'text' || kind === 'texts' ? MAX_STRING : MAX_SELECTOR;
+  const limit = kind === 'text' ? MAX_VALUE : MAX_TEXT;
   if (kind === 'selectors' || kind === 'texts') {
     const longest = kind === 'selectors' ? MAX_CANDIDATES : MAX_LIST;
     if (!Array.isArray(value) || value.length > longest) return undefined;
     const strings = value.filter(
       (item): item is string => typeof item === 'string' && item.length <= limit,
     );
-    return strings;
+    // One selector less is still the same step. One value less is another one.
+    return kind === 'texts' && strings.length < value.length ? undefined : strings;
   }
   return typeof value === 'string' && value.length <= limit ? value : undefined;
 }
