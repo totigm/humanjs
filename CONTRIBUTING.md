@@ -73,7 +73,7 @@ If your change touches a **published package** (`@humanjs/*`), add a changeset s
 pnpm changeset
 ```
 
-Pick the affected packages and a bump level (`patch` / `minor` / `major`), and write a short user-facing summary. Changes that only touch `apps/*` (private), tests, or repo config don't need one. Maintainers release by merging the changesets-generated "Version Packages" PR.
+Pick the affected packages and a bump level (`patch` / `minor` / `major`), and write a short user-facing summary. CI fails a pull request that changes a published package and has none. If nobody who installs the package could notice the change (tests, comments, a refactor), say so with an empty one: `pnpm changeset --empty`. Changes that only touch `apps/*` (private), `examples/` or repo config don't need any. Maintainers release by merging the changesets-generated "Version Packages" PR.
 
 ## Tests
 
