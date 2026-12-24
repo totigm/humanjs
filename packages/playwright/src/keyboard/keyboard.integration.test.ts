@@ -126,6 +126,30 @@ describe('keyboard (integration)', () => {
     }
   });
 
+  describe('into a field whose value is picked', () => {
+    const VALUES = [
+      ['date', '2026-02-02', '2027-11-30'],
+      ['time', '13:45', '07:05'],
+      ['month', '2026-02', '2027-11'],
+      ['week', '2026-W06', '2027-W48'],
+      ['datetime-local', '2026-02-02T13:45', '2027-11-30T07:05'],
+      ['color', '#ff8800', '#0088ff'],
+    ] as const;
+
+    for (const [type, first, second] of VALUES) {
+      for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+        it(`sets a ${type}, and fails when it cannot (${speed})`, async () => {
+          const human = await open(speed, { html: `<input id="field" type="${type}">` });
+          await human.type('#field', first);
+          expect(await page.inputValue('#field')).toBe(first);
+          await human.paste('#field', second);
+          expect(await page.inputValue('#field')).toBe(second);
+          await expect(human.type('#field', 'whenever')).rejects.toThrow(/Malformed value/);
+        });
+      }
+    }
+  });
+
   describe('into a field that holds something', () => {
     const TEXT = 'a value that is longer than the field it is in';
     const FIELD = `<input id="field" value="${TEXT}" style="width:150px">`;

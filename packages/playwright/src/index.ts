@@ -316,6 +316,10 @@ export interface Human {
    * the Tab key: the focus moves on and the rest of `value` goes to the next
    * field. All of this holds at every speed.
    *
+   * A date, time, month, week or color input gets the value whole, in place of
+   * the one it has, written the way HTML writes it: `'2026-02-02'`, `'13:45'`,
+   * `'#ff8800'`. One the field cannot take throws. `paste` does the same.
+   *
    * In `speed: 'instant'`, falls back to `locator.pressSequentially` with
    * zero inter-key delay — events still fire, but humanization is skipped.
    */

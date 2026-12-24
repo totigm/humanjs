@@ -1,3 +1,5 @@
+/// <reference lib="dom" />
+
 import { type Personality, planTypeKeystrokes, type Rng } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
 import type { Speed } from '../index';
@@ -10,6 +12,8 @@ export interface KeyboardContext {
   readonly personality: Personality;
   readonly rng: Rng;
   readonly speed: Speed;
+  /** Called once the field exists and has focus, before any text reaches it. */
+  readonly beforeInput?: (field: Locator) => Promise<void>;
 }
 
 /** Result of a typing action, returned to the caller for observability. */
@@ -44,6 +48,9 @@ export interface TypeResult {
  * of Enter, however it is written, and a tab is the Tab key: it moves the
  * focus, and the rest of the text goes wherever that lands. Text the field
  * already holds stays in front of it; see {@link prepareFocusingClick}.
+ *
+ * Fields that take a value and not text, like a date, are filled instead; see
+ * {@link takesWholeValue}.
  */
 export async function executeType(
   target: Locator | string,
@@ -54,6 +61,11 @@ export async function executeType(
 
   if (text.length === 0) {
     return { characters: 0, typos: 0, corrections: 0 };
+  }
+
+  if (await takesWholeValue(locator)) {
+    await fillWholeValue(locator, text, ctx);
+    return { characters: text.length, typos: 0, corrections: 0 };
   }
 
   // There was no click to say where the text goes.
@@ -108,6 +120,44 @@ async function dispatchKey(page: Page, key: string): Promise<void> {
   }
 }
 
+/** The `<input>` types whose value is picked, not written. */
+const PICKED_TYPES: ReadonlySet<string> = new Set([
+  'date',
+  'time',
+  'month',
+  'week',
+  'datetime-local',
+  'color',
+]);
+
+/**
+ * Whether a field takes its value whole. The browser draws a date as separate
+ * day, month and year parts, in the order of its own locale, and hands typed
+ * keys to one part at a time: `2026-02-02` comes out as another date. A color
+ * has nowhere to type at all.
+ */
+async function takesWholeValue(locator: Locator): Promise<boolean> {
+  const type = await locator.evaluate((el) =>
+    el.localName === 'input' ? (el as HTMLInputElement).type : '',
+  );
+  return PICKED_TYPES.has(type);
+}
+
+/**
+ * Gives a field its value in one go, replacing the one it has. The value is
+ * written the way HTML writes it (`2026-02-02`, `13:45`, `#ff8800`); Playwright
+ * throws on one the field cannot take.
+ */
+async function fillWholeValue(
+  locator: Locator,
+  value: string,
+  ctx: KeyboardContext,
+): Promise<void> {
+  await locator.focus();
+  await ctx.beforeInput?.(locator);
+  await locator.fill(value);
+}
+
 /**
  * Makes the click that focuses a field for `type` or `paste` leave the caret
  * at the end of what the field holds, rather than in the middle of it. Call it
@@ -149,6 +199,10 @@ export async function executePaste(
 ): Promise<PasteResult> {
   if (value.length === 0) return { characters: 0 };
   const locator = typeof target === 'string' ? ctx.page.locator(target) : target;
+  if (await takesWholeValue(locator)) {
+    await fillWholeValue(locator, value, ctx);
+    return { characters: value.length };
+  }
   if (ctx.speed === 'instant') await locator.evaluate(caretToEnd, false);
   await locator.focus();
   await ctx.page.keyboard.insertText(value);
