@@ -15,11 +15,13 @@ import {
   type Recording,
   type RecordingQuality,
   type Speed,
+  sleep,
 } from '@humanjs/playwright';
 import type { Page } from 'playwright';
 import type { OpenPage } from './browser-source';
 import { attachObservers, type SessionObservers } from './observability';
 import { defaultLabel } from './recording-export';
+import { shownUrl } from './redact';
 
 /**
  * What a session's `Human` is built from. Kept whole because the `Human` is
@@ -75,6 +77,9 @@ export class Session {
   #settings: HumanSettings;
   #recording: OpenRecording | null = null;
   readonly #notes: string[];
+  /** Tabs the page opened since the notes were last taken. */
+  readonly #newTabs: Page[] = [];
+  #onNewTab: (() => void) | null = null;
 
   private constructor(
     id: string,
@@ -93,7 +98,19 @@ export class Session {
     // console error thrown on the first page load is exactly the kind worth
     // catching.
     this.observers = attachObservers(opened.page);
+    opened.page.on('popup', this.#noticeTab);
   }
+
+  /** Stops listening to the page, which may outlive the session. */
+  detach(): void {
+    this.observers.detach();
+    this.page.off('popup', this.#noticeTab);
+  }
+
+  readonly #noticeTab = (tab: Page): void => {
+    this.#newTabs.push(tab);
+    this.#onNewTab?.();
+  };
 
   static async open(
     id: string,
@@ -133,11 +150,28 @@ export class Session {
   }
 
   /**
-   * Hands over what the last action noticed that its one-line result would
-   * hide — today, a target that moved while the cursor was on its way to it.
+   * Hands over what happened that a one-line result would hide: a target
+   * that moved while the cursor was on its way to it, a tab the page opened.
    */
   takeNotes(): string[] {
-    return this.#notes.splice(0);
+    // The address is read now because a tab often opens blank and only then
+    // goes where it was going.
+    const tabs = this.#newTabs.splice(0).map((tab) => newTabNote(tab.url()));
+    return [...this.#notes.splice(0), ...tabs];
+  }
+
+  /**
+   * Gives a tab that the last action may have opened a moment to show up, so
+   * that it is reported on that action and not on the next one. The browser
+   * announces it shortly after the click that opened it has returned.
+   */
+  async waitForNewTab(): Promise<void> {
+    if (this.#newTabs.length > 0) return;
+    const opened = new Promise<void>((resolve) => {
+      this.#onNewTab = resolve;
+    });
+    await Promise.race([opened, sleep(NEW_TAB_GRACE_MS)]);
+    this.#onNewTab = null;
   }
 
   /**
@@ -210,6 +244,14 @@ export class Session {
   async renewHuman(): Promise<void> {
     this.#human = await createHumanFor(this.page, this.#settings, this.#notes);
   }
+}
+
+/** Several times what it takes for the browser to announce a tab. */
+const NEW_TAB_GRACE_MS = 150;
+
+/** What an agent should hear when the page opened a tab it cannot see. */
+export function newTabNote(url: string): string {
+  return `note: the page opened a new tab at ${shownUrl(url)}. This session stays on the original tab: no tool sees or acts on the new one. To work with that page, open its address with human_goto.`;
 }
 
 /** Navigation's limit: never shorter than Playwright's own 30s default. */

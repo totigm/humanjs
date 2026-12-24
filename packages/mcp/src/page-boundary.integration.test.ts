@@ -12,6 +12,8 @@ beforeAll(async () => {
   site = await serve({
     '/': `<title>Home</title><h1>Hello</h1>
       <a id="tab" target="_blank" href="/two?token=s3cret">new tab</a>
+      <button id="opens" onclick="window.open('/two')">opens</button>
+      <button id="later" onclick="setTimeout(() => window.open('/two'), 400)">later</button>
       <a id="invite" href="/join?token=s3cret">invitation</a>
       <button id="covered">Buy</button>
       <div id="banner" style="position:fixed;inset:0;display:none">cookies</div>`,
@@ -140,6 +142,28 @@ describe('a filter', () => {
     expect(answer.isError).toBe(true);
     expect(answer.text).toContain('took too long');
     expect((await call('human_console_messages', { pattern: 'callback' })).isError).toBe(false);
+  });
+});
+
+describe('a new tab', () => {
+  it.each([['#tab'], ['#opens']])('opened by %s is reported on the click', async (selector) => {
+    const { call } = await open('/');
+    const { text } = await call('human_click', { selector });
+    expect(text).toMatch(/^clicked \S+\nnote: the page opened a new tab at http\S+\/two/);
+    expect(text).not.toContain('s3cret');
+    // Once, and the session is still where it was.
+    expect((await call('human_page_info')).text).toMatch(/title: Home\n<\/page-content id="\w+">$/);
+  });
+
+  it('that comes later is reported on the call that follows', async () => {
+    const { call, sessions } = await open('/');
+    const { value: page } = await sessions.run(undefined, async (session) => session.page);
+    const opened = page.waitForEvent('popup');
+    expect((await call('human_click', { selector: '#later' })).text).toBe('clicked #later');
+    await opened;
+    expect((await call('human_hover', { selector: '#later' })).text).toMatch(
+      /^hovered #later\nnote: the page opened a new tab at http\S+\/two\. /,
+    );
   });
 });
 

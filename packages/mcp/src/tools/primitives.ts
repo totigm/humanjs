@@ -50,9 +50,10 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       annotations: ACTS,
       inputSchema: targetFields,
     },
-    async ({ human }, { selector, x, y }) => {
+    async (session, { selector, x, y }) => {
       const target = resolveTarget({ selector, x, y });
-      await human.click(target);
+      await session.human.click(target);
+      await session.waitForNewTab();
       return `clicked ${describeTarget(selector, x, y)}`;
     },
   );
@@ -82,9 +83,10 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       annotations: ACTS,
       inputSchema: targetFields,
     },
-    async ({ human }, { selector, x, y }) => {
+    async (session, { selector, x, y }) => {
       const target = resolveTarget({ selector, x, y });
-      await human.doubleClick(target);
+      await session.human.doubleClick(target);
+      await session.waitForNewTab();
       return `double-clicked ${describeTarget(selector, x, y)}`;
     },
   );
@@ -316,12 +318,13 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
         key: z.string().describe('Key or chord, e.g. "Enter", "Tab", "Mod+S", "Ctrl+Shift+K".'),
       },
     },
-    async ({ human }, { key }) => {
+    async (session, { key }) => {
       // The library types `key` as a KeyOrChord template-literal union for
       // IDE autocomplete; any string still typechecks through its escape
       // hatch, and the library validates modifiers at runtime. MCP input is
       // a plain string, so the cast just selects that escape-hatch arm.
-      await human.press(key as KeyOrChord);
+      await session.human.press(key as KeyOrChord);
+      await session.waitForNewTab();
       return `pressed ${key}`;
     },
   );

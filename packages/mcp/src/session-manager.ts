@@ -204,7 +204,7 @@ export class SessionManager {
       const session = await Session.open(slot.id, opened, settings, this.#env.actionTimeoutMs);
       if (slot.queue.cancelled) {
         // Closed while it was still opening.
-        session.observers.detach();
+        session.detach();
         throw slot.queue.cancelled;
       }
       slot.session = session;
@@ -309,7 +309,7 @@ export class SessionManager {
     slot.session = null;
     // In `cdp` mode the page stays open (it is the user's browser), so
     // nothing else would ever remove these listeners.
-    session.observers.detach();
+    session.detach();
     const stopped = session.stopRecording();
     // Before any `await`, so that a call arriving now already finds the old
     // browser on its way out and waits for it. Closing does not hurt the

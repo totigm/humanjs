@@ -128,6 +128,8 @@ Changes to `env` take effect on the next client restart. To resize without resta
 
 Click / rightClick / doubleClick / move / drag take a **selector or raw x/y coordinates** — coordinates are the fallback for controls with no clean selector (icon-only buttons, canvas, SVG) that the agent can see in a screenshot.
 
+If the page opens a new tab, the answer says so, with its address. The session stays on the original tab.
+
 **Navigation** — the browser's own buttons, and waiting for the page:
 
 | Tool | What it does |

@@ -54,6 +54,8 @@ When an action fails, it is real. Pointer and form actions run Playwright's chec
 
 A line starting with "note:" after a result tells you something the result does not. One is that the page moved while the cursor was travelling: the action still landed on the element you asked for, but the page was still settling, so take a fresh screenshot before acting on coordinates from an earlier one. Another is that the browser session was restarted because its window was closed or crashed: you are on a blank page, so navigate again and redo what the old page held.
 
+A new tab is also announced in a note. You stay on the original one; open the new address with human_goto if that is where the flow goes on.
+
 Files: screenshots and recordings are saved under plain names in one folder. A name that is taken is refused; pick another, and pass overwrite: true only when replacing that file is what the user wants. Uploading works only from the folder the user set in HUMANJS_UPLOAD_DIR.
 
 Browser state: by default each run is a fresh, signed-out browser. If a flow needs a login, tell the user to enable persistence (human_enable_persistence or HUMANJS_PERSIST) or CDP attach — see human_browser_info.`;
