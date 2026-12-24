@@ -1,32 +1,26 @@
 /// <reference lib="dom" />
 
-import type { Page } from 'playwright';
-
-type LoadState = NonNullable<Parameters<Page['waitForLoadState']>[0]>;
-
-interface WaitOptions {
-  readonly waitUntil?: LoadState | 'commit';
-  readonly timeout?: number;
-}
+import type { Frame, Page } from 'playwright';
 
 /**
- * Waits until the page has loaded, also when nobody announces it.
+ * Playwright's waits for a page to load, for a browser that does not always
+ * load it.
  *
  * The browser people use keeps the pages they leave in memory. Going back to
  * one shows it as it was: it does not load again, and Playwright, whose own
- * browsers have this switched off, waits for a load until its timeout. So the
- * document is asked as well. One that is complete has already fired its events.
+ * browsers have this switched off, waits for a load until its timeout. So next
+ * to each of its waits the document is asked too, and the first answer counts. A
+ * document that is complete has already fired its events. Everything else, such
+ * as errors and timeouts, stays as Playwright has it.
  */
-export async function untilLoaded(
-  page: Page,
-  state: LoadState = 'load',
-  options: { readonly timeout?: number } = {},
-): Promise<void> {
-  const announced = page.waitForLoadState(state, options);
-  // A complete document says nothing about the network.
-  if (state === 'networkidle') return announced;
-  await Promise.race([announced, untilComplete(page)]);
-}
+
+type LoadState = Parameters<Page['waitForLoadState']>[0];
+type HistoryOptions = Parameters<Page['goBack']>[0];
+type URLOptions = Parameters<Page['waitForURL']>[1];
+
+/** A complete document says that it loaded, and nothing about the network. */
+const isAboutLoading = (state: LoadState | 'commit' = 'load'): boolean =>
+  state === 'load' || state === 'domcontentloaded';
 
 /** Never rejects: when the page cannot be asked, Playwright's own wait decides. */
 async function untilComplete(page: Page): Promise<void> {
@@ -43,15 +37,46 @@ async function untilComplete(page: Page): Promise<void> {
   }
 }
 
-/**
- * Does something that ends in a navigation, `navigate`, and waits until the
- * page it leads to has loaded, as far as `waitUntil` asks.
- */
-export async function thenLoaded(
+export async function waitForLoadState(
   page: Page,
-  { waitUntil = 'load', ...rest }: WaitOptions = {},
-  navigate: (options: { waitUntil: 'commit'; timeout?: number }) => Promise<unknown>,
+  state: LoadState,
+  options: Parameters<Page['waitForLoadState']>[1],
 ): Promise<void> {
-  await navigate({ ...rest, waitUntil: 'commit' });
-  if (waitUntil !== 'commit') await untilLoaded(page, waitUntil, rest);
+  const loaded = page.waitForLoadState(state, options);
+  await (isAboutLoading(state) ? Promise.race([loaded, untilComplete(page)]) : loaded);
+}
+
+export async function waitForURL(
+  page: Page,
+  url: Parameters<Page['waitForURL']>[0],
+  options: URLOptions,
+): Promise<void> {
+  const loaded = page.waitForURL(url, options);
+  if (!isAboutLoading(options?.waitUntil)) return loaded;
+  const shown = page.waitForURL(url, { ...options, waitUntil: 'commit' });
+  await Promise.race([loaded, shown.then(() => untilComplete(page))]);
+}
+
+/** `page.goBack()` or `page.goForward()`. */
+export async function goThroughHistory(
+  page: Page,
+  direction: 'goBack' | 'goForward',
+  options: HistoryOptions,
+): Promise<void> {
+  let onNavigated = (_frame: Frame): void => {};
+  // With nowhere to go nothing navigates, and Playwright returns by itself.
+  const shown = new Promise<void>((resolve) => {
+    onNavigated = (frame) => {
+      if (frame === page.mainFrame()) resolve();
+    };
+  });
+  page.on('framenavigated', onNavigated);
+  try {
+    const loaded = page[direction](options);
+    await (isAboutLoading(options?.waitUntil)
+      ? Promise.race([loaded, shown.then(() => untilComplete(page))])
+      : loaded);
+  } finally {
+    page.off('framenavigated', onNavigated);
+  }
 }

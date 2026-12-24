@@ -21,7 +21,7 @@ import {
   type UploadFiles,
 } from './forms';
 import { type EndWatch, watchInput } from './internal/input-watch';
-import { thenLoaded, untilLoaded } from './internal/load-state';
+import { goThroughHistory, waitForLoadState, waitForURL } from './internal/load-state';
 import { selectSubstringInElement } from './internal/select-substring';
 import {
   executeClear,
@@ -1395,19 +1395,19 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     },
     async goBack(opts) {
       await performAction({ type: 'goBack', params: {} }, async () => {
-        await thenLoaded(page, opts, (options) => page.goBack(options));
+        await goThroughHistory(page, 'goBack', opts);
       });
     },
     async goForward(opts) {
       await performAction({ type: 'goForward', params: {} }, async () => {
-        await thenLoaded(page, opts, (options) => page.goForward(options));
+        await goThroughHistory(page, 'goForward', opts);
       });
     },
     waitForLoadState(state, opts) {
-      return untilLoaded(page, state, opts);
+      return waitForLoadState(page, state, opts);
     },
     waitForURL(url, opts) {
-      return thenLoaded(page, opts, (options) => page.waitForURL(url, options));
+      return waitForURL(page, url, opts);
     },
     setViewportSize(size) {
       return page.setViewportSize(size);

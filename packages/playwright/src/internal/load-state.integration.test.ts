@@ -12,7 +12,12 @@ const page = (path: string) => `<title>${path}</title>
     addEventListener('pageshow', (event) => { restored = event.persisted; });
   </script>`;
 
-describe('a browser that keeps pages in memory (integration)', () => {
+describe.each([
+  // As in the browser people use, and unlike in the ones Playwright starts.
+  { memory: 'keeps pages in memory', ignoreDefaultArgs: ['--disable-back-forward-cache'] },
+  { memory: 'loads every page again', ignoreDefaultArgs: [] },
+])('in a browser that $memory (integration)', ({ memory, ignoreDefaultArgs }) => {
+  const isKept = memory.startsWith('keeps');
   let browser: Browser;
   let server: Server;
   let site: string;
@@ -29,12 +34,8 @@ describe('a browser that keeps pages in memory (integration)', () => {
     });
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
     site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
-    // As in the browser people use, and unlike in the ones Playwright starts. The
-    // channel is because the lighter build it uses by default cannot do it.
-    browser = await chromium.launch({
-      channel: 'chromium',
-      ignoreDefaultArgs: ['--disable-back-forward-cache'],
-    });
+    // The lighter build that Playwright uses by default cannot keep pages.
+    browser = await chromium.launch({ channel: 'chromium', ignoreDefaultArgs });
   });
 
   afterAll(async () => {
@@ -56,11 +57,11 @@ describe('a browser that keeps pages in memory (integration)', () => {
     await human.goto(`${site}/item`);
 
     await human.goBack();
-    expect(await shown()).toEqual(['/list', true]);
+    expect(await shown()).toEqual(['/list', isKept]);
     await human.goForward();
-    expect(await shown()).toEqual(['/item', true]);
+    expect(await shown()).toEqual(['/item', isKept]);
     await human.goBack({ waitUntil: 'domcontentloaded' });
-    expect(await shown()).toEqual(['/list', true]);
+    expect(await shown()).toEqual(['/list', isKept]);
   });
 
   it('waits for a page that the site itself went back to', async () => {
@@ -70,13 +71,16 @@ describe('a browser that keeps pages in memory (integration)', () => {
     await human.waitForURL('**/list');
     await human.waitForLoadState();
 
-    expect(await shown()).toEqual(['/list', true]);
+    expect(await shown()).toEqual(['/list', isKept]);
   });
 
-  it('does nothing when there is nowhere to go', async () => {
-    await human.goForward();
+  it('returns at once when there is nowhere to go, even while the page loads', async () => {
+    await tab.route('**/slow.png', () => {});
+    await tab.goto(`${site}/slow`, { waitUntil: 'commit' });
 
-    expect(await shown()).toEqual(['/list', false]);
+    await human.goForward({ timeout: 1500 });
+
+    expect(await tab.title()).toBe('/slow');
   });
 
   it('still waits for a page that has to load', async () => {
@@ -95,6 +99,11 @@ describe('a browser that keeps pages in memory (integration)', () => {
       location.href = '/slow';
     });
 
-    await expect(human.waitForURL('**/slow', { timeout: 600 })).rejects.toThrow('Timeout 600ms');
+    await expect(human.waitForURL('**/slow', { timeout: 600 })).rejects.toThrow(
+      'page.waitForURL: Timeout 600ms',
+    );
+    await expect(human.waitForLoadState('load', { timeout: 300 })).rejects.toThrow(
+      'page.waitForLoadState: Timeout 300ms',
+    );
   });
 });
