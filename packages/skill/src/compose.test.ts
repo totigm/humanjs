@@ -90,6 +90,26 @@ describe('mergeAgentsMd on a file edited by hand', () => {
     expect(twice.split(AGENTS_END)).toHaveLength(2);
   });
 
+  it('does not take a mention of the markers for the markers', () => {
+    const mention = `Only what is between ${AGENTS_START} and ${AGENTS_END} is generated.`;
+    const own = `# Project\n\n${mention}\n\nUse \`${AGENTS_START}\` for that.\n\nNever skip these.\n`;
+
+    const once = mergeAgentsMd(own, BODY);
+    expect(once.startsWith(own.trimEnd())).toBe(true);
+    const twice = mergeAgentsMd(once, '# HumanJS\n\nUPDATED guidance.\n');
+    expect(twice.startsWith(own.trimEnd())).toBe(true);
+    expect(twice).toContain('UPDATED guidance.');
+    expect(twice).not.toContain('Some guidance.');
+  });
+
+  it('finds the block in a file with Windows line endings', () => {
+    const windows = mergeAgentsMd('# Project\n', BODY).replaceAll('\n', '\r\n');
+    const updated = mergeAgentsMd(`${windows}Keep me.\r\n`, '# HumanJS\n\nUPDATED guidance.\n');
+    expect(updated.split(AGENTS_START)).toHaveLength(2);
+    expect(updated).toContain('UPDATED guidance.');
+    expect(updated.endsWith(`${AGENTS_END}\r\nKeep me.\r\n`)).toBe(true);
+  });
+
   it('copies the body literally', () => {
     const body = 'Costs $& and $1, `$$`.\n';
     expect(mergeAgentsMd(mergeAgentsMd('# Project\n', BODY), body)).toContain(body.trim());
