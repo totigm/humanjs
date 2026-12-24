@@ -29,4 +29,4 @@ The recorder writes down what you did, so that replaying it ends in the same pla
 - A drag that starts and ends on one element records where the pointer went, and drags have a selector picker for each end.
 - Choosing a file adds an `upload` step for you to complete with its path.
 
-Steps that cannot be replayed yet say so, in the dashboard and as a comment in the export: the ones in an iframe or another tab, clicks with a key held, uploads without a path, and fields with a picker of their own. A run leaves them out.
+Steps that cannot be replayed yet say so, in the dashboard and as a comment in the export: the ones in an iframe or another tab, clicks with a key held, and uploads without a path. A run leaves them out.

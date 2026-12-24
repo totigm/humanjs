@@ -33,8 +33,5 @@ export function replayNote(step: NotedStep): string | null {
     const held = modifiers.map((name) => (name === 'Mod' ? 'Ctrl or Cmd' : name)).join(' and ');
     return `done with ${held} held down, will not replay: human.${step.type}() holds no keys`;
   }
-  if (step.type === 'type' && typeof step.params.control === 'string') {
-    return `will not replay: human.type() cannot set a ${step.params.control} field; use page.locator(...).fill() with this value`;
-  }
   return null;
 }

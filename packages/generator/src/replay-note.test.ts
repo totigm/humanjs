@@ -31,10 +31,4 @@ describe('replayNote', () => {
     expect(click(['Mod'])).toContain('done with Ctrl or Cmd held down');
     expect(click(['Mod', 'Shift'])).toContain('Ctrl or Cmd and Shift');
   });
-
-  it('says that no primitive sets a field with a picker of its own', () => {
-    expect(replayNote({ type: 'type', params: { target: '#d', control: 'date' } })).toContain(
-      'human.type() cannot set a date field',
-    );
-  });
 });

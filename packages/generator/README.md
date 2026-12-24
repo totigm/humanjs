@@ -45,7 +45,6 @@ Some steps are recorded and cannot be replayed yet. The dashboard says why on ea
 - Anything in an iframe or another tab.
 - A click with Ctrl, Cmd, Shift or Alt held. No HumanJS action holds a key while it clicks.
 - An upload, until you type the path of each file: a page never says where the file you picked is.
-- A date, time, month, week or color field. `human.type()` cannot set them, so the step holds the value for `page.locator(...).fill()`.
 
 ## The editor
 

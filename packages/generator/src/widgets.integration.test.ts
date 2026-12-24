@@ -522,7 +522,6 @@ const scenarios: Scenario[] = [
       await expect.poll(() => steps().at(-1)).toBe('scroll to:300 in #list');
     },
     steps: ['scroll to:300 in #list'],
-    notReplayed: '`within` reaches replay and codegen with another change',
   },
 
   // ────────── secrets ──────────

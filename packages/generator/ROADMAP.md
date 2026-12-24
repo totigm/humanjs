@@ -28,8 +28,6 @@ Each adds a real subsystem, so they stay out of the first cut:
 - **Insert / re-record mid-timeline** — append or splice new actions into an existing recording without starting over.
 - ~~**`human.selectText(target)` primitive + capture**~~ — _shipped._ Text-selection primitive (`@humanjs/core` + `@humanjs/playwright` + MCP + codegen) plus recorder capture. Whole-element highlights record a plain `selectText`; partial highlights record `selectText(target, { text })` with the exact substring, reproduced by finding that text inside the element (not by coordinates).
 - **Iframes and other tabs** — steps from them are recorded and marked, and do not replay. Replaying them needs selectors that go through a frame, and a replay that follows a new tab.
-- **Date, time, month, week and color fields** — the value is recorded in the form `locator.fill()` takes, and no HumanJS primitive sets one yet.
-
 ## Deliberately out of scope
 
 - **LLM-named selectors / AI step descriptions** — the role + accessible-name inference is sufficient and adds no API-key dependency or per-run cost.
