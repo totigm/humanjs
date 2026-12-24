@@ -20,6 +20,8 @@ export interface ReadingContext {
   readonly page: Page;
   readonly personality: Personality;
   readonly rng: Rng;
+  /** A stream of its own for scans that cannot be the ones `rng` planned. */
+  readonly scanRng: Rng;
   readonly speed: Speed;
   /**
    * Last known cursor position. Used as the starting point for an eye-scan
@@ -192,6 +194,11 @@ const MOVE_MS = 1000 / 60;
  * Prose leaves room to spare: a line takes seconds to read. A table does not.
  * Every cell is a line of its own, a couple of words long, so its sweeps get
  * fewer points, and below {@link MIN_STEPS_PER_SEGMENT} the eye skips lines.
+ *
+ * How much of a text is on screen, and how many lines it takes, is up to the
+ * page. It must not decide what the rest of a seeded session does, so the scan
+ * of the whole text is always planned from `ctx.rng`, for the draws it makes. A
+ * scan that has to differ from it is planned again, from `ctx.scanRng`.
  */
 async function planScan(
   locator: Locator,
@@ -203,22 +210,27 @@ async function planScan(
   // Per-line rects make sweeps land on actual text edges, not the
   // element's full width — important for `<pre>` / `<code>` blocks
   // where individual lines are far narrower than the container.
-  const visible = await getLineRects(locator);
-  if (visible?.length === 0) return [];
-
+  const lines = await getLineRects(locator);
   const start = ctx.getMousePosition();
-  if (!visible) return planReadingScan(box, ctx.rng, { start });
+  const whole = planReadingScan(box, ctx.rng, {
+    start,
+    lineRects: lines.all.length > 0 ? lines.all : undefined,
+    stepsPerSegment: STEPS_PER_SEGMENT,
+  });
+  if (lines.all.length === 0) return whole;
+  if (lines.visible.length === 0) return [];
 
   // Two segments per line: over to its start, and across it.
   const affordable = durationMs / MOVE_MS / 2;
-  const lines = thinOut(visible, Math.max(1, Math.floor(affordable / MIN_STEPS_PER_SEGMENT)));
-  return planReadingScan(box, ctx.rng, {
+  const steps = Math.floor(affordable / lines.visible.length);
+  const isWholeInView = lines.visible.length === lines.all.length && !lines.isCut;
+  if (isWholeInView && steps >= STEPS_PER_SEGMENT) return whole;
+
+  const most = Math.max(1, Math.floor(affordable / MIN_STEPS_PER_SEGMENT));
+  return planReadingScan(box, ctx.scanRng, {
     start,
-    lineRects: lines,
-    stepsPerSegment: Math.max(
-      MIN_STEPS_PER_SEGMENT,
-      Math.min(STEPS_PER_SEGMENT, Math.floor(affordable / lines.length)),
-    ),
+    lineRects: thinOut(lines.visible, most),
+    stepsPerSegment: Math.max(MIN_STEPS_PER_SEGMENT, Math.min(STEPS_PER_SEGMENT, steps)),
   });
 }
 
@@ -231,10 +243,19 @@ function thinOut<T>(items: readonly T[], limit: number): readonly T[] {
   );
 }
 
+/** The lines of an element's text. */
+interface TextLines {
+  /** Every one, wherever it is. Empty when the element renders no text. */
+  readonly all: BoundingBox[];
+  /** What is on screen of them. */
+  readonly visible: BoundingBox[];
+  /** Whether some of `visible` are shorter than the line they are part of. */
+  readonly isCut: boolean;
+}
+
 /**
- * Returns one rect per line of *text* inside the element that is on screen,
- * in viewport coordinates (same space as `locator.boundingBox()`), or `null`
- * when the element renders no text of its own.
+ * Returns one rect per line of *text* inside the element, in viewport
+ * coordinates (same space as `locator.boundingBox()`).
  *
  * Walks text-node descendants and collects each text node's line rects via
  * `Range.getClientRects()`. This is the only way to get tight per-line
@@ -246,10 +267,11 @@ function thinOut<T>(items: readonly T[], limit: number): readonly T[] {
  * are merged so the planner sweeps each line as a single L→R stroke
  * rather than zigzagging through inline siblings.
  *
- * Lines outside the viewport, or scrolled out of a container, are left out:
- * nobody reads those, and a cursor sent there leaves the window.
+ * Lines outside the viewport, or scrolled out of a container, are not among
+ * the visible ones: nobody reads those, and a cursor sent there leaves the
+ * window.
  */
-async function getLineRects(locator: Locator): Promise<BoundingBox[] | null> {
+async function getLineRects(locator: Locator): Promise<TextLines> {
   return locator.evaluate((el) => {
     type Rect = { x: number; y: number; width: number; height: number };
     const doc = el.ownerDocument;
@@ -266,7 +288,7 @@ async function getLineRects(locator: Locator): Promise<BoundingBox[] | null> {
         }
       }
     }
-    if (rects.length === 0) return null;
+    if (rects.length === 0) return { all: [], visible: [], isCut: false };
 
     // Merge rects that sit on the same visual line — text broken by inline
     // siblings ("hello <strong>bold</strong> world") produces three rects
@@ -300,15 +322,18 @@ async function getLineRects(locator: Locator): Promise<BoundingBox[] | null> {
       bottom = Math.min(bottom, clip.bottom);
     }
     const visible: Rect[] = [];
+    let isCut = false;
     for (const r of merged) {
       // The cursor sweeps a line through its middle.
       const middle = r.y + r.height / 2;
       const from = Math.max(left, r.x);
       const to = Math.min(right, r.x + r.width);
       if (middle >= top && middle <= bottom && to > from) {
-        visible.push({ ...r, x: from, width: to - from });
+        const isWhole = from === r.x && to === r.x + r.width;
+        visible.push(isWhole ? r : { ...r, x: from, width: to - from });
+        if (!isWhole) isCut = true;
       }
     }
-    return visible;
+    return { all: merged, visible, isCut };
   });
 }

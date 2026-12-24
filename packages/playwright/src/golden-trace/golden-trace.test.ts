@@ -1,6 +1,6 @@
 import type { Locator, Page } from 'playwright';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { createHuman, type Human, type PresetName } from '../index';
+import { createHuman, type Human, type PersonalityConfig, type PresetName } from '../index';
 
 /**
  * What a seed produces, pinned.
@@ -36,8 +36,8 @@ const GOLDEN: Record<PresetName, readonly string[]> = {
     'scroll: 36 calls in 206ms, ending in wheel 0.00,2.00 #dd6262d3',
     'hover: 27 calls in 59ms, ending in hover #card 343.91,269.94 #22f4d94f',
     'drag: 55 calls in 114ms, ending in up #ddf4d4f3',
-    'read: 85 calls in 1437ms, ending in move 328.00,478.00 #14b34614',
-    'scroll in a list: 38 calls in 135ms, ending in scrollTo 300 #5189230a',
+    'read: 85 calls in 1437ms, ending in move 328.00,478.00 #6c522a06',
+    'scroll in a list: 38 calls in 172ms, ending in scrollTo 300 #5189230a',
   ],
   distracted: [
     'move: 26 calls in 550ms, ending in move 640.00,360.00 #37a63089',
@@ -239,7 +239,8 @@ describe('golden trace', () => {
     vi.unstubAllGlobals();
   });
 
-  async function trace(personality: PresetName): Promise<string[]> {
+  /** Runs a flow and returns what each step of it dispatched, and how long it took. */
+  async function run(personality: PersonalityConfig, flow = FLOW) {
     const { page, take } = tracedPage();
     const human = await createHuman(page, {
       personality,
@@ -247,22 +248,41 @@ describe('golden trace', () => {
       cursor: false,
       pointer: 'mouse',
     });
-    const lines: string[] = [];
-    for (const [name, act] of FLOW) {
+    const steps: Array<{ name: string; calls: string[]; ms: number }> = [];
+    for (const [name, act] of flow) {
       const startedAt = clock;
       await act(human);
-      const calls = take();
-      lines.push(
-        `${name}: ${calls.length} calls in ${Math.round(clock - startedAt)}ms, ` +
-          `ending in ${calls.at(-1)} #${fingerprint(calls)}`,
-      );
+      steps.push({ name, calls: take(), ms: clock - startedAt });
     }
-    return lines;
+    return steps;
   }
 
   for (const personality of Object.keys(GOLDEN) as PresetName[]) {
     it(`dispatches what it always has with the ${personality} preset`, async () => {
-      expect(await trace(personality)).toEqual(GOLDEN[personality]);
+      const trace = (await run(personality)).map(
+        ({ name, calls, ms }) =>
+          `${name}: ${calls.length} calls in ${Math.round(ms)}ms, ` +
+          `ending in ${calls.at(-1)} #${fingerprint(calls)}`,
+      );
+      expect(trace).toEqual(GOLDEN[personality]);
     });
   }
+
+  // How long a text is, and how much of it is on screen, is up to the page.
+  it('goes on the same after a read that had no time for its whole scan', async () => {
+    const after = async (wpm: number) => {
+      const flow: typeof FLOW = [
+        ['read', (human) => human.read('#name')],
+        ['move', (human) => human.move({ x: 640, y: 360 })],
+        ['type', (human) => human.type('#save', 'the same rhythm')],
+      ];
+      return run({ extends: 'careful', reading: { wpm, jitter: 0 } }, flow);
+    };
+    const [slow, hurried] = [await after(200), await after(4000)];
+    expect(hurried[0]?.calls.length).toBeLessThan(slow[0]?.calls.length ?? 0);
+    // The move starts where the read left the cursor, which is not the same
+    // line for both. From where it ends, everything is.
+    expect(hurried[2]?.calls).toEqual(slow[2]?.calls);
+    expect(hurried[2]?.ms).toBeCloseTo(slow[2]?.ms ?? 0, 6);
+  });
 });

@@ -761,7 +761,12 @@ export interface HumanRecordOptions {
 export async function createHuman(page: Page, options: CreateHumanOptions = {}): Promise<Human> {
   const personality = resolvePersonality(options.personality ?? 'careful');
   const rng = createRng(options.seed);
-  const sideRng = createRng(options.seed === undefined ? undefined : `${options.seed}/side`);
+  // Streams for motion that is not part of the original sequence, each its own,
+  // so that none of them shifts the draws of another.
+  const streamFor = (purpose: string) =>
+    createRng(options.seed === undefined ? undefined : `${options.seed}/${purpose}`);
+  const sideRng = streamFor('side');
+  const scanRng = streamFor('scan');
   const speed = options.speed ?? 'human';
   const plugins = options.plugins ?? [];
   const pointer = await resolvePointer(page, options.pointer ?? 'auto');
@@ -1122,6 +1127,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
               page,
               personality,
               rng,
+              scanRng,
               speed,
               // Read shares the session's tracked cursor position so an eye
               // scan starts from where the last click left off, and the next

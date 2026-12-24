@@ -9,4 +9,4 @@
 - The cursor sweeps only the lines that are on screen, not ones below the fold or scrolled out of their container.
 - Its moves are limited to what fits in the read: one per frame. A table of 75 cells, planned as a 33 second read, took 75 seconds, because every cell got 60 moves. It takes 33 now. Where there is no time for a proper sweep of every line, some are skipped.
 
-Seeded scans are unchanged for text that has time for all its moves, which is most prose at the default speed, and different where the limit applies.
+Seeded scans are unchanged for text that is on screen and has time for all its moves, which is most prose at the default speed. Where either limit applies the scan is another one, and everything after it in the run stays the same.
