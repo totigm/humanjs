@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Personality } from '../personality';
 import { careful, distracted, fast, precise } from '../presets';
-import { resolvePersonality } from './index';
+import { isPresetName, type PresetName, resolvePersonality } from './index';
 
 describe('resolvePersonality', () => {
   describe('preset name', () => {
@@ -11,6 +11,22 @@ describe('resolvePersonality', () => {
       expect(resolvePersonality('distracted')).toBe(distracted);
       expect(resolvePersonality('precise')).toBe(precise);
     });
+  });
+
+  describe('unknown name', () => {
+    // A name reaches this function through a cast, from a config file or from
+    // plain JavaScript, where the type protects nobody.
+    for (const name of ['carefull', 'careful+fast@0.50', 'constructor', '']) {
+      it(`rejects ${JSON.stringify(name)} and lists the valid ones`, () => {
+        expect(() => resolvePersonality(name as PresetName)).toThrow(
+          `Unknown personality ${JSON.stringify(name)}. Expected careful, distracted, fast, precise`,
+        );
+        expect(() => resolvePersonality({ extends: name as PresetName })).toThrow(
+          /Unknown personality/,
+        );
+        expect(isPresetName(name)).toBe(false);
+      });
+    }
   });
 
   describe('full Personality', () => {
