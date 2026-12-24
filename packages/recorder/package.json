@@ -64,7 +64,8 @@
     "clean": "rm -rf dist .turbo"
   },
   "dependencies": {
-    "@humanjs/playwright": "workspace:*"
+    "@humanjs/playwright": "workspace:*",
+    "ffmpeg-static": "^5.2.0"
   },
   "peerDependencies": {
     "playwright": ">=1.40.0"

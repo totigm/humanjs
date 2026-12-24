@@ -1,13 +1,13 @@
-import { spawn } from 'node:child_process';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import type { TargetShift } from '@humanjs/core';
-import ffmpegStatic from 'ffmpeg-static';
 import type { CaptureResult } from './capture';
 import { generateHumanJS, generatePlaywrightTest, type PlaywrightTestOptions } from './codegen';
+import { runFfmpeg } from './ffmpeg';
 
 export type { PlaywrightTestOptions } from './codegen';
 export { generateHumanJS, generatePlaywrightTest } from './codegen';
+export { resolveFfmpeg } from './ffmpeg';
 export type {
   RecordReplayOptions,
   ReplayOptions,
@@ -16,10 +16,6 @@ export type {
   ReplayStepUpdate,
 } from './replay';
 export { recordReplay, replayTimeline } from './replay';
-
-// `ffmpeg-static` returns the absolute path of a bundled ffmpeg binary at
-// require time, or `null` on platforms it can't support. We resolve once.
-const FFMPEG_PATH = ffmpegStatic as unknown as string | null;
 
 /**
  * Encoding quality preset. Picks the per-frame capture quality + the
@@ -522,27 +518,4 @@ function buildConcatFile(
     lines.push(`file '${last.path.replaceAll("'", "'\\''")}'`);
   }
   return `${lines.join('\n')}\n`;
-}
-
-function runFfmpeg(args: readonly string[]): Promise<void> {
-  if (!FFMPEG_PATH) {
-    return Promise.reject(
-      new Error(
-        'ffmpeg-static did not bundle a binary for this platform. ' +
-          'Install system ffmpeg and set FFMPEG_PATH, or run on a supported platform.',
-      ),
-    );
-  }
-  return new Promise<void>((resolve, reject) => {
-    const proc = spawn(FFMPEG_PATH, [...args]);
-    let stderr = '';
-    proc.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    proc.on('error', reject);
-    proc.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg exited with code ${code}\n${stderr.trim()}`));
-    });
-  });
 }

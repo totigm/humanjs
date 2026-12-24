@@ -118,6 +118,7 @@ export {
   type ReplayStepUpdate,
   recordReplay,
   replayTimeline,
+  resolveFfmpeg,
   type Timeline,
   type TimelineEvent,
   type ToGifOptions,
