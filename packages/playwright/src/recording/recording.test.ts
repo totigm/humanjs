@@ -1,4 +1,5 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { existsSync } from 'node:fs';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -157,6 +158,49 @@ describe('Recording', () => {
         await expect(rec.toGif('/tmp/x.mp4')).rejects.toThrowError(/Use \.gif/);
       } finally {
         await capture.cleanup();
+      }
+    });
+  });
+
+  describe('save', () => {
+    const events = [{ type: 'click', params: { target: '#go' }, tMs: 0, durationMs: 5 }];
+
+    it('writes the timeline, a test or a script, by extension', async () => {
+      const rec = new Recording(null, 0, 100, { ...EMPTY_TIMELINE, events });
+      const dir = await mkdtemp(join(tmpdir(), 'humanjs-save-'));
+      try {
+        const written = async (name: string): Promise<string> => {
+          // The folder does not exist yet: every exporter creates it.
+          const path = join(dir, 'out', name);
+          expect(await rec.save(path)).toBe(path);
+          return readFile(path, 'utf8');
+        };
+        expect(JSON.parse(await written('flow.json'))).toEqual(rec.timeline);
+        expect(await written('flow.spec.ts')).toContain("test('recorded session'");
+        expect(await written('flow.test.ts')).toContain("test('recorded session'");
+        const script = await written('flow.ts');
+        expect(script).toContain("human.click('#go')");
+        expect(script).not.toContain("test('recorded session'");
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
+    });
+
+    it('sends video and GIF to their exporters', async () => {
+      const rec = new Recording(null, 0, 100, EMPTY_TIMELINE);
+      await expect(rec.save('x.mp4')).rejects.toThrowError(/toVideo\(\) requires video capture/);
+      await expect(rec.save('x.webm')).rejects.toThrowError(/toVideo\(\) requires video capture/);
+      await expect(rec.save('x.gif')).rejects.toThrowError(/toGif\(\) requires video capture/);
+    });
+
+    it('refuses an unsupported extension without touching the disk', async () => {
+      const rec = new Recording(null, 0, 100, EMPTY_TIMELINE);
+      const dir = await mkdtemp(join(tmpdir(), 'humanjs-save-'));
+      try {
+        await expect(rec.save(join(dir, 'out', 'flow.avi'))).rejects.toThrowError(/not supported/);
+        expect(existsSync(join(dir, 'out'))).toBe(false);
+      } finally {
+        await rm(dir, { recursive: true, force: true });
       }
     });
   });

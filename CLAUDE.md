@@ -101,6 +101,7 @@ await human.press('Mod+S');               // chord — 'Mod' auto-maps: Meta on 
 await human.press('Tab');                  // bare key — single keys work too
 
 const rec = await human.record(async () => { /* actions */ });
+await rec.save('out.mp4');                   // picks the exporter below from the extension
 await rec.toVideo('out.mp4');                // shipped
 await rec.toGif('out.gif');                   // shipped
 await rec.toTimeline('session.json');         // shipped

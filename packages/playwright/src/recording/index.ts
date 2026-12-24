@@ -4,10 +4,12 @@ import type { TargetShift } from '@humanjs/core';
 import type { CaptureResult } from './capture';
 import { generateHumanJS, generatePlaywrightTest, type PlaywrightTestOptions } from './codegen';
 import { runFfmpeg } from './ffmpeg';
+import { resolveRecordingFormat } from './format';
 
 export type { PlaywrightTestOptions } from './codegen';
 export { generateHumanJS, generatePlaywrightTest } from './codegen';
 export { resolveFfmpeg } from './ffmpeg';
+export { type RecordingFormat, recordingNeedsFrames, resolveRecordingFormat } from './format';
 export type {
   RecordReplayOptions,
   ReplayOptions,
@@ -248,6 +250,35 @@ export class Recording {
       durationMs: this.durationMs,
       events: this.#timelineSource.events,
     };
+  }
+
+  /**
+   * Writes the recording to `outputPath` in the format its extension asks for:
+   *
+   * - `.mp4`, `.webm` — video, as {@link toVideo}
+   * - `.gif` — animated GIF, as {@link toGif}
+   * - `.json` — the timeline, as {@link toTimeline}
+   * - `.spec.ts`, `.test.ts` — a Playwright test, as {@link toPlaywright}
+   * - `.ts` — a HumanJS script, as {@link toHumanJS}
+   *
+   * An unsupported extension is refused before anything is written. Call the
+   * exporter itself when you need its options.
+   *
+   * @returns the resolved output path.
+   */
+  async save(outputPath: string): Promise<string> {
+    switch (resolveRecordingFormat(outputPath)) {
+      case 'video':
+        return this.toVideo(outputPath);
+      case 'gif':
+        return this.toGif(outputPath);
+      case 'timeline':
+        return this.toTimeline(outputPath);
+      case 'playwright':
+        return this.toPlaywright(outputPath);
+      case 'humanjs':
+        return this.toHumanJS(outputPath);
+    }
   }
 
   /**
