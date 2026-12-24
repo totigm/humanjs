@@ -179,20 +179,62 @@ function needsSleepImport(timeline: Timeline): boolean {
   return timeline.events.some((e) => e.type === 'sleep');
 }
 
+/** Options for {@link generateHumanJS} / `Recording.toHumanJS`. */
+export interface HumanJSScriptOptions {
+  /**
+   * Export the session as a flow for `npx @humanjs/cli run`, which brings the
+   * browser and the `human`, instead of as a script that opens its own.
+   * Nothing has to be installed next to a flow. Default false.
+   */
+  readonly flow?: boolean;
+}
+
+/** The flags that make `humanjs run` replay a flow as it was recorded. */
+function runFlags(timeline: Timeline): string {
+  const { personality, speed, seed } = timeline;
+  // What is left out is what the command does by itself.
+  const flags = [
+    ...(personality === 'careful' ? [] : [`--personality ${personality}`]),
+    ...(speed === 'human' ? [] : [`--speed ${speed}`]),
+    ...(seed === null ? [] : [`--seed ${JSON.stringify(String(seed))}`]),
+  ];
+  if (flags.length === 0) return '';
+  // It goes in a comment, which a line break would end.
+  return `, recorded with ${flags.join(' ').replace(/[\r\n\u2028\u2029]+/g, ' ')}`;
+}
+
+function generateFlow(timeline: Timeline, events: readonly TimelineEvent[]): string {
+  const body = events
+    .map((e) =>
+      // From the `human` it is given, so that the only import is a type and the
+      // file runs in a folder where the package is not installed.
+      e.type === 'sleep' ? `  await human.sleep(${Number(e.params.ms) || 0});` : emitAction(e),
+    )
+    .join('\n');
+  return `// A flow for \`npx @humanjs/cli run\`${runFlags(timeline)}.
+import type { Human } from '@humanjs/playwright';
+
+export default async (human: Human) => {
+${body}
+};
+`;
+}
+
 /**
  * Generates a standalone, runnable HumanJS script that replays the recorded
- * session. String selectors round-trip verbatim; raw coordinates and
- * un-captured inputs are emitted with a flag so they're easy to fix up.
+ * session, or a flow for the `humanjs` command with `{ flow: true }`. String
+ * selectors round-trip verbatim; raw coordinates and un-captured inputs are
+ * emitted with a flag so they're easy to fix up.
  */
-export function generateHumanJS(timeline: Timeline): string {
+export function generateHumanJS(timeline: Timeline, options: HumanJSScriptOptions = {}): string {
+  // Assertions are a test concept; the standalone replay script drops them.
+  const events = timeline.events.filter((e) => e.type !== 'assert');
+  if (options.flow) return generateFlow(timeline, events);
+
   const imports = needsSleepImport(timeline)
     ? "import { chromium, createHuman, sleep } from '@humanjs/playwright';"
     : "import { chromium, createHuman } from '@humanjs/playwright';";
-  // Assertions are a test concept; the standalone replay script drops them.
-  const body = timeline.events
-    .filter((e) => e.type !== 'assert')
-    .map((e) => emitAction(e))
-    .join('\n');
+  const body = events.map((e) => emitAction(e)).join('\n');
   return `${imports}
 
 async function main() {

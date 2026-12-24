@@ -18,6 +18,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `FfmpegTune`
 - `Human`
 - `HumanAction from '@humanjs/core'`
+- `HumanJSScriptOptions`
 - `HumanPlugin from '@humanjs/core'`
 - `HumanRecordOptions`
 - `HumanizePathOptions from '@humanjs/core'`
@@ -185,6 +186,10 @@ interface Human {
     pdf(options?: Parameters<Page['pdf']>[0]): Promise<Buffer>;
 }
 
+interface HumanJSScriptOptions {
+    readonly flow?: boolean;
+}
+
 interface HumanRecordOptions {
     readonly name?: string;
     readonly video?: boolean;
@@ -253,7 +258,7 @@ declare class Recording {
     toVideo(outputPath: string, options?: ToVideoOptions): Promise<string>;
     toGif(outputPath: string, options?: ToGifOptions): Promise<string>;
     toTimeline(outputPath: string): Promise<string>;
-    toHumanJS(outputPath: string): Promise<string>;
+    toHumanJS(outputPath: string, options?: HumanJSScriptOptions): Promise<string>;
     toPlaywright(outputPath: string, options?: PlaywrightTestOptions): Promise<string>;
     dispose(): Promise<void>;
     [Symbol.asyncDispose](): Promise<void>;
@@ -370,7 +375,7 @@ declare function createHuman(page: Page, options?: CreateHumanOptions): Promise<
 
 declare function describeTargetShifts(shifts: readonly TargetShift[]): string;
 
-declare function generateHumanJS(timeline: Timeline): string;
+declare function generateHumanJS(timeline: Timeline, options?: HumanJSScriptOptions): string;
 
 declare function generatePlaywrightTest(timeline: Timeline, options?: PlaywrightTestOptions): string;
 

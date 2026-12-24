@@ -2,11 +2,16 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import type { Pointer, TargetShift } from '@humanjs/core';
 import type { CaptureResult } from './capture';
-import { generateHumanJS, generatePlaywrightTest, type PlaywrightTestOptions } from './codegen';
+import {
+  generateHumanJS,
+  generatePlaywrightTest,
+  type HumanJSScriptOptions,
+  type PlaywrightTestOptions,
+} from './codegen';
 import { runFfmpeg } from './ffmpeg';
 import { resolveRecordingFormat } from './format';
 
-export type { PlaywrightTestOptions } from './codegen';
+export type { HumanJSScriptOptions, PlaywrightTestOptions } from './codegen';
 export { generateHumanJS, generatePlaywrightTest } from './codegen';
 export { resolveFfmpeg } from './ffmpeg';
 export { type RecordingFormat, recordingNeedsFrames, resolveRecordingFormat } from './format';
@@ -490,14 +495,17 @@ export class Recording {
    * writes it to `outputPath`. String selectors round-trip verbatim; typed
    * values are included when `captureInputs` was on (passwords masked).
    *
+   * `{ flow: true }` writes a flow for `npx @humanjs/cli run` instead, which
+   * opens the browser itself.
+   *
    * Independent of frame capture — works on timeline-only recordings and is
    * unaffected by `dispose()`.
    *
    * @returns the resolved output path.
    */
-  async toHumanJS(outputPath: string): Promise<string> {
+  async toHumanJS(outputPath: string, options?: HumanJSScriptOptions): Promise<string> {
     await mkdir(dirname(outputPath), { recursive: true });
-    await writeFile(outputPath, generateHumanJS(this.timeline), 'utf8');
+    await writeFile(outputPath, generateHumanJS(this.timeline, options), 'utf8');
     return outputPath;
   }
 
