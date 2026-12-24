@@ -334,6 +334,22 @@ describe('scroll (integration)', () => {
     });
   });
 
+  describe('a distance that is not one', () => {
+    for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+      it(`fails and names the option (${speed})`, async () => {
+        const human = await open(PAGE, { speed });
+        await human.scroll({ to: 300 });
+        await expect(human.scroll({ by: Number.NaN })).rejects.toThrow(/`by`.*not NaN/);
+        await expect(human.scroll({ to: Number.NaN })).rejects.toThrow(/`to`.*not NaN/);
+        await expect(human.scroll({ to: Number.POSITIVE_INFINITY })).rejects.toThrow(/'end'/);
+        await expect(
+          human.scroll({ by: undefined as unknown as number }, { within: '#list' }),
+        ).rejects.toThrow(/`by`.*not undefined/);
+        expect(await pageY()).toBe(300);
+      });
+    }
+  });
+
   describe('the cursor during a container scroll', () => {
     it('walks to the container instead of appearing there', async () => {
       const human = await open(PAGE);

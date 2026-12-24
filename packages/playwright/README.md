@@ -427,6 +427,8 @@ const { from, to, distance, durationMs } = await human.scroll('end');
 
 `to` is where the surface ended, read back from the page. Whatever the motion left undone is made up before returning, so `'human'` and `'instant'` end in the same place; a snap point can still pull the position to the nearest slide, and `to` then says so. If the page changed size on the way, an element target is measured again and followed, and a feed that grew is not chased.
 
+`{ by }` and `{ to }` take finite numbers and throw on anything else.
+
 A target or container that is missing, or that matches several elements, fails with Playwright's own error. An element that is on the page but not rendered (`display: none`) has nowhere to scroll to, and the scroll stays put.
 
 In `speed: 'instant'`, the page jumps directly via `window.scrollTo` — no wheel events — but the action still fires for observability.

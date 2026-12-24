@@ -182,6 +182,7 @@ export async function executeScroll(
   options: ScrollOptions = {},
 ): Promise<ScrollResult> {
   const { personality, rng, speed } = ctx;
+  refuseNonFinite(target);
   const surface: Surface = {
     page: ctx.page,
     container: resolveWithin(options.within, ctx),
@@ -341,6 +342,23 @@ async function readGeometry({ page, container, axis }: Surface): Promise<ScrollG
 /** The furthest position the surface can be scrolled to. */
 function scrollRange(geom: ScrollGeometry): number {
   return Math.max(0, geom.total - geom.viewport);
+}
+
+/**
+ * Fails on a distance or position that is not a number. They come out of a
+ * calculation on something that was not on the page, and the browser takes them
+ * for a 0: the scroll would go to the top, or nowhere, and report success.
+ */
+function refuseNonFinite(target: ScrollTarget | undefined): void {
+  if (typeof target !== 'object') return;
+  for (const option of ['by', 'to'] as const) {
+    const value = option in target ? (target as Record<string, unknown>)[option] : 0;
+    if (Number.isFinite(value)) continue;
+    throw new Error(
+      `Cannot scroll: \`${option}\` has to be a finite number of pixels, not ${value}. ` +
+        "To go all the way, use 'top' or 'end'.",
+    );
+  }
 }
 
 /**
