@@ -152,6 +152,26 @@ describe('humanized actions keep Playwright’s guarantees (integration)', () =>
       expect(results[0]?.targetShifts).toEqual([{ dx: 0, dy: 60 }]);
     });
 
+    it('is noticed on a page that is too busy to answer when the cursor arrives', async () => {
+      // Whatever moved the target is often still running. This page works for
+      // most of a second each time the cursor stops.
+      const { page, human, results, hits } = await open(SHIFTING);
+      await page.evaluate(() => {
+        let arrived: ReturnType<typeof setTimeout>;
+        addEventListener('mousemove', () => {
+          clearTimeout(arrived);
+          arrived = setTimeout(() => {
+            const started = performance.now();
+            while (performance.now() - started < 900);
+          }, 30);
+        });
+      });
+      await human.click('#save');
+
+      expect(await hits()).toEqual(['save']);
+      expect(results[0]?.targetShifts).toEqual([{ dx: 0, dy: 60 }]);
+    });
+
     it('leaves the result untouched when the page holds still', async () => {
       const { human, results, hits } = await open(
         `<body style="margin:0">

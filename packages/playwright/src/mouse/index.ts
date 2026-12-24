@@ -11,7 +11,7 @@ import type { Speed } from '../index';
 import { walkMouseAlongPath } from '../internal/mouse-walk';
 import { computeDwellTime, sleep, speedModeFactor } from '../internal/timing';
 import { executeScroll } from '../scroll';
-import { type Aim, type BoundingBox, inspectSpot, LOOK_TIMEOUT_MS } from './spot';
+import { type Aim, type BoundingBox, inspectSpot, LOOK_TIMEOUT_MS, untilPageAnswers } from './spot';
 
 /** Runtime dependencies for a humanized mouse action. */
 export interface MouseContext {
@@ -851,6 +851,7 @@ async function lookAgain(
 
 /** The element's box right now, or `null`. Never waits for one: see {@link LOOK_TIMEOUT_MS}. */
 async function measure(locator: Locator): Promise<BoundingBox | null> {
+  await untilPageAnswers(locator);
   return locator.boundingBox({ timeout: LOOK_TIMEOUT_MS }).catch(() => null);
 }
 
