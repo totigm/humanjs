@@ -18,6 +18,7 @@ import {
   type SelectOptionValues,
   type UploadFiles,
 } from './forms';
+import { mayBePassword } from './internal/password-field';
 import { selectSubstringInElement } from './internal/select-substring';
 import { executeClear, executePaste, executePress, executeType, type KeyOrChord } from './keyboard';
 import { executeClick, executeDrag, executeHover, executeMove, type MouseTarget } from './mouse';
@@ -675,6 +676,16 @@ export interface HumanRecordOptions {
   readonly captureInputs?: boolean;
 }
 
+/** What a recording keeps about an action beyond its public params. */
+interface RecordMeta {
+  inputValue?: string;
+}
+
+interface InputCapture {
+  readonly meta: RecordMeta;
+  readonly beforeInput?: (field: Locator) => Promise<void>;
+}
+
 /**
  * Creates a humanized session bound to a Playwright `Page`.
  *
@@ -736,7 +747,8 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   async function performAction<T>(
     action: HumanAction,
     actionFn: () => Promise<T>,
-    recordMeta?: { readonly inputValue?: string },
+    // Read after `actionFn` settles, so an action can fill it in on the way.
+    recordMeta?: Readonly<RecordMeta>,
   ): Promise<T> {
     for (const plugin of plugins) {
       await plugin.beforeAction?.(action);
@@ -804,33 +816,22 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     return target.toString?.() ?? 'locator';
   };
 
-  const isPointTarget = (target: MouseTarget): target is Point =>
-    typeof target !== 'string' && 'x' in target && 'y' in target && typeof target.x === 'number';
-
-  // The value a `type`/`paste` should record into the timeline: the real text
-  // when capture is on, `undefined` when it's off OR the target is a password
-  // field (masked by omission). Runs only while recording, so the extra
-  // attribute read costs nothing in normal use.
-  const captureInputValue = async (
-    target: MouseTarget,
-    value: string,
-  ): Promise<string | undefined> => {
-    if (activeRecordingEvents === null || !activeRecordingCaptureInputs) return undefined;
-    const locator =
-      typeof target === 'string' ? page.locator(target) : isPointTarget(target) ? null : target;
-    if (locator !== null) {
-      try {
-        // `type` is case-insensitive in the DOM, so normalize before matching
-        // (don't leak a value typed into `<input type="Password">`).
-        const fieldType = await locator.first().getAttribute('type', { timeout: 1000 });
-        if (fieldType?.toLowerCase() === 'password') {
-          return undefined;
-        }
-      } catch {
-        // Element type couldn't be read in time — capture the value anyway.
-      }
-    }
-    return value;
+  // How a `type`/`paste` gets its value into the timeline. The decision waits
+  // for `beforeInput`, which the executor calls with the field found and
+  // focused: asking any earlier means asking about an element that may not be
+  // there yet. If the action never gets that far, the value is never recorded.
+  // Outside a recording there is no callback, so normal use pays nothing.
+  const inputCapture = (value: string): InputCapture => {
+    const meta: RecordMeta = {};
+    if (activeRecordingEvents === null || !activeRecordingCaptureInputs) return { meta };
+    // An empty value types nothing, so there is no field to ask about.
+    if (value === '') return { meta: { inputValue: value } };
+    return {
+      meta,
+      beforeInput: async (locator) => {
+        if (!(await mayBePassword(locator))) meta.inputValue = value;
+      },
+    };
   };
 
   return {
@@ -884,7 +885,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       // be sensitive (passwords, tokens). Expose length only for observability.
       // The actual value reaches the timeline only via `recordMeta` (when
       // captureInputs is on and the field isn't a password) — never params.
-      const inputValue = await captureInputValue(target, value);
+      const { meta, beforeInput } = inputCapture(value);
       await performAction(
         { type: 'type', params: { target: description, length: value.length } },
         async () => {
@@ -899,9 +900,15 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           if (speed !== 'instant' && value.length > 0) {
             await executeClick(target, mouseCtx());
           }
-          await executeType(target, value, { page, personality, rng, speed });
+          await executeType(target, value, {
+            page,
+            personality,
+            rng,
+            speed,
+            beforeInput,
+          });
         },
-        inputValue !== undefined ? { inputValue } : undefined,
+        meta,
       );
     },
     async paste(target, value) {
@@ -909,7 +916,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       // Same privacy posture as `type`: pasted values may be sensitive
       // (passwords, tokens, secrets being pasted from a manager). Expose
       // length only; the real value reaches the timeline via `recordMeta`.
-      const inputValue = await captureInputValue(target, value);
+      const { meta, beforeInput } = inputCapture(value);
       await performAction(
         { type: 'paste', params: { target: description, length: value.length } },
         async () => {
@@ -919,9 +926,15 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           if (speed !== 'instant' && value.length > 0) {
             await executeClick(target, mouseCtx());
           }
-          await executePaste(target, value, { page, personality, rng, speed });
+          await executePaste(target, value, {
+            page,
+            personality,
+            rng,
+            speed,
+            beforeInput,
+          });
         },
-        inputValue !== undefined ? { inputValue } : undefined,
+        meta,
       );
     },
     async clear(target) {
