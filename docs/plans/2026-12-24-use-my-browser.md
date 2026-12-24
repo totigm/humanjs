@@ -10,12 +10,17 @@
 
 **Spec:** `docs/specs/2026-12-24-use-my-browser-design.md`
 
-**Base:** `release/december`, once the MCP fixes of #184 and #187 are in it. They rewrite how the server lets go of an attached browser.
+**Base:** `docs/skill` (#197), which is on top of `release/all-open` (#196).
 
 ## Global constraints
 
 - Chrome 144 or later, and browsers made from it. Never Firefox or Safari.
 - Playwright 1.60 or later for this feature: `connectOverCDP({ noDefaults: true })` appeared there. The peer range of the packages stays `>=1.49.0`.
+- **Tests and trials never touch the real browser of whoever runs them.** Every test uses a temporary home folder (`Machine.home`,
+  or `HOME` for a spawned process, with `PLAYWRIGHT_BROWSERS_PATH` set to where the browsers really are) or a `cdpUrl` of a Chromium it started.
+- Playwright is imported at run time only when somebody connects (`await import('playwright')`): the main entry of
+  `@humanjs/playwright` has only type imports of it today, and stays that way.
+- The person is asked for permission once per command or server, not once per window.
 - Off by default. Only a flag, an environment variable or an option in code turns it on; never a tool the agent can call.
 - It never closes the browser or a tab of the person's, never moves the system's mouse, and shows the cursor only in its own window.
 - Never framed as a way to look like someone else or to get past a site's checks.
@@ -77,7 +82,7 @@ export function findOpenBrowsers(machine?: Machine): Promise<FoundBrowser[]>;
 export function chooseBrowser(open: readonly FoundBrowser[], name?: MyBrowserName): FoundBrowser; // throws
 ```
 
-Profile folders. macOS is under `~/Library/Application Support`, Windows under `%LOCALAPPDATA%` (Opera: `%APPDATA%`), Linux under `~/.config`. A dash means the browser is not offered there.
+Profile folders. macOS is under `~/Library/Application Support`, Windows under `%LOCALAPPDATA%` (Opera: `%APPDATA%`), Linux under `$XDG_CONFIG_HOME`, or `~/.config` without it. A dash means the browser is not offered there.
 
 | id | macOS | Windows | Linux |
 |---|---|---|---|
@@ -192,6 +197,10 @@ it('can open a second window over the same connection');
 - [ ] **Step 3: Run both** → FAIL, module not found.
 - [ ] **Step 4: Implement.** Decisions the tests do not show:
   - Poll `findOpenBrowsers` every 500 ms while waiting for the checkbox.
+  - The unit tests pass on Playwright 1.49, and the browser tests of this module are skipped below 1.60, except the one for the refusal: the
+    compatibility workflow runs both on 1.49. `noDefaults` is not in the types of 1.49 either, and the package is type-checked against them.
+  - Reading the version has to work from the ESM and the CJS build (`pnpm check:packed` or a script against `dist/` proves it).
+  - What is listened to on the context is the `dialog` event and `page`, and nothing of a page that is not ours is read or kept.
   - `connectOverCDP(endpoint, { noDefaults: true, timeout: timeoutMs })`. The permission line is sent if connecting takes longer than 1 s. The version comes from `playwright/package.json`; `cdpUrl` needs it as well.
   - Window: a browser-level CDP session, `Target.createTarget({ url: 'about:blank', newWindow: true })`, then the page whose `Target.getTargetInfo` has that `targetId`. With `noDefaults`, focus emulation is off, and a covered window stops drawing: send `Emulation.setFocusEmulationEnabled` on a session of each page of ours, and keep that session open.
   - Ours are that page and, recursively, every page with an opener of ours. `installMouseHelper` goes on those pages, never on the context.
@@ -230,6 +239,7 @@ expect(text).toContain('Mode: a window in your own browser (Dia), with your logi
 
 - [ ] **Step 2: Run them** → FAIL.
 - [ ] **Step 3: Implement.** `mine` and `cdp` share one code path in `BrowserSource`: `#launch` calls `connectToMyBrowser`, `open` calls `openWindow`, `release` calls the window's `close`. Waiting is bounded in `#ensure` at 20 s, below the timeout of common MCP clients, with the attempt left running for its two minutes. Both keep the single-session rule.
+  When a call gives up waiting, `abandon()` must not end that attempt. Nothing the server reports (console, network, tabs) may come from a page that is not ours.
 - [ ] **Step 4: Run the unit and browser suites of the package** → PASS.
 - [ ] **Step 5: Rewrite "Attaching over CDP"** in the README around `HUMANJS_MY_BROWSER`, and remove the claim that attaching to an everyday Chrome is impossible. The privacy section says the agent acts with the person's accounts. Tell the agent in the server instructions to pass the steps on to the person.
 - [ ] **Step 6: Commit** with a minor changeset that also says that `HUMANJS_CDP_URL` now works in its own window instead of the first tab. `feat(mcp): work in the user's own browser`
@@ -238,7 +248,7 @@ expect(text).toContain('Mode: a window in your own browser (Dia), with your logi
 
 **Files:** modify `packages/cli/src/{args,session,index}.ts`, `commands/check.ts`, their tests, `README.md`.
 
-**Consumes:** `openInMyBrowser`, `parseMyBrowserName`.
+**Consumes:** `connectToMyBrowser`, `openInMyBrowser`, `parseMyBrowserName`.
 
 **Produces:** `CliOptions.myBrowser?: true | MyBrowserName`.
 
@@ -255,7 +265,10 @@ expect(() => parse('check', url, '--my-browser')).toThrow('check holds time stil
 ```
 
 - [ ] **Step 2: Run them** → FAIL.
-- [ ] **Step 3: Implement** in `withContext` / `withHuman`: with `myBrowser` the page comes from `openInMyBrowser`, `--reduced-motion`, `--color-scheme` and `--forced-colors` are applied with `page.emulateMedia` before the flow, and `--timeout` with `page.setDefaultTimeout`. Chromium is not downloaded. Ctrl-C closes the window before leaving.
+- [ ] **Step 3: Implement** in `withContext` / `withHuman`: with `myBrowser` the page comes from `openInMyBrowser`, `--reduced-motion`, `--color-scheme` and `--forced-colors` are applied with `page.emulateMedia` before the flow, and `--timeout` with `page.setDefaultTimeout`. Chromium is not downloaded.
+  `replay` opens its browser by itself and needs the same; a recorded viewport does not apply to a real window. `compare` opens both lanes over one
+  connection, so permission is asked for once. Ctrl-C closes the window before leaving: `exit.ts` ends the process at once today, and the window would
+  stay, so in this mode the signal waits for the window to close, two seconds at most, and a second Ctrl-C leaves immediately.
 - [ ] **Step 4: Run the unit and browser suites of the package** → PASS.
 - [ ] **Step 5: Help text and README**: the flag, the example of the spec, and why `check` stays out.
 - [ ] **Step 6: Commit** with the package's initial changeset updated. `feat(cli): add --my-browser`
@@ -272,6 +285,7 @@ expect(() => parse('check', url, '--my-browser')).toThrow('check holds time stil
 - [ ] **Step 2: Run them** → FAIL.
 - [ ] **Step 3: Implement** in `acquireRecordingContext`, with instructions on stderr. The browser tests for `cdpUrl` change from "the first tab" to "a window of its own".
 - [ ] **Step 4: Run the unit and browser suites of the package** → PASS.
+  The unit tests pass on Playwright 1.49. The changeset says that `cdpUrl` now opens a window of its own and needs Playwright 1.60.
 - [ ] **Step 5: README, minor changeset, commit.** `feat(recorder): record in the browser that is already open`
 
 ### Task 6: The whole thing, by hand
