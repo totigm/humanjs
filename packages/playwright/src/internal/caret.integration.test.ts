@@ -1,6 +1,6 @@
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { caretToEnd } from './caret';
+import { enterField } from './caret';
 
 /**
  * Real-browser tests for the caret giving way to the page. Where it goes
@@ -19,18 +19,12 @@ const field = (attributes: string, then: string) =>
      window.hasRun = true;
    })">`;
 
-const ENTERED_BY = [
-  [
-    'a click',
-    async (page: Page) => {
-      await page.locator('#field').evaluate(caretToEnd, true);
-      await page.locator('#field').click();
-    },
-  ],
-  ['focus alone', (page: Page) => page.locator('#field').evaluate(caretToEnd, false)],
-] as const;
+const enter = async (page: Page, target = '#field') => {
+  await page.locator(target).evaluate(enterField, 'press' as const);
+  await page.locator(target).click();
+};
 
-describe('caretToEnd (integration)', () => {
+describe('enterField (integration)', () => {
   let browser: Browser;
   let page: Page;
 
@@ -51,23 +45,21 @@ describe('caretToEnd (integration)', () => {
     return page.inputValue('#field');
   };
 
-  for (const [how, enter] of ENTERED_BY) {
-    it(`leaves the caret where an input mask puts it, after ${how}`, async () => {
-      await page.setContent(field('value="(___) ___"', 'this.setSelectionRange(1, 1)'));
-      await enter(page);
-      expect(await typeAfterThePage('5')).toBe('(5___) ___');
-    });
+  it('leaves the caret where an input mask puts it', async () => {
+    await page.setContent(field('value="(___) ___"', 'this.setSelectionRange(1, 1)'));
+    await enter(page);
+    expect(await typeAfterThePage('5')).toBe('(5___) ___');
+  });
 
-    it(`leaves the content the page selects selected, after ${how}`, async () => {
-      await page.setContent(field('type="number" value="1"', 'this.select()'));
-      await enter(page);
-      expect(await typeAfterThePage('5')).toBe('5');
-    });
+  it('leaves the content the page selects selected', async () => {
+    await page.setContent(field('type="number" value="1"', 'this.select()'));
+    await enter(page);
+    expect(await typeAfterThePage('5')).toBe('5');
+  });
 
-    it(`is at the end when the page does nothing, after ${how}`, async () => {
-      await page.setContent(field('type="email" value="a-long-address@example.com"', ''));
-      await enter(page);
-      expect(await typeAfterThePage('!')).toBe('a-long-address@example.com!');
-    });
-  }
+  it('is at the end when the page does nothing', async () => {
+    await page.setContent(field('type="email" value="a-long-address@example.com"', ''));
+    await enter(page);
+    expect(await typeAfterThePage('!')).toBe('a-long-address@example.com!');
+  });
 });

@@ -111,7 +111,7 @@ So the press goes through the locator too. Once the cursor has arrived, the clic
 - **It succeeds when the plain click would, and fails with the same error when it would not.** A target covered by a cookie banner, a disabled submit button, an element that never becomes visible: each waits and then throws Playwright's own timeout, naming what got in the way — in `'human'` and `'instant'` alike. A test cannot pass at your desk and fail in CI because the two speeds disagreed about the page.
 - **It lands on the element you asked for.** The spot is on the element itself, not only inside its box, which for a link that wraps onto a second line or a rotated card is not the same thing. If the layout shifts during the approach — an image loads, a row is inserted above — the cursor walks the extra distance to where the target went, then clicks it there.
 
-The same holds for everything built on a click (`rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`), for `hover`, and for the grab of a `drag`. The *drop* of a drag is not checked: mid-drag, the thing under the cursor is the element being dragged. A drag that cannot be finished fails with the button released, and without clicking its source.
+The same holds for everything built on a click (`rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`), for `hover`, and for the grab of a `drag`. `type`, `paste` and `clear` also fail on a read-only field, which a click does not mind. The *drop* of a drag is not checked: mid-drag, the thing under the cursor is the element being dragged. A drag that cannot be finished fails with the button released, and without clicking its source.
 
 Raw `Point` targets have no element to check against. The caller owns the coordinates, and the click goes to whatever is there.
 
@@ -255,15 +255,17 @@ await human.type('input[name="email"]', 'gonzalo@example.com');
 
 `type` simulates a real keyboard. Per-key delays scale with the personality's typing speed (with jitter); the `distracted` personality occasionally injects QWERTY typos and recovers them with `Backspace`. Single ASCII characters route through Playwright's `keyboard.press` so per-key handlers (autocomplete, validation) fire; non-ASCII characters fall back to `keyboard.insertText` since `press` is keyboard-layout-aware and can't reliably synthesize `é` or `🎉` on every layout. An emoji is one keystroke, however many code units it takes.
 
-The text goes after whatever the field already holds, wherever the click landed. To replace that, `clear` the field first. A page that selects a field's content when it is entered, or an input mask that places the caret itself, still has its way.
+The text goes after whatever the field already holds, wherever the click landed. To replace that, `clear` the field first. The target can be the field's `<label>`, or part of a rich-text editor, like one paragraph: the text then goes after what that part holds. A page that selects a field's content when it is entered, or an input mask that places the caret itself, still has its way.
+
+Firefox is the exception for `email` and `number` fields: it has no way to place a caret in them, so there the text goes where the click landed. Through a `<label>`, it replaces what such a field holds, in WebKit too. `clear` first and it makes no difference.
 
 A line break in the text (`\n`, `\r\n`) is one press of Enter. A tab is the Tab key: it moves the focus, and the rest of the text goes to the next field. All of this holds at every speed, `'instant'` included.
 
-Like every other element-bound primitive, `type` clicks the field first to focus it — a real user moves the cursor to the input and clicks; they don't teleport-focus a field. The implicit click is a sub-step of the `'type'` action, not its own timeline event.
+Like every other element-bound primitive, `type` clicks the field first to focus it — a real user moves the cursor to the input and clicks; they don't teleport-focus a field. That is so at every speed, so a field that is covered, disabled or read-only fails the action at every speed. The implicit click is a sub-step of the `'type'` action, not its own timeline event.
 
-**Privacy.** The typed value is never echoed to plugin params. The `'type'` action surfaces only `{ target, length }` — by design, since this argument may carry passwords, tokens, or other secrets.
+**Privacy.** The typed value is never echoed to plugin params. The `'type'` action surfaces only `{ target, length }` — by design, since this argument may carry passwords, tokens, or other secrets. An action that fails does not repeat it in its error either.
 
-In `'instant'` speed mode, the humanized loop is bypassed for Playwright's `locator.pressSequentially(value, { delay: 0 })` — per-key events still fire, just without the timing.
+In `'instant'` speed mode, the humanized loop is bypassed for Playwright's `keyboard.type(value)` — per-key events still fire, just without the timing.
 
 ### Pasting
 
@@ -399,7 +401,7 @@ await human.scroll('#newest-item', { within: '.feed', block: 'end' });
 await human.scroll({ by: -200 }, { within: modalBody });          // scroll up inside a modal
 ```
 
-Every target shape (`'natural'`, `'top'`, `'end'`, selectors, `{ by }`, `{ to }`) applies relative to the container. A selector is looked up inside the container, so it does not have to be unique on the page; a `Locator` is used as it is. In humanized mode the cursor walks over to the container's center (so an `installMouseHelper` overlay reads as "human hand on the wheel") and each segment advances the container's `scrollLeft` / `scrollTop` directly — more reliable than wheel events inside nested overflow containers. In `'instant'` mode the container's scroll position is set with a single `scrollTo` call.
+Every target shape (`'natural'`, `'top'`, `'end'`, selectors, `{ by }`, `{ to }`) applies relative to the container. A selector means what it means on the page, so it can start at the container or above it, and only what the container holds counts, so it does not have to be unique on the page; a `Locator` is used as it is. In humanized mode the cursor walks over to the container's center (so an `installMouseHelper` overlay reads as "human hand on the wheel") and each segment advances the container's `scrollLeft` / `scrollTop` directly — more reliable than wheel events inside nested overflow containers. In `'instant'` mode the container's scroll position is set with a single `scrollTo` call.
 
 **Horizontal scroll** via `axis: 'x'` — same target shapes apply to the X axis:
 
@@ -425,6 +427,10 @@ const { from, to, distance, durationMs } = await human.scroll('end');
 ```
 
 `to` is where the surface ended, read back from the page. Whatever the motion left undone is made up before returning, so `'human'` and `'instant'` end in the same place; a snap point can still pull the position to the nearest slide, and `to` then says so. If the page changed size on the way, an element target is measured again and followed, and a feed that grew is not chased.
+
+A page that does not scroll for whoever is using it, as behind an open dialog that sets `overflow: hidden`, does not scroll here either, at any speed, and `to` is where it was. The humanized speeds still turn the wheel, for pages that listen to it.
+
+Positions are the browser's own. They are negative where the content starts at the far edge: a chat thread laid out with `column-reverse`, a row that runs from right to left. `'top'` and `'end'` still mean the top and the bottom there, or the left and the right. `{ by }` and `{ to }` take a number, `Infinity` included, and throw on anything else.
 
 A target or container that is missing, or that matches several elements, fails with Playwright's own error. An element that is on the page but not rendered (`display: none`) has nowhere to scroll to, and the scroll stays put.
 

@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -155,6 +156,51 @@ describe('keyboard (integration)', () => {
     }
   });
 
+  describe('when the page goes away in the middle', () => {
+    const TYPED = 'k3ep-this-one';
+    /** A page that is gone by the time the browser is done with a key. */
+    const leaving = (field: string, event: string) =>
+      `<!doctype html>${field}<script>
+        document.querySelector('input').addEventListener('${event}', () => alert('leaving'));
+      </script>`;
+    const FIELDS = [
+      ['type', '<input id="field" type="password">', 'beforeinput', TYPED],
+      ['paste', '<input id="field" type="password">', 'beforeinput', TYPED],
+      ['type', '<input id="field" type="date">', 'input', '2026-02-02'],
+    ] as const;
+
+    for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+      for (const [act, field, event, text] of FIELDS) {
+        it(`does not repeat the text in the error: ${act} into ${field} (${speed})`, async () => {
+          const reported: unknown[] = [];
+          const human = await open(speed, {
+            html: leaving(field, event),
+            plugins: [
+              { name: 'reporter', onError: (action, error) => void reported.push(action, error) },
+            ],
+          });
+          page.on('dialog', () => page.close());
+
+          const recorded = await human
+            .record(async () => {
+              const error = await human[act]('#field', text).then(
+                () => undefined,
+                (thrown: unknown) => thrown,
+              );
+              expect(error).toBeInstanceOf(Error);
+              reported.push(error);
+            })
+            .catch((thrown: unknown) => thrown);
+          expect(reported).toHaveLength(3);
+          reported.push(recorded);
+          for (const value of reported) {
+            expect(inspect(value, { depth: null, showHidden: true })).not.toContain(text);
+          }
+        });
+      }
+    }
+  });
+
   describe('into a field that holds something', () => {
     const TEXT = 'a value that is longer than the field it is in';
     const FIELD = `<input id="field" value="${TEXT}" style="width:150px">`;
@@ -175,12 +221,28 @@ describe('keyboard (integration)', () => {
       expect(await page.inputValue('#field')).toBe(`${TEXT}!`);
     });
 
-    it('replaces what the page selects on click', async () => {
+    it('leaves the caret alone after a click that never reached the field', async () => {
       const human = await open('fast', {
-        html: '<input id="quantity" value="1" onclick="this.select()">',
+        html: `<div id="editor" contenteditable style="width:200px">${TEXT}</div>
+          <div id="cover" style="position:absolute;inset:0 0 auto;height:120px"></div>
+          <input id="other" value="12" style="position:absolute;top:200px;width:60px">`,
       });
-      await human.type('#quantity', '5');
-      expect(await page.inputValue('#quantity')).toBe('5');
+      page.setDefaultTimeout(500);
+      await expect(human.type('#editor', 'x')).rejects.toThrow(/intercepts pointer events/);
+      await human.click('#other');
+      await human.press('3');
+      expect(await page.textContent('#editor')).toBe(TEXT);
+      expect(await page.inputValue('#other')).toContain('3');
     });
+
+    for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+      it(`replaces what the page selects on click (${speed})`, async () => {
+        const human = await open(speed, {
+          html: '<input id="quantity" value="1" onclick="this.select()">',
+        });
+        await human.type('#quantity', '5');
+        expect(await page.inputValue('#quantity')).toBe('5');
+      });
+    }
   });
 });
