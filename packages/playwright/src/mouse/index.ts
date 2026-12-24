@@ -2,6 +2,7 @@ import type { Point, Rng, TargetShift } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
 import { type CursorContext, walkCursorTo } from '../internal/mouse-walk';
 import { computeDwellTime, sleep } from '../internal/timing';
+import { readViewport, type Size } from '../internal/viewport';
 import { executeScroll } from '../scroll';
 import type { TouchGestures } from '../touch/gestures';
 import { findHidingPanel } from './panels';
@@ -530,7 +531,7 @@ export async function locateDragEnds(
   if (await findHidingPanel(toLocator(to, ctx))) return { from: source, to: drop };
 
   const viewport = await readViewport(ctx);
-  const scrollDelta = viewport ? computeDragScrollDelta(source, drop, viewport, curvature) : 0;
+  const scrollDelta = computeDragScrollDelta(source, drop, viewport, curvature);
   if (scrollDelta === 0) return { from: source, to: drop };
 
   const { distance } = await executeScroll({ by: scrollDelta }, ctx, {});
@@ -560,7 +561,7 @@ async function findDropTarget(target: Locator | string, aim: Aim, ctx: MouseCont
   const locator = toLocator(target, ctx);
   const { aim: found } = await lookAgain(locator, aim, ctx);
   const viewport = await readViewport(ctx);
-  const isOnScreen = (point: Point) => !viewport || isInViewport(point, viewport);
+  const isOnScreen = (point: Point) => isInViewport(point, viewport);
   if (isOnScreen(found.point) && !(await findHidingPanel(locator))) return found;
 
   const held = ctx.getMousePosition();
@@ -584,7 +585,7 @@ async function findDropTarget(target: Locator | string, aim: Aim, ctx: MouseCont
   };
 
   if (await scrollPanelsTo(locator, ctx)) await findAgain({ x: 0, y: 0 });
-  if (viewport && !isOnScreen(drop.point)) {
+  if (!isOnScreen(drop.point)) {
     const { x, y } = drop.point;
     const scrolled = { x: 0, y: 0 };
     if (y < 0 || y > viewport.height) {
@@ -691,7 +692,7 @@ const OVERSHOOT_SWERVE = 0.35;
  * is part of the approach.
  */
 async function walkToTarget(to: Point, ctx: MouseContext): Promise<void> {
-  const past = maybeOvershoot(ctx.getMousePosition(), to, ctx);
+  const past = await maybeOvershoot(ctx.getMousePosition(), to, ctx);
   await walkCursorTo(past ?? to, ctx);
   if (!past) return;
 
@@ -714,7 +715,7 @@ async function walkToTarget(to: Point, ctx: MouseContext): Promise<void> {
  * when it does not: the roll said no, the reach is too short, or the target
  * is against the edge of the viewport and there is nowhere to go.
  */
-function maybeOvershoot(from: Point, to: Point, ctx: MouseContext): Point | null {
+async function maybeOvershoot(from: Point, to: Point, ctx: MouseContext): Promise<Point | null> {
   // The roll comes first, so that each approach makes one whatever follows.
   if (!ctx.overshootRng.chance(ctx.personality.mouse.overshootProbability)) return null;
   const reach = Math.hypot(to.x - from.x, to.y - from.y);
@@ -730,8 +731,7 @@ function maybeOvershoot(from: Point, to: Point, ctx: MouseContext): Point | null
     y: to.y + Math.sin(heading) * distance,
   };
 
-  const viewport = ctx.page.viewportSize();
-  if (!viewport) return past;
+  const viewport = await readViewport(ctx);
   const reachable = {
     x: clamp(past.x, 0, viewport.width - 1),
     y: clamp(past.y, 0, viewport.height - 1),
@@ -847,7 +847,7 @@ export async function readBoxWithAutoScroll(
 
   if (ctx.speed === 'instant') {
     const viewport = await readViewport(ctx);
-    if (!viewport || isBoxCenterInViewport(box, viewport)) return box;
+    if (isBoxCenterInViewport(box, viewport)) return box;
     await locator.scrollIntoViewIfNeeded();
     box = await locator.boundingBox();
   } else {
@@ -875,11 +875,7 @@ async function bringIntoView(
   ctx: MouseContext,
 ): Promise<BoundingBox | null> {
   let current = (await scrollPanelsTo(locator, ctx)) ? await measure(locator) : box;
-  // Playwright returns null from `viewportSize()` when no explicit viewport
-  // is set (rare — requires omitting `viewport` from newContext options).
-  // There is nothing to compare against then, so the page stays put.
   const viewport = await readViewport(ctx);
-  if (!viewport) return current;
   for (const axis of ['y', 'x'] as const) {
     if (!current || isBoxCenterOnAxis(current, viewport, axis)) continue;
     // `block: 'center'` lands the target in the middle of the viewport, which
@@ -911,7 +907,7 @@ async function scrollPanelsTo(locator: Locator, ctx: MouseContext): Promise<bool
 
   const viewport = await readViewport(ctx);
   const panelBox = hiding.isDocument ? null : await measure(hiding.panel);
-  if (viewport && panelBox && !isBoxCenterInViewport(panelBox, viewport)) {
+  if (panelBox && !isBoxCenterInViewport(panelBox, viewport)) {
     await executeScroll(hiding.panel, aside, { block: 'center' });
   }
   for (let panels = 0; hiding && panels < MAX_PANELS; panels++) {
@@ -1079,7 +1075,7 @@ export async function restOn(locator: Locator, aim: Aim, ctx: MouseContext): Pro
   let box = aim.box;
   let spot = await inspectSpot(locator, aim);
   const viewport = await readViewport(ctx);
-  if (spot && !(spot.isOnElement && (!viewport || isInViewport(spot.point, viewport)))) {
+  if (spot && !(spot.isOnElement && isInViewport(spot.point, viewport))) {
     const shown = await scrollSpotIntoView(locator, { box, point: spot.point });
     box = shown.box;
     spot = await inspectSpot(locator, shown);
@@ -1155,10 +1151,7 @@ function isInside(point: Point, box: BoundingBox): boolean {
   );
 }
 
-export function isInViewport(
-  point: Point,
-  viewport: { readonly width: number; readonly height: number },
-): boolean {
+export function isInViewport(point: Point, viewport: Size): boolean {
   return isInside(point, { x: 0, y: 0, ...viewport });
 }
 
@@ -1176,19 +1169,12 @@ function roundToHundredths(value: number): number {
  * distribution. Acceptable because typical `clickSpread` values keep ±3σ
  * well inside any element bigger than the viewport.
  */
-function isBoxCenterInViewport(
-  box: BoundingBox,
-  viewport: { readonly width: number; readonly height: number },
-): boolean {
+function isBoxCenterInViewport(box: BoundingBox, viewport: Size): boolean {
   return isBoxCenterOnAxis(box, viewport, 'x') && isBoxCenterOnAxis(box, viewport, 'y');
 }
 
 /** {@link isBoxCenterInViewport}, one axis at a time. */
-function isBoxCenterOnAxis(
-  box: BoundingBox,
-  viewport: { readonly width: number; readonly height: number },
-  axis: 'x' | 'y',
-): boolean {
+function isBoxCenterOnAxis(box: BoundingBox, viewport: Size, axis: 'x' | 'y'): boolean {
   const at = centerOf(box)[axis];
   return at >= 0 && at <= (axis === 'x' ? viewport.width : viewport.height);
 }
@@ -1212,21 +1198,6 @@ export async function readScrollY(page: Page): Promise<number> {
 }
 
 /**
- * The size of what is on screen, in the pixels everything else is measured in.
- *
- * A phone page without a viewport meta tag is laid out wider than the phone
- * and zoomed out to fit, so there it is not the size the context was created
- * with. `null` when the context has none (`viewport: null`): with no size to
- * compare against, nothing is scrolled to.
- */
-export async function readViewport(
-  ctx: MouseContext,
-): Promise<{ readonly width: number; readonly height: number } | null> {
-  if (!ctx.touch) return ctx.page.viewportSize();
-  return ctx.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
-}
-
-/**
  * Safety margin (in CSS pixels) between the predicted drag-curve bounds
  * and the viewport edge. Small enough that the pre-scroll stays close to
  * "the minimum needed," large enough that micro-jitter or rounding doesn't
@@ -1246,7 +1217,7 @@ const CURVE_VIEWPORT_MARGIN = 20;
 function computeDragScrollDelta(
   from: DragEnd,
   to: Aim,
-  viewport: { readonly width: number; readonly height: number },
+  viewport: Size,
   curvature: number | null,
 ): number {
   const areBothInView = isInViewport(from.point, viewport) && isInViewport(to.point, viewport);
@@ -1297,7 +1268,7 @@ function computeDragScrollDelta(
 function computeCurveScrollDelta(
   from: Point,
   to: Point,
-  viewport: { readonly width: number; readonly height: number },
+  viewport: Size,
   curvature: number,
 ): number {
   const distance = Math.hypot(to.x - from.x, to.y - from.y);
@@ -1438,11 +1409,7 @@ function cursorAlreadyOnTarget(
  *     at the viewport edge), return `null` — the caller skips the misclick
  *     this round rather than produce a "near-miss" that lands on the target.
  */
-function pickMisclickOutsideBox(
-  box: BoundingBox,
-  rng: Rng,
-  viewport: { readonly width: number; readonly height: number } | null,
-): Point | null {
+function pickMisclickOutsideBox(box: BoundingBox, rng: Rng, viewport: Size): Point | null {
   const edge = rng.nextInt(0, 4); // 0=top, 1=right, 2=bottom, 3=left
   const offset = rng.nextFloat(MISCLICK_OFFSET_MIN, MISCLICK_OFFSET_MAX);
   const along = rng.nextFloat(0.2, 0.8);
@@ -1463,10 +1430,8 @@ function pickMisclickOutsideBox(
     y = box.y + box.height * along;
   }
 
-  if (viewport) {
-    x = clamp(x, 0, viewport.width - 1);
-    y = clamp(y, 0, viewport.height - 1);
-  }
+  x = clamp(x, 0, viewport.width - 1);
+  y = clamp(y, 0, viewport.height - 1);
 
   // Clamping pulled the point back inside the box → the misclick is
   // impossible at the viewport edge; skip it rather than fake one.
@@ -1493,21 +1458,15 @@ function pickMisclickOutsideBox(
  * misclick "outside," which is the right semantic for a pixel-precise
  * action committing at the exact coordinate.
  */
-function pickMisclickAroundPoint(
-  target: Point,
-  rng: Rng,
-  viewport: { readonly width: number; readonly height: number } | null,
-): Point | null {
+function pickMisclickAroundPoint(target: Point, rng: Rng, viewport: Size): Point | null {
   const angle = rng.nextFloat(0, Math.PI * 2);
   const distance = rng.nextFloat(MISCLICK_OFFSET_MIN, MISCLICK_OFFSET_MAX);
 
   let x = target.x + Math.cos(angle) * distance;
   let y = target.y + Math.sin(angle) * distance;
 
-  if (viewport) {
-    x = clamp(x, 0, viewport.width - 1);
-    y = clamp(y, 0, viewport.height - 1);
-  }
+  x = clamp(x, 0, viewport.width - 1);
+  y = clamp(y, 0, viewport.height - 1);
 
   if (x === target.x && y === target.y) return null;
 
