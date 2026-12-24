@@ -2,7 +2,7 @@
 
 import { AnimatePresence, motion } from 'framer-motion';
 import { Menu, X } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { type CSSProperties, useEffect, useRef, useState } from 'react';
 import { cn } from '../../lib/cn';
 import { EASE_EXPO } from '../../lib/motion';
 import { GithubMark, Wordmark } from '../icons';
@@ -39,12 +39,10 @@ export function Nav() {
 
   return (
     <>
-      <motion.header
-        initial={{ y: -20, opacity: 0 }}
-        animate={{ y: 0, opacity: 1 }}
-        transition={{ duration: 0.6, delay: 0.2, ease: EASE_EXPO }}
+      <header
+        style={{ '--rise-delay': '0.1s', '--rise-from': '-20px' } as CSSProperties}
         className={cn(
-          'fixed inset-x-0 top-0 z-50 transition-[background-color,backdrop-filter,border-color] duration-300',
+          'rise fixed inset-x-0 top-0 z-50 transition-[background-color,backdrop-filter,border-color] duration-300',
           scrolled
             ? 'border-b border-hairline bg-canvas/70 backdrop-blur-xl'
             : 'border-b border-transparent bg-transparent',
@@ -96,7 +94,7 @@ export function Nav() {
             </button>
           </div>
         </div>
-      </motion.header>
+      </header>
 
       <AnimatePresence>
         {menuOpen && <MobileMenu onClose={() => setMenuOpen(false)} />}

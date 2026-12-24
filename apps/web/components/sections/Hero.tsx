@@ -1,40 +1,22 @@
-'use client';
-
-import { motion, useReducedMotion } from 'framer-motion';
 import { ArrowRight } from 'lucide-react';
-import { EASE_EXPO } from '../../lib/motion';
+import type { CSSProperties } from 'react';
+import { PLAYWRIGHT_VERSION } from '../../lib/version';
 import { CommandLine } from '../code';
 import { GithubMark } from '../icons';
 import { MiniCursorDemo } from '../motion';
 import { Button } from '../primitives';
 
-const eyebrowVariants = {
-  hidden: { opacity: 0, y: 8 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.6, ease: EASE_EXPO } },
-};
-
-const lineContainerVariants = {
-  hidden: {},
-  visible: { transition: { staggerChildren: 0.08, delayChildren: 0.15 } },
-};
-
-const lineVariants = {
-  hidden: { opacity: 0, y: 30 },
-  visible: { opacity: 1, y: 0, transition: { duration: 0.85, ease: EASE_EXPO } },
-};
-
-const subVariants = {
-  hidden: { opacity: 0, y: 16 },
-  visible: (delay: number) => ({
-    opacity: 1,
-    y: 0,
-    transition: { duration: 0.7, delay, ease: EASE_EXPO },
-  }),
-};
+/**
+ * Entrance for everything above the fold, as a CSS animation (`rise` in
+ * globals.css) so it plays with the first paint. Driven from JavaScript, the
+ * headline is in the HTML but stays invisible until the bundle has loaded and
+ * hydrated.
+ */
+function rise(delay: number, distance = 16): CSSProperties {
+  return { '--rise-delay': `${delay}s`, '--rise-from': `${distance}px` } as CSSProperties;
+}
 
 export function Hero() {
-  const shouldReduceMotion = useReducedMotion();
-
   return (
     <section id="top" className="relative overflow-hidden pt-28 pb-20 md:pt-36 md:pb-28">
       {/* Editorial background grid */}
@@ -57,13 +39,11 @@ export function Hero() {
       />
 
       <div className="mx-auto max-w-7xl px-6 md:px-10">
-        <motion.p
-          variants={eyebrowVariants}
-          initial={shouldReduceMotion ? undefined : 'hidden'}
-          animate={shouldReduceMotion ? undefined : 'visible'}
-          className="mb-8 font-mono text-[11px] uppercase tracking-[0.32em] text-muted"
+        <p
+          className="rise mb-8 font-mono text-[11px] uppercase tracking-[0.32em] text-muted"
+          style={rise(0, 8)}
         >
-          <span className="text-accent">v0.12</span>
+          <span className="text-accent">{PLAYWRIGHT_VERSION}</span>
           <span aria-hidden className="mx-3 text-muted/40">
             /
           </span>
@@ -72,59 +52,43 @@ export function Hero() {
             /
           </span>
           Built on Playwright
-        </motion.p>
+        </p>
 
         <div className="grid grid-cols-1 gap-12 lg:grid-cols-12 lg:gap-8">
           <div className="lg:col-span-7">
-            <motion.h1
-              variants={shouldReduceMotion ? undefined : lineContainerVariants}
-              initial={shouldReduceMotion ? undefined : 'hidden'}
-              animate={shouldReduceMotion ? undefined : 'visible'}
-              className="font-sans text-[clamp(2.75rem,7.5vw,7rem)] font-medium leading-[0.95] tracking-[-0.025em] text-foreground"
-            >
-              <motion.span
-                variants={shouldReduceMotion ? undefined : lineVariants}
-                className="block"
-              >
+            <h1 className="font-sans text-[clamp(2.75rem,7.5vw,7rem)] font-medium leading-[0.95] tracking-[-0.025em] text-foreground">
+              <span className="rise block" style={rise(0.05, 30)}>
                 <span className="font-display italic text-accent" data-ghost-cursor="true">
                   Humanize
                 </span>{' '}
                 <span>the cursor.</span>
-              </motion.span>
-              <motion.span
-                variants={shouldReduceMotion ? undefined : lineVariants}
-                className="block text-muted-strong"
-                style={{ color: 'var(--color-muted-strong)' }}
+              </span>
+              <span
+                className="rise block text-muted-strong"
+                style={{ ...rise(0.13, 30), color: 'var(--color-muted-strong)' }}
               >
                 The typing.
-              </motion.span>
-              <motion.span
-                variants={shouldReduceMotion ? undefined : lineVariants}
-                className="block"
-                style={{ color: 'var(--color-muted)' }}
+              </span>
+              <span
+                className="rise block"
+                style={{ ...rise(0.21, 30), color: 'var(--color-muted)' }}
               >
                 The pace.
-              </motion.span>
-            </motion.h1>
+              </span>
+            </h1>
 
-            <motion.p
-              variants={subVariants}
-              initial={shouldReduceMotion ? undefined : 'hidden'}
-              animate={shouldReduceMotion ? undefined : 'visible'}
-              custom={0.7}
-              className="mt-10 max-w-[34rem] text-pretty text-lg leading-relaxed text-muted-strong md:text-xl"
+            <p
+              className="rise mt-10 max-w-[34rem] text-pretty text-lg leading-relaxed text-muted-strong md:text-xl"
+              style={rise(0.35)}
             >
               The Playwright wrapper that gives browser automation a heartbeat. Real Bezier paths,
               real typing rhythm, real pre-click dwell — driven by four personalities you can
               extend, compose, or replace.
-            </motion.p>
+            </p>
 
-            <motion.div
-              variants={subVariants}
-              initial={shouldReduceMotion ? undefined : 'hidden'}
-              animate={shouldReduceMotion ? undefined : 'visible'}
-              custom={0.9}
-              className="mt-10 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
+            <div
+              className="rise mt-10 flex flex-col items-start gap-3 sm:flex-row sm:items-center"
+              style={rise(0.45)}
             >
               <Button size="lg" href="#install">
                 Read the install
@@ -134,14 +98,11 @@ export function Hero() {
                 <GithubMark size={16} />
                 <span>totigm/humanjs</span>
               </Button>
-            </motion.div>
+            </div>
 
-            <motion.div
-              variants={subVariants}
-              initial={shouldReduceMotion ? undefined : 'hidden'}
-              animate={shouldReduceMotion ? undefined : 'visible'}
-              custom={1.1}
-              className="mt-12 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-[11px] uppercase tracking-[0.18em] text-muted/70"
+            <div
+              className="rise mt-12 flex flex-wrap items-center gap-x-6 gap-y-2 font-mono text-[11px] uppercase tracking-[0.18em] text-muted/70"
+              style={rise(0.55)}
             >
               <span>Bezier · jitter · dwell</span>
               <span aria-hidden className="text-muted/40">
@@ -152,16 +113,10 @@ export function Hero() {
                 ·
               </span>
               <span>Deterministic by seed</span>
-            </motion.div>
+            </div>
           </div>
 
-          <motion.div
-            variants={subVariants}
-            initial={shouldReduceMotion ? undefined : 'hidden'}
-            animate={shouldReduceMotion ? undefined : 'visible'}
-            custom={1.0}
-            className="relative lg:col-span-5 lg:pt-12"
-          >
+          <div className="rise relative lg:col-span-5 lg:pt-12" style={rise(0.4)}>
             <div className="relative">
               <div
                 aria-hidden
@@ -201,7 +156,7 @@ export function Hero() {
                 highlight="@humanjs/cli"
               />
             </div>
-          </motion.div>
+          </div>
         </div>
       </div>
     </section>

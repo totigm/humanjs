@@ -110,6 +110,22 @@
   }
 }
 
+/*
+ * Entrance for above-the-fold content: fades in while rising into place.
+ * `backwards` holds the first frame during the delay and lets go at the end,
+ * so no transform is left behind on elements that need `position: fixed`.
+ */
+@utility rise {
+  animation: rise 0.75s var(--ease-expo) var(--rise-delay, 0s) backwards;
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise-from, 16px));
+  }
+}
+
 @utility font-display {
   font-family: var(--font-serif);
   font-feature-settings:
