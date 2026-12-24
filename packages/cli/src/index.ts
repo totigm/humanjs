@@ -16,14 +16,15 @@
  * yours. The help text below says so, because someone will try.
  */
 
-import { type CliOptions, parseArgs, UsageError, type Viewport } from './args';
+import { type CliOptions, parseArgs, UsageError } from './args';
 import { SetupError } from './browser';
 import { runCheck } from './commands/check';
-import { runCompare } from './commands/compare';
+import { DEFAULT_OUTPUT, runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
 import { runReplay } from './commands/replay';
 import { runScript } from './commands/run';
-import { suffixFilename, viewportSuffix } from './export';
+import { viewportSuffix } from './export';
+import { sweep } from './sweep';
 
 // Replaced at build time by tsup's `define`. The fallback is what you
 // see when running from source, where no build step has substituted it.
@@ -171,19 +172,13 @@ async function main(): Promise<void> {
     return;
   }
 
-  // One size is the overwhelmingly common case and must look untouched:
-  // no banner, and the output keeps the exact filename that was asked for.
-  const sweeping = viewports.length > 1;
+  // `compare` writes a file whether or not one was named, so it gets a name
+  // here, before anything is made of it.
+  const record = options.record ?? (command === 'compare' ? DEFAULT_OUTPUT : undefined);
+  const runs = sweep(record === undefined ? options : { ...options, record }, viewports);
   let allPassed = true;
-
-  for (const viewport of viewports as readonly Viewport[]) {
-    const suffix = viewportSuffix(viewport);
-    if (sweeping) console.log(`\n── ${suffix} ──`);
-    const scoped: CliOptions = {
-      ...options,
-      viewport,
-      ...(sweeping && options.record ? { record: suffixFilename(options.record, suffix) } : {}),
-    };
+  for (const scoped of runs) {
+    if (runs.length > 1) console.log(`\n── ${viewportSuffix(scoped.viewport)} ──`);
     const passed = await runOnce(command, target, scoped);
     if (!passed) allPassed = false;
   }
