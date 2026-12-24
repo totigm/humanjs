@@ -309,6 +309,7 @@ What to expect:
 - **It closes only its own window**, with the tabs that were opened from it: when the session is closed, on `human_restart_browser`, and when the server ends. Your browser stays open. If the server is killed or crashes, or your browser hangs, it cannot do that, and you close the window yourself.
 - **You can close that window at any time.** What the agent was doing in it fails, and its next action opens another one, without asking for permission again.
 - **The window keeps its size.** `human_set_viewport`, a size for `human_create_session` and `HUMANJS_VIEWPORT` do nothing there, and the answer says so. `HUMANJS_HEADLESS` and `HUMANJS_CHANNEL` do not apply either.
+- **Screenshots match the coordinates of the tools**, whatever the zoom of your browser and the pixels of your screen: one pixel of the image is one CSS pixel. The exception is while a video is being recorded. In a zoomed browser `human_screenshot` then fails and says so, and works again after the recording, or at a zoom of 100%.
 - **What a site's service worker asks for is not in `human_network_requests`.** Downloads go where your browser always saves them.
 
 ### A browser you start by hand

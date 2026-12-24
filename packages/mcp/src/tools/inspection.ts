@@ -24,6 +24,7 @@ import { assertCanWrite, resolveImageType, resolveOutputPath, writeOutput } from
 import { pageContent } from '../page-content';
 import { hasLostForcedColors, readAttribute, readHtml } from '../page-functions';
 import { shownUrl } from '../redact';
+import { takeScreenshot } from '../screenshot';
 import {
   HTML_SWEEP_LIMIT,
   SWEEP_READ_TIMEOUT_MS,
@@ -106,10 +107,8 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
         overwrite: overwriteArg,
       },
     },
-    async (
-      { human, page },
-      { selector, fullPage, filename, format, inline = true, overwrite = false },
-    ) => {
+    async (session, { selector, fullPage, filename, format, inline = true, overwrite = false }) => {
+      const { human, page } = session;
       // Everything about the file is checked first: a name that cannot be
       // used should say so before the page is captured, not after.
       if (!inline && filename === undefined) {
@@ -122,10 +121,9 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       }
       if (path) await assertCanWrite(path, overwrite);
 
-      const options = type === 'jpeg' ? { type, quality: JPEG_QUALITY } : { type };
-      const buffer = selector
-        ? await page.locator(selector).screenshot(options)
-        : await human.screenshot({ fullPage: fullPage ?? false, ...options });
+      const image = type === 'jpeg' ? { type, quality: JPEG_QUALITY } : { type };
+      const request = { selector, fullPage, ...image };
+      const buffer = await takeScreenshot(session, request, env.actionTimeoutMs);
       if (await page.locator(':root').evaluate(hasLostForcedColors)) {
         // From Chromium 159 on, capturing more than the window ends them, for
         // this image and for the page. Asking again brings them back.

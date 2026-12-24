@@ -57,3 +57,9 @@ export function hasLostForcedColors(root: Element): boolean {
   probe.remove();
   return painted === 'rgb(1, 2, 3)';
 }
+
+/** The size of the window, once its text can be drawn: it is not before its font is there. */
+export async function windowForPicture(): Promise<{ width: number; height: number }> {
+  await document.fonts.ready;
+  return { width: innerWidth, height: innerHeight };
+}

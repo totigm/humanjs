@@ -10,6 +10,7 @@ Set `HUMANJS_MY_BROWSER=true` in the MCP config, or the name of the browser if s
 
 - The first time, you tick a checkbox at `chrome://inspect/#remote-debugging`. While something is missing, the agent gets the steps to pass on to you, and goes on where it was when you are done.
 - The window keeps its size, so `human_set_viewport` and `HUMANJS_VIEWPORT` do nothing there, and the answer says so.
+- Screenshots match the coordinates that `human_click` takes, whatever the zoom of your browser and the pixels of your screen. The exception is while a video is being recorded: in a zoomed browser `human_screenshot` then fails, and says so.
 - `human_browser_info` tells which browser is in use, and whether it is connected.
 
 It needs Chrome 144 or a browser made from it.

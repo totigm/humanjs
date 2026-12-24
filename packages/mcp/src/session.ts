@@ -22,6 +22,7 @@ import type { OpenPage } from './browser-source';
 import { attachObservers, type SessionObservers } from './observability';
 import { defaultLabel } from './recording-export';
 import { shownUrl } from './redact';
+import { untilNoPicture } from './screenshot';
 
 /**
  * What a session's `Human` is built from. Kept whole because the `Human` is
@@ -210,6 +211,7 @@ export class Session {
       );
     }
     const video = options.video ?? true;
+    if (video) await untilNoPicture(this.page);
     let stop!: () => void;
     const signal = new Promise<void>((resolve) => {
       stop = resolve;
