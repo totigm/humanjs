@@ -15,5 +15,7 @@ export default defineConfig({
     // Starting a browser takes seconds on a busy machine.
     hookTimeout: 60_000,
     testTimeout: 60_000,
+    // `expect.poll` gives up after a second by default, and a busy machine needs more.
+    expect: { poll: { timeout: 10_000 } },
   },
 });
