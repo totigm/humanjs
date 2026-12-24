@@ -8,8 +8,9 @@
  * try to talk it into something, so these checks do not assume good faith.
  */
 
+import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
-import { copyFile, lstat, mkdir, mkdtemp, realpath, rm, stat } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, realpath, rename, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, extname, isAbsolute, join, relative, sep } from 'node:path';
 
@@ -60,10 +61,9 @@ function alreadyExists(path: string): Error {
  * Creates the file at `path` from whatever `produce` writes.
  *
  * `produce` gets a path in a staging folder, with the same name because the
- * exporters read the format off the extension. The finished file is then
- * copied into place exclusively. So a failed export leaves nothing behind
- * and does not damage the file it was going to replace, an existing file is
- * never touched unless `overwrite` says so, and a symlink is replaced
+ * exporters read the format off the extension. Only the finished file goes to
+ * the output folder. So a failed export leaves nothing behind, an existing
+ * file is never touched unless `overwrite` says so, and a symlink is replaced
  * rather than written through.
  */
 export async function writeOutput(
@@ -76,13 +76,30 @@ export async function writeOutput(
     const staged = join(staging, basename(path));
     await produce(staged);
     await mkdir(dirname(path), { recursive: true });
-    if (overwrite) await rm(path, { force: true });
-    await copyFile(staged, path, constants.COPYFILE_EXCL).catch((error) => {
-      throw errorCode(error) === 'EEXIST' ? alreadyExists(path) : error;
-    });
+    if (overwrite) await replace(path, staged);
+    else {
+      await copyFile(staged, path, constants.COPYFILE_EXCL).catch((error) => {
+        throw errorCode(error) === 'EEXIST' ? alreadyExists(path) : error;
+      });
+    }
     return path;
   } finally {
     await rm(staging, { recursive: true, force: true });
+  }
+}
+
+/**
+ * Puts a copy of `source` at `path`. The copy is complete, next to it, before
+ * it takes the place of the old file in one step: a full disk halfway through
+ * must not cost both.
+ */
+async function replace(path: string, source: string): Promise<void> {
+  const copy = join(dirname(path), `.humanjs-${randomUUID()}.tmp`);
+  try {
+    await copyFile(source, copy, constants.COPYFILE_EXCL);
+    await rename(copy, path);
+  } finally {
+    await rm(copy, { force: true });
   }
 }
 
