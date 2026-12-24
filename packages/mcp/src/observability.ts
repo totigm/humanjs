@@ -258,6 +258,11 @@ export interface SessionObservers {
   readonly console: RingBuffer<ConsoleEntry>;
   readonly network: RingBuffer<NetworkEntry>;
   /**
+   * True once the page's renderer has crashed. Playwright keeps such a page
+   * open, and every call on it fails from then on.
+   */
+  readonly crashed: boolean;
+  /**
    * Unsubscribes the page listeners. Idempotent.
    *
    * Not optional: in `cdp` mode a session closes *without* closing the
@@ -345,17 +350,26 @@ export function attachObservers(page: Page): SessionObservers {
     });
   };
 
+  let crashed = false;
+  const onCrash = (): void => {
+    crashed = true;
+  };
+
   page.on('console', onConsole);
   page.on('pageerror', onPageError);
   page.on('request', onRequest);
   page.on('response', onResponse);
   page.on('requestfailed', onRequestFailed);
+  page.on('crash', onCrash);
 
   let detached = false;
 
   return {
     console: consoleBuffer,
     network: networkBuffer,
+    get crashed() {
+      return crashed;
+    },
     detach: () => {
       if (detached) return;
       detached = true;
@@ -364,6 +378,7 @@ export function attachObservers(page: Page): SessionObservers {
       page.off('request', onRequest);
       page.off('response', onResponse);
       page.off('requestfailed', onRequestFailed);
+      page.off('crash', onCrash);
     },
   };
 }

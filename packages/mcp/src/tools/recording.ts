@@ -12,9 +12,13 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
 import { resolveOutputPath, resolveRecordingFormat } from '../output';
+import { describeExport } from '../recording-export';
+import { overwriteArg, serverTool, sessionArg, sessionTools } from './define';
 
 export function registerRecordingTools(server: McpServer, { sessions, env }: ToolContext): void {
-  server.registerTool(
+  const tool = sessionTools(server, sessions);
+
+  tool(
     'human_start_recording',
     {
       title: 'Start recording',
@@ -33,23 +37,21 @@ export function registerRecordingTools(server: McpServer, { sessions, env }: Too
           .enum(['fast', 'standard', 'high', 'lossless'])
           .optional()
           .describe('Capture/encode quality. Default "high" (1080p, visually lossless).'),
-        session: z.string().optional().describe('Session ID. Omit for the default session.'),
       },
     },
-    async ({ name, video, quality, session }) => {
-      await sessions.startRecording(session, { name, video, quality });
-      return {
-        content: [{ type: 'text', text: `recording started${name ? ` ("${name}")` : ''}` }],
-      };
+    async (session, { name, video, quality }) => {
+      await session.startRecording({ name, video, quality });
+      return `recording started${name ? ` ("${name}")` : ''}`;
     },
   );
 
-  server.registerTool(
+  serverTool(
+    server,
     'human_stop_recording',
     {
       title: 'Stop recording and save',
       description:
-        'Stops the active recording and writes it to one or more files in HUMANJS_OUTPUT_DIR. Each filename\'s extension picks its format: .mp4/.webm = video, .gif = animated gif, .json = action timeline, .ts = runnable HumanJS script, .spec.ts/.test.ts = @playwright/test spec (humanized, with derived assertions). Pass several to export the same recording multiple ways, e.g. ["demo.mp4", "checkout.spec.ts"] for a video plus a ready-to-commit test. Path components are rejected for safety.',
+        'Stops the active recording and writes it to one or more files in HUMANJS_OUTPUT_DIR. Each filename\'s extension picks its format: .mp4/.webm = video, .gif = animated gif, .json = action timeline, .ts = runnable HumanJS script, .spec.ts/.test.ts = @playwright/test spec (humanized, with derived assertions). Pass several to export the same recording multiple ways, e.g. ["demo.mp4", "checkout.spec.ts"] for a video plus a ready-to-commit test. Each file is written on its own, so one that fails does not affect the others; if none can be written, the action timeline is kept as .json.',
       inputSchema: {
         filenames: z
           .array(z.string())
@@ -57,12 +59,14 @@ export function registerRecordingTools(server: McpServer, { sessions, env }: Too
           .describe(
             'One or more output filenames. The recording is saved to each, format chosen by extension. e.g. ["demo.mp4"], ["checkout.spec.ts"], or ["demo.mp4", "demo.json", "demo.ts"].',
           ),
-        session: z.string().optional().describe('Session ID. Omit for the default session.'),
+        overwrite: overwriteArg,
+        session: sessionArg,
       },
     },
-    async ({ filenames, session }) => {
-      // Resolve + validate every path/format BEFORE stopping, so a bad
-      // filename doesn't leave the recording stopped-but-unsaved.
+    async ({ filenames, overwrite = false, session }) => {
+      // Checked BEFORE stopping: a take cannot be redone for free, so a bad
+      // filename must leave it running. `stopRecording` does the same with
+      // what depends on the recording and the disk.
       const targets = filenames.map((filename) => {
         const format = resolveRecordingFormat(filename);
         if (format === null) {
@@ -73,23 +77,10 @@ export function registerRecordingTools(server: McpServer, { sessions, env }: Too
         return { path: resolveOutputPath(env.outputDir, filename), format };
       });
 
-      const recording = await sessions.stopRecording(session);
-      try {
-        const saved: string[] = [];
-        for (const { path, format } of targets) {
-          // Video/gif read the captured frames; timeline + code export read
-          // in-memory events. All are repeatable until dispose().
-          if (format === 'gif') saved.push(await recording.toGif(path));
-          else if (format === 'timeline') saved.push(await recording.toTimeline(path));
-          else if (format === 'humanjs') saved.push(await recording.toHumanJS(path));
-          else if (format === 'playwright') saved.push(await recording.toPlaywright(path));
-          else saved.push(await recording.toVideo(path));
-        }
-        return { content: [{ type: 'text', text: `saved recording to:\n${saved.join('\n')}` }] };
-      } finally {
-        // Free the captured-frames temp dir now that all exports are done.
-        await recording.dispose();
-      }
+      const report = await sessions.stopRecording(session, targets, overwrite);
+      const text = describeExport(report);
+      if (report.saved.length === 0) throw new Error(text);
+      return text;
     },
   );
 }

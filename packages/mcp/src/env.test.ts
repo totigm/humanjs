@@ -1,11 +1,15 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_PERSIST_DIR, readEnv } from './env';
+import { DEFAULT_PERSIST_DIR, namedProfileDir, readEnv } from './env';
 
 const ENV_KEYS = [
   'HUMANJS_PERSONALITY',
   'HUMANJS_SPEED',
   'HUMANJS_HEADLESS',
   'HUMANJS_OUTPUT_DIR',
+  'HUMANJS_UPLOAD_DIR',
+  'HUMANJS_ALLOW_FILE_URLS',
   'HUMANJS_VIEWPORT',
   'HUMANJS_AUTO_INSTALL',
   'HUMANJS_PERSIST',
@@ -43,6 +47,15 @@ describe('readEnv', () => {
     expect(env.browser).toEqual({ mode: 'ephemeral' });
     expect(env.channel).toBeUndefined();
     expect(env.outputDir).toBe(process.cwd());
+  });
+
+  it('opens nothing on this machine to the agent unless told to', () => {
+    expect(readEnv()).toMatchObject({ uploadDir: null, allowFileUrls: false });
+    process.env.HUMANJS_UPLOAD_DIR = '  ';
+    expect(readEnv().uploadDir).toBeNull();
+    process.env.HUMANJS_UPLOAD_DIR = '/fixtures';
+    process.env.HUMANJS_ALLOW_FILE_URLS = 'true';
+    expect(readEnv()).toMatchObject({ uploadDir: '/fixtures', allowFileUrls: true });
   });
 
   describe('personality', () => {
@@ -139,4 +152,18 @@ describe('readEnv', () => {
     process.env.HUMANJS_CHANNEL = 'chrome';
     expect(readEnv().channel).toBe('chrome');
   });
+});
+
+describe('namedProfileDir', () => {
+  it('keeps every profile under ~/.humanjs, apart from the default one', () => {
+    expect(namedProfileDir('work')).toBe(join(homedir(), '.humanjs', 'profiles', 'work'));
+    expect(namedProfileDir('profile')).not.toBe(DEFAULT_PERSIST_DIR);
+  });
+
+  it.each(['', '.', '..', '../work', '/tmp/work', 'a/b', '~', '-x', 'a'.repeat(65)])(
+    'rejects %j, which is not a name',
+    (name) => {
+      expect(() => namedProfileDir(name)).toThrow(/not a valid profile name/);
+    },
+  );
 });
