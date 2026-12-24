@@ -249,8 +249,8 @@ export function App() {
   const stepCount = state?.steps.length ?? 0;
 
   // Mirror the server's step order locally so framer-motion can animate
-  // reordering. Don't clobber the local order mid-drag (the server echoes our
-  // own reorder back, which would otherwise interrupt the animation).
+  // reordering. Don't clobber the local order mid-drag: an action captured
+  // meanwhile would interrupt it. The reply to our `reorder` brings it in.
   useEffect(() => {
     if (state && !dragging.current) setOrder([...state.steps]);
   }, [state]);
@@ -382,15 +382,7 @@ export function App() {
             No steps yet — interact with the Chromium window. Drag the handle to reorder.
           </p>
         ) : (
-          <Reorder.Group
-            axis="y"
-            values={order}
-            onReorder={(next) => {
-              setOrder(next);
-              send({ type: 'reorder', ids: next.map((s) => s.id) });
-            }}
-            className="steps"
-          >
+          <Reorder.Group axis="y" values={order} onReorder={setOrder} className="steps">
             {order.map((step) => (
               <StepRow
                 key={step.id}
@@ -402,6 +394,7 @@ export function App() {
                 }}
                 onDragEnd={() => {
                   dragging.current = false;
+                  send({ type: 'reorder', ids: order.map((s) => s.id) });
                 }}
               />
             ))}

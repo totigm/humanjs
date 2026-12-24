@@ -56,6 +56,29 @@ describe('dashboard', () => {
     expect(await details()).toEqual([]);
   });
 
+  it('sends one reorder per drag, when the row is let go', async () => {
+    for (const target of ['#a', '#b', '#c']) click(target);
+    await page.goto(server.url);
+    await expect.poll(details).toEqual(['#a', '#b', '#c']);
+
+    const grips = page.getByRole('button', { name: 'drag to reorder' });
+    const from = await grips.nth(0).boundingBox();
+    const to = await grips.nth(2).boundingBox();
+    if (!from || !to) throw new Error('no grips');
+    const x = from.x + from.width / 2;
+    await page.mouse.move(x, from.y + from.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x, to.y + to.height, { steps: 25 });
+    await expect.poll(details).toEqual(['#b', '#c', '#a']);
+    expect(commands).toEqual([]);
+
+    // An action captured mid-drag waits for the row to be let go.
+    click('#d');
+    await page.mouse.up();
+    await expect.poll(details).toEqual(['#b', '#c', '#a', '#d']);
+    expect(commands.map((command) => command.type)).toEqual(['reorder']);
+  });
+
   it('says when the recording window closes, and when the session ends', async () => {
     await page.goto(server.url);
     session.recordingClosed();
