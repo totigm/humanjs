@@ -60,16 +60,11 @@ const BUSY_PAGE_MS = 2_000;
  * the target for one that held still.
  */
 export async function untilPageAnswers(locator: Locator): Promise<void> {
-  let timer: NodeJS.Timeout | undefined;
-  const tooBusy = new Promise<void>((resolve) => {
-    timer = setTimeout(resolve, BUSY_PAGE_MS);
-  });
   try {
-    await Promise.race([locator.page().evaluate(() => undefined), tooBusy]);
+    const root = locator.page().locator(':root');
+    await root.evaluate(() => undefined, undefined, { timeout: BUSY_PAGE_MS });
   } catch {
-    // It is navigating, or closed. The look will find that out.
-  } finally {
-    clearTimeout(timer);
+    // Still busy, navigating, or closed. The look will find that out.
   }
 }
 
