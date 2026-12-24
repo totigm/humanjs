@@ -1,4 +1,5 @@
 import type { TimelineEvent } from '@humanjs/playwright';
+import type { CapturedAction } from './capture/types';
 import type { AssertKind, Step, StepPatch } from './protocol';
 
 /**
@@ -22,6 +23,8 @@ export const MAX_STEPS = 2_000;
 export class TimelineStore {
   #steps: readonly Step[] = [];
   #counter = 0;
+  /** The step each recorder key stands for. */
+  readonly #idByKey = new Map<string, string>();
 
   /** The current steps, in order. Later changes do not reach the returned list. */
   list(): readonly Step[] {
@@ -33,11 +36,42 @@ export class TimelineStore {
     return this.#steps.length >= MAX_STEPS;
   }
 
-  /** Append a freshly captured event, assigning it an id. Returns false when full. */
-  append(event: TimelineEvent): boolean {
+  /** Append an event, assigning it an id. Returns false when full. */
+  append(event: TimelineEvent & Pick<Step, 'fieldValue' | 'outside'>): boolean {
     if (this.full) return false;
     this.#steps = [...this.#steps, { ...event, id: this.#nextId() }];
     return true;
+  }
+
+  /**
+   * Add a captured action, or bring the step it is a new version of up to date.
+   * Returns false when it was not kept because the recording is full.
+   */
+  capture(action: CapturedAction): boolean {
+    const { type, params, inputValue, fieldValue, key, outside } = action;
+    const existing = this.#steps.find((step) => step.id === this.#idByKey.get(key ?? ''));
+    if (existing) {
+      this.#replace(existing, revise(existing, action));
+      return true;
+    }
+    const added = this.append({
+      type,
+      params,
+      tMs: 0,
+      durationMs: 0,
+      ...(inputValue === undefined ? {} : { inputValue }),
+      ...(fieldValue === undefined ? {} : { fieldValue }),
+      ...(outside === undefined ? {} : { outside }),
+    });
+    const step = this.#steps.at(-1);
+    if (added && key !== undefined && step) this.#idByKey.set(key, step.id);
+    return added;
+  }
+
+  /** Take back the step the recorder sent under `key`. */
+  retract(key: string): void {
+    const id = this.#idByKey.get(key);
+    if (id !== undefined) this.delete(id);
   }
 
   delete(id: string): void {
@@ -70,7 +104,8 @@ export class TimelineStore {
   }
 
   update(id: string, patch: StepPatch): void {
-    this.#steps = this.#steps.map((step) => (step.id === id ? applyPatch(step, patch) : step));
+    const step = this.#steps.find((candidate) => candidate.id === id);
+    if (step) this.#replace(step, applyPatch(step, patch));
   }
 
   /**
@@ -88,10 +123,31 @@ export class TimelineStore {
     this.#steps = [...this.#steps.slice(0, at), step, ...this.#steps.slice(at)];
   }
 
+  #replace(before: Step, after: Step): void {
+    this.#steps = this.#steps.map((step) => (step === before ? after : step));
+  }
+
   #nextId(): string {
     this.#counter += 1;
     return `s${this.#counter}`;
   }
+}
+
+/**
+ * A step as the recorder now has it, with what the user did to it kept: the
+ * selector they chose, their label, the secret flag.
+ */
+function revise(step: Step, action: CapturedAction): Step {
+  const { target: _target, candidates: _candidates, ...changed } = action.params;
+  // A version without a value is a masked one, whatever an earlier one had.
+  const { inputValue: _inputValue, fieldValue: _fieldValue, ...rest } = step;
+  return {
+    ...rest,
+    type: action.type,
+    params: { ...step.params, ...changed },
+    ...(action.inputValue === undefined ? {} : { inputValue: action.inputValue }),
+    ...(action.fieldValue === undefined ? {} : { fieldValue: action.fieldValue }),
+  };
 }
 
 function applyPatch(step: Step, patch: StepPatch): Step {
@@ -102,9 +158,15 @@ function applyPatch(step: Step, patch: StepPatch): Step {
     if (patch.secret === null) delete params.secret;
     else params.secret = patch.secret;
   }
+  if (patch.inputValue === undefined) return { ...step, params };
+  // The field would hold the new text now, unless the page is one that changes
+  // what goes in. Then only typing it would tell.
+  const { fieldValue, ...rest } = step;
+  const kept = fieldValue !== undefined && fieldValue === step.inputValue;
   return {
-    ...step,
+    ...rest,
     params,
-    ...(patch.inputValue !== undefined ? { inputValue: patch.inputValue } : {}),
+    inputValue: patch.inputValue,
+    ...(kept ? { fieldValue: patch.inputValue } : {}),
   };
 }

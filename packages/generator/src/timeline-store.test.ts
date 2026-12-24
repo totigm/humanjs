@@ -133,4 +133,70 @@ describe('TimelineStore', () => {
     expect(store.append(ev('click'))).toBe(false);
     expect(store.list()).toHaveLength(MAX_STEPS);
   });
+
+  it('changes the step a captured action is a new version of', () => {
+    const store = new TimelineStore();
+    const typed = (inputValue: string, type = 'type') => ({
+      type,
+      params: { target: '#name', candidates: ['#name', '#other'] },
+      inputValue,
+      key: 'k1',
+    });
+    store.capture(typed('hel', 'paste'));
+    store.capture({ type: 'press', params: { key: 'Tab' }, key: 'k2' });
+    const id = store.list()[0]?.id ?? '';
+    store.update(id, { target: '#other', label: 'name', secret: 'NAME' });
+    store.capture(typed('hello'));
+
+    expect(store.list().map((s) => s.type)).toEqual(['type', 'press']);
+    expect(store.list()[0]).toMatchObject({
+      id,
+      inputValue: 'hello',
+      params: { target: '#other', label: 'name', secret: 'NAME' },
+    });
+  });
+
+  it('forgets the value when the new version of a step is masked', () => {
+    const store = new TimelineStore();
+    store.capture({ type: 'type', params: { target: '#pin' }, inputValue: '12', key: 'k1' });
+    store.capture({ type: 'type', params: { target: '#pin' }, key: 'k1' });
+    expect(store.list()).toHaveLength(1);
+    expect(store.list()[0]).not.toHaveProperty('inputValue');
+  });
+
+  it('adds the step again when its first version was deleted', () => {
+    const store = new TimelineStore();
+    const click = { type: 'click', params: { target: '#a' }, key: 'k1' };
+    store.capture(click);
+    store.delete(store.list()[0]?.id ?? '');
+    store.capture(click);
+    expect(store.list().map((s) => s.type)).toEqual(['click']);
+  });
+
+  it('takes back a step the recorder retracts, and only that one', () => {
+    const store = new TimelineStore();
+    store.capture({ type: 'click', params: { target: '#a' }, key: 'k1' });
+    store.capture({ type: 'click', params: { target: '#b' }, key: 'k2' });
+    store.retract('k2');
+    store.retract('unknown');
+    expect(store.list().map((s) => s.params.target)).toEqual(['#a']);
+  });
+
+  it('keeps what a field held in step with the text that goes in', () => {
+    const store = new TimelineStore();
+    const typed = (key: string, inputValue: string, fieldValue: string) =>
+      store.capture({ type: 'type', params: { target: '#a' }, inputValue, fieldValue, key });
+    typed('k1', 'ada', 'ada');
+    typed('k2', 'ada', 'ADA');
+    for (const { id } of store.list()) store.update(id, { inputValue: 'grace' });
+
+    const [plain, reformatted] = store.list();
+    expect(plain).toMatchObject({ inputValue: 'grace', fieldValue: 'grace' });
+    // The page changes what goes in, so only typing it again would tell.
+    expect(reformatted?.inputValue).toBe('grace');
+    expect(reformatted).not.toHaveProperty('fieldValue');
+
+    store.capture({ type: 'type', params: { target: '#a' }, key: 'k1' });
+    expect(store.list()[0]).not.toHaveProperty('fieldValue');
+  });
 });

@@ -2,10 +2,11 @@ import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import type { PresetName } from '@humanjs/playwright';
 import type { WebSocket } from 'ws';
-import type { CapturedAction } from './capture/types';
+import { type CapturedAction, RETRACT } from './capture/types';
 import { parseCommand } from './commands';
 import { type ExportFormat as CodeFormat, generateCode } from './export';
 import type { ClientMessage, RecordingStatus, ServerMessage, Step } from './protocol';
+import { replayNote } from './replay-note';
 import type { DashboardServer } from './server';
 import { MAX_STEPS, TimelineStore } from './timeline-store';
 
@@ -53,8 +54,18 @@ export class Session {
     options.server.wss.on('connection', (socket) => this.#connect(socket));
   }
 
-  /** The steps a replay or a video export runs, as they are when it asks. */
-  readonly runnable = { list: (): readonly Step[] => this.#store.list() };
+  /** The steps as they are now. */
+  get steps(): readonly Step[] {
+    return this.#store.list();
+  }
+
+  /**
+   * The steps a replay or a video export runs, as they are when it asks. The
+   * ones that cannot be replayed are left out: the dashboard says so on each.
+   */
+  readonly runnable = {
+    list: (): readonly Step[] => this.steps.filter((step) => replayNote(step) === null),
+  };
 
   get personality(): PresetName {
     return this.#personality;
@@ -62,13 +73,12 @@ export class Session {
 
   /** Add an action captured in the recording window. */
   capture(action: CapturedAction): void {
-    const added = this.#store.append({
-      type: action.type,
-      params: action.params,
-      tMs: 0,
-      durationMs: 0,
-      ...(action.inputValue === undefined ? {} : { inputValue: action.inputValue }),
-    });
+    if (action.type === RETRACT) {
+      this.#store.retract(action.key ?? '');
+      this.#stateChanged();
+      return;
+    }
+    const added = this.#store.capture(action);
     if (added) this.#warnedFull = false;
     if (this.#store.full && !this.#warnedFull) {
       this.#warnedFull = true;

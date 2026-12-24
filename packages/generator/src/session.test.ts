@@ -2,6 +2,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { RETRACT } from './capture/types';
 import { createDashboardServer, type DashboardServer } from './server';
 import { Session, type SessionOptions } from './session';
 import { DashboardClient } from './testing/dashboard-client';
@@ -193,5 +194,25 @@ describe('Session', () => {
     session.capture(click('#c'));
 
     expect(steps.map((step) => step.params.target)).toEqual(['#a', '#b']);
+  });
+
+  it('takes back a step the recorder changed its mind about', async () => {
+    await open();
+    session.capture({ ...click('#a'), key: 'k1' });
+    session.capture({ ...click('#b'), key: 'k2' });
+    session.capture({ type: RETRACT, params: {}, key: 'k2' });
+    await targets('#a');
+  });
+
+  it('leaves out of a replay what cannot be replayed', async () => {
+    await open();
+    session.capture(click('#a'));
+    session.capture({ ...click('#b'), outside: { place: 'iframe', url: 'https://pay.example' } });
+    session.capture({
+      type: 'upload',
+      params: { target: '#c', names: ['a.png'], files: ['a.png'], unresolved: ['files'] },
+    });
+    expect(session.steps).toHaveLength(3);
+    expect(session.runnable.list().map((step) => step.params.target)).toEqual(['#a']);
   });
 });

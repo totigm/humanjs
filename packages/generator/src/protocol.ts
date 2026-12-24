@@ -7,10 +7,15 @@
  */
 
 import type { TimelineEvent } from '@humanjs/playwright';
+import type { Outside } from './capture/types';
 
 /** A timeline event with a stable id so the editor can reference it. */
 export interface Step extends TimelineEvent {
   readonly id: string;
+  /** What a field that was empty held after typing in it. Exported tests assert it. */
+  readonly fieldValue?: string;
+  /** Set when the step happened in an iframe or another tab, which cannot be replayed. */
+  readonly outside?: Outside;
 }
 
 export type AssertKind = 'visible' | 'text' | 'url';

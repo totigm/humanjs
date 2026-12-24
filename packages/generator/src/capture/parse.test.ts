@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { NAV_INTENT, parseCapturedAction } from './parse';
+import { parseCapturedAction } from './parse';
+import { NAV_INTENT, RETRACT } from './types';
 
 describe('parseCapturedAction', () => {
   it('passes on what the recorder sends', () => {
@@ -20,10 +21,73 @@ describe('parseCapturedAction', () => {
     });
   });
 
+  it('keeps the key that ties the versions of a step together', () => {
+    const action = { type: 'click', params: { target: '#a' }, key: '1-1' };
+    expect(parseCapturedAction(action)).toEqual(action);
+    expect(parseCapturedAction({ type: RETRACT, params: {}, key: '1-1' })).toEqual({
+      type: RETRACT,
+      params: {},
+      key: '1-1',
+    });
+  });
+
+  it('takes the names of uploaded files, and never which files to attach', () => {
+    expect(
+      parseCapturedAction({
+        type: 'upload',
+        params: { target: '#f', names: ['photo.png'], files: ['/etc/hosts'] },
+      }),
+    ).toEqual({
+      type: 'upload',
+      params: {
+        target: '#f',
+        names: ['photo.png'],
+        files: ['photo.png'],
+        unresolved: ['files'],
+      },
+    });
+    // The mark is not the page's to leave out, or to put elsewhere.
+    for (const params of [
+      { target: '#f' },
+      { target: '#f', files: ['/etc/hosts'], unresolved: [] },
+    ]) {
+      expect(parseCapturedAction({ type: 'upload', params })?.params).toEqual({
+        target: '#f',
+        names: [],
+        files: [],
+        unresolved: ['files'],
+      });
+    }
+    expect(
+      parseCapturedAction({ type: 'click', params: { target: '#a', unresolved: ['target'] } }),
+    ).toEqual({ type: 'click', params: { target: '#a' } });
+  });
+
+  it('keeps what the field held afterwards, as long as the text itself is there', () => {
+    const typed = { type: 'type', params: { target: '#a' }, inputValue: 'ada', fieldValue: 'ADA' };
+    expect(parseCapturedAction(typed)).toEqual(typed);
+    expect(
+      parseCapturedAction({ type: 'type', params: { target: '#a' }, fieldValue: 'hunter2' }),
+    ).toEqual({ type: 'type', params: { target: '#a' } });
+    expect(parseCapturedAction({ ...typed, type: 'click' })).toEqual({
+      type: 'click',
+      params: { target: '#a' },
+    });
+    expect(parseCapturedAction({ ...typed, fieldValue: 7 })).toBeNull();
+  });
+
+  it('leaves it to the capture layer to say where an action happened', () => {
+    const outside = { place: 'popup', url: 'https://example.com' };
+    expect(parseCapturedAction({ type: 'click', params: { target: '#a' }, outside })).toEqual({
+      type: 'click',
+      params: { target: '#a' },
+    });
+  });
+
   it('refuses types the recorder never emits', () => {
-    // `goto` comes from Playwright's own navigation event, and nothing in the
-    // page can attach a file: a page asking for either is not the recorder.
-    for (const type of ['goto', 'upload', 'assert', 'sleep', '', 'constructor', 'click\nx']) {
+    // `goto` comes from Playwright's own navigation event: a page asking for
+    // one is not the recorder.
+    for (const type of ['goto', 'assert', 'sleep', '', 'constructor', 'click\nx']) {
       expect(parseCapturedAction({ type, params: {} })).toBeNull();
     }
   });
@@ -51,6 +115,11 @@ describe('parseCapturedAction', () => {
       { type: 'type', params: { target: '#a' }, inputValue: { length: 1 } },
       { type: 'type', params: { target: '#a' }, inputValue: 'x'.repeat(100_001) },
       { type: 'selectOption', params: { target: '#a', values: Array(1_000).fill('x') } },
+      { type: 'click', params: { target: '#a', candidates: Array(50).fill('#a') } },
+      { type: 'click', params: { target: '#a' }, key: 7 },
+      { type: 'click', params: { target: '#a' }, key: 'x'.repeat(65) },
+      { type: 'scroll', params: { target: 'to:1', axis: 'z' } },
+      { type: 'type', params: { target: '#a', control: 'file' }, inputValue: 'x' },
     ]) {
       expect(parseCapturedAction(payload)).toBeNull();
     }

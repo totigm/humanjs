@@ -76,4 +76,37 @@ describe('generateCode', () => {
     );
     expect(out).toContain("await expect(page).toHaveURL('/done');");
   });
+
+  it('exports a step that will not replay, under a comment that says why', () => {
+    const out = generateCode(
+      [
+        {
+          ...ev('click', { target: '#pay', label: 'pay' }),
+          outside: { place: 'iframe', url: 'https://pay.example/' },
+        },
+        ev('type', { target: '#day', control: 'date' }, '2026-03-09'),
+      ],
+      { format: 'script' },
+    );
+    expect(out).toMatch(
+      /\/\/ pay \(recorded in an iframe \(pay\.example\), will not replay.*\n {2}await human\.click\('#pay'\);/,
+    );
+    expect(out).toMatch(
+      /\/\/ will not replay: human\.type\(\) cannot set a date field.*\n {2}await human\.type\('#day', '2026-03-09'\);/,
+    );
+  });
+
+  it('names the files of an upload that has no paths yet, and uses the paths once it has', () => {
+    const upload = { target: '#f', names: ['a.png'], files: ['a.png'] };
+    const pending = generateCode([ev('upload', { ...upload, unresolved: ['files'] })], {
+      format: 'script',
+    });
+    expect(pending).toMatch(/\/\/ choose the file.*\n.*\bupload\b.*a\.png/);
+
+    const chosen = generateCode([ev('upload', { ...upload, files: ['./fixtures/a.png'] })], {
+      format: 'script',
+    });
+    expect(chosen).toContain("await human.upload('#f', ['./fixtures/a.png']);");
+    expect(chosen).not.toContain('choose the file');
+  });
 });
