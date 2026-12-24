@@ -75,6 +75,27 @@ describe('mergeAgentsMd', () => {
   });
 });
 
+describe('mergeAgentsMd on a file edited by hand', () => {
+  it('keeps what follows a start marker whose end marker is gone', () => {
+    const installed = mergeAgentsMd('# Project\n', BODY);
+    const edited = `${installed.replace(AGENTS_END, '')}\n## House rules\n\nNever skip these.\n`;
+
+    const once = mergeAgentsMd(edited, BODY);
+    const twice = mergeAgentsMd(once, '# HumanJS\n\nUPDATED guidance.\n');
+
+    expect(once).toContain('Never skip these.');
+    expect(twice).toContain('Never skip these.');
+    expect(twice).toContain('UPDATED guidance.');
+    // Later runs update the block they own instead of adding another.
+    expect(twice.split(AGENTS_END)).toHaveLength(2);
+  });
+
+  it('copies the body literally', () => {
+    const body = 'Costs $& and $1, `$$`.\n';
+    expect(mergeAgentsMd(mergeAgentsMd('# Project\n', BODY), body)).toContain(body.trim());
+  });
+});
+
 describe('composeAgentsBlock', () => {
   it('wraps the body in the marker pair', () => {
     const block = composeAgentsBlock(BODY);
