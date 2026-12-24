@@ -10,6 +10,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `Browser from 'playwright'`
 - `BrowserContext from 'playwright'`
 - `BrowserContextOptions from 'playwright'`
+- `ClickResult`
 - `ComputeReadingDwellOptions from '@humanjs/core'`
 - `CreateHumanOptions`
 - `DwellProfile from '@humanjs/core'`
@@ -72,6 +73,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `ToVideoOptions`
 - `TypingProfile from '@humanjs/core'`
 - `UploadFiles`
+- `_SECRET_FIELDS (SECRET_FIELDS)`
 - `applyMicroJitter from '@humanjs/core'`
 - `applyVelocityProfile from '@humanjs/core'`
 - `bezierPath from '@humanjs/core'`
@@ -90,6 +92,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `generatePlaywrightTest`
 - `humanizePath from '@humanjs/core'`
 - `installMouseHelper`
+- `parseTimeline`
 - `planScroll from '@humanjs/core'`
 - `planTypeKeystrokes from '@humanjs/core'`
 - `precise from '@humanjs/core'`
@@ -101,6 +104,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `resolveRecordingFormat`
 - `sleep from '@humanjs/core'`
 - `targetShiftReporter`
+- `timelineSecrets`
 - `webkit from 'playwright'`
 
 ## Declarations
@@ -108,6 +112,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 Includes types that are not exported themselves and that an export mentions.
 
 ```ts
+import * as _humanjs_core from '@humanjs/core';
 import { BrowserContext, Locator, Page } from 'playwright';
 import { HumanPlugin, Personality, PersonalityConfig, Point, Pointer, ReadKind, TargetShift } from '@humanjs/core';
 
@@ -129,6 +134,10 @@ interface CapturedFrame {
     readonly size?: ImageSize;
 }
 
+interface ClickResult {
+    readonly target: Point;
+}
+
 interface CreateHumanOptions {
     readonly personality?: PersonalityConfig;
     readonly seed?: number | string;
@@ -147,6 +156,7 @@ interface Human {
     readonly personality: Personality;
     readonly speed: Speed;
     readonly pointer: Pointer;
+    readonly cursorPosition: Point;
     goto(url: string): Promise<void>;
     click(target: MouseTarget): Promise<void>;
     rightClick(target: MouseTarget): Promise<void>;
@@ -214,9 +224,11 @@ interface InstallMouseHelperOptions {
 
 type KeyModifier = 'Mod' | 'CmdOrCtrl' | 'CommandOrControl' | 'Cmd' | 'Command' | 'Meta' | 'Win' | 'Super' | 'Ctrl' | 'Control' | 'Alt' | 'Option' | 'Opt' | 'Shift';
 
-type KeyName = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'N' | 'O' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'U' | 'V' | 'W' | 'X' | 'Y' | 'Z' | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown' | 'Home' | 'End' | 'Enter' | 'Tab' | 'Escape' | 'Space' | 'Backspace' | 'Delete' | 'Insert' | 'CapsLock' | 'NumLock' | 'ScrollLock' | 'PrintScreen' | 'Pause';
+type KeyName = Letter | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '+' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown' | 'Home' | 'End' | 'Enter' | 'Tab' | 'Escape' | 'Space' | 'Backspace' | 'Delete' | 'Insert' | 'CapsLock' | 'NumLock' | 'ScrollLock' | 'PrintScreen' | 'Pause';
 
-type KeyOrChord = KeyName | `${KeyModifier}+${KeyName}` | `${KeyModifier}+${KeyModifier}+${KeyName}`;
+type KeyOrChord = KeyName | Lowercase<Letter> | `${KeyModifier}+${KeyName}` | `${KeyModifier}+${KeyModifier}+${KeyName}`;
+
+type Letter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'N' | 'O' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'U' | 'V' | 'W' | 'X' | 'Y' | 'Z';
 
 type MouseTarget = Locator | string | Point;
 
@@ -278,9 +290,11 @@ type RecordingQuality = 'fast' | 'high' | 'lossless' | 'standard';
 interface RecordingTimelineSource {
     readonly name?: string;
     readonly personality: string;
-    readonly seed: string | null;
+    readonly personalityProfile?: Timeline['personalityProfile'];
+    readonly seed: number | string | null;
     readonly speed: string;
     readonly pointer?: Pointer;
+    readonly viewport?: Timeline['viewport'];
     readonly events: readonly TimelineEvent[];
 }
 
@@ -288,6 +302,7 @@ interface ReplayOptions {
     readonly personality?: PersonalityConfig;
     readonly speed?: Speed;
     readonly seed?: number | string;
+    readonly secrets?: readonly string[];
     readonly cursor?: boolean | InstallMouseHelperOptions;
     readonly onStep?: (update: ReplayStepUpdate) => void;
     readonly signal?: AbortSignal;
@@ -296,6 +311,7 @@ interface ReplayOptions {
 interface ReplayResult {
     readonly status: 'pass' | 'fail';
     readonly steps: readonly ReplayStepResult[];
+    readonly skipped: number;
     readonly failedIndex?: number;
     readonly durationMs: number;
 }
@@ -303,16 +319,20 @@ interface ReplayResult {
 interface ReplayStepResult {
     readonly index: number;
     readonly type: string;
-    readonly status: 'pass' | 'fail';
+    readonly status: 'pass' | 'fail' | 'skipped';
     readonly error?: string;
+    readonly reason?: string;
 }
 
 interface ReplayStepUpdate {
     readonly index: number;
     readonly type: string;
-    readonly status: 'running' | 'pass' | 'fail';
+    readonly status: 'running' | 'pass' | 'fail' | 'skipped';
     readonly error?: string;
+    readonly reason?: string;
 }
+
+declare const SECRET_FIELDS: string;
 
 interface ScrollOptions {
     readonly overshoot?: boolean;
@@ -347,9 +367,14 @@ interface Timeline {
     readonly version: 1;
     readonly name?: string;
     readonly personality: string;
-    readonly seed: string | null;
+    readonly personalityProfile?: _humanjs_core.Personality;
+    readonly seed: number | string | null;
     readonly speed: string;
     readonly pointer?: Pointer;
+    readonly viewport?: {
+        readonly width: number;
+        readonly height: number;
+    };
     readonly durationMs: number;
     readonly events: readonly TimelineEvent[];
 }
@@ -360,6 +385,7 @@ interface TimelineEvent {
     readonly tMs: number;
     readonly durationMs: number;
     readonly error?: string;
+    readonly fieldValue?: string;
     readonly inputValue?: string;
     readonly targetShifts?: readonly TargetShift[];
 }
@@ -388,6 +414,8 @@ declare function generatePlaywrightTest(timeline: Timeline, options?: Playwright
 
 declare function installMouseHelper(target: BrowserContext | Page, options?: InstallMouseHelperOptions): Promise<void>;
 
+declare function parseTimeline(value: unknown): Timeline;
+
 declare function recordReplay(page: Page, timeline: Timeline | readonly TimelineEvent[], options?: RecordReplayOptions): Promise<Recording>;
 
 declare function recordingNeedsFrames(format: RecordingFormat): boolean;
@@ -399,4 +427,6 @@ declare function resolveFfmpeg(): Promise<string>;
 declare function resolveRecordingFormat(path: string): RecordingFormat;
 
 declare function targetShiftReporter(report: (message: string) => void): HumanPlugin;
+
+declare function timelineSecrets(timeline: Timeline | readonly TimelineEvent[]): string[];
 ```

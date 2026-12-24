@@ -45,6 +45,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `distracted`
 - `fast`
 - `humanizePath`
+- `isPresetName`
 - `planReadingScan`
 - `planScroll`
 - `planTypeKeystrokes`
@@ -61,6 +62,7 @@ Includes types that are not exported themselves and that an export mentions.
 interface ActionResult {
     readonly type: ActionType;
     readonly durationMs: number;
+    readonly value?: unknown;
     readonly targetShifts?: readonly TargetShift[];
 }
 
@@ -165,6 +167,10 @@ interface PlanScrollOptions {
     readonly withPauses?: boolean;
     readonly personalitySpeed?: number;
     readonly speedFactor?: number;
+    readonly bounds?: {
+        readonly min: number;
+        readonly max: number;
+    };
 }
 
 interface PlanTypingOptions {
@@ -255,6 +261,8 @@ declare const distracted: Personality;
 declare const fast: Personality;
 
 declare function humanizePath(path: readonly Point[], rng: Rng, options?: HumanizePathOptions): Point[];
+
+declare function isPresetName(name: string): name is PresetName;
 
 declare function planReadingScan(box: BoundingBox, rng: Rng, options: PlanReadingScanOptions): readonly Point[];
 
