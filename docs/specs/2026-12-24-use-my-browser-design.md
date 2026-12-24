@@ -1,7 +1,7 @@
 # Use the browser you already have open — design
 
 - **Date:** 2026-12-24
-- **Status:** waiting for approval
+- **Status:** approved on 2026-12-24. Plan: `docs/plans/2026-12-24-use-my-browser.md`
 - **Packages:** `@humanjs/playwright` (finds and attaches), `@humanjs/mcp`, `@humanjs/cli`, `@humanjs/recorder` (use it)
 
 ## Why
