@@ -184,6 +184,11 @@ jobs:
           #      writes. Only when npm refuses the exchange; the log then says
           #      "Skipped OIDC".
           #
+          # Two things to know when adding a trusted publisher on npmjs.com. It
+          # has to allow `npm publish`: a new one allows only staged publishing
+          # unless told otherwise. And it expires unless it publishes within two
+          # days, so add it when a release is about to go out.
+          #
           # (2) is there for one case: the first publish of a new package. npm
           # accepts a trusted publisher only for a package that already exists,
           # so a new one goes out once with a token. Once every package has a
