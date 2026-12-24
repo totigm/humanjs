@@ -74,6 +74,8 @@ COMMANDS
 
                    The personality, speed and seed the timeline was
                    recorded with are reused unless you override them.
+                   A step the recording says too little about, such as a
+                   masked password, is reported as skipped.
   run <script>     Run a HumanJS flow. The browser and the Human instance
                    are wired for you; the script exports just the flow:
 
@@ -96,7 +98,8 @@ OPTIONS
   --speed <pace>        human | fast | instant                 (human)
   --seed <string>       Make the run deterministic — same seed, same
                         trajectory, every time
-  --viewport <WxH>      Browser size (1280x800). Accepts a comma-separated
+  --viewport <WxH>      Browser size (1280x800, or for replay the size it
+                        was recorded at). Accepts a comma-separated
                         list -- 1440x900,390x844 -- to run once per size,
                         with the size in the name of every output file,
                         or of the folder check writes to
@@ -107,6 +110,11 @@ OPTIONS
   --color-scheme <c>    light | dark
   --forced-colors       Render under forced-colors: active
   --out <dir>           Where check writes its screenshots (humanjs-check)
+  --upload-dir <dir>    The folder replay attaches files from. A timeline
+                        with uploads does not run without it
+  --secret <NAME>       An environment variable replay may read. A timeline
+                        that asks for one does not run without it; repeat
+                        the flag for several
   --timeout <ms>        Per-action timeout. Playwright's default is 30000,
                         which makes a failing CI step wait half a minute
                         to tell you something it knew immediately

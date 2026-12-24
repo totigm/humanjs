@@ -60,6 +60,11 @@ describe('parseArgs', () => {
     );
   });
 
+  it('reads the folder replay may attach files from', () => {
+    expect(parseArgs(['replay', 'f.json', '--upload-dir', 'cv']).options.uploadDir).toBe('cv');
+    expect(parseArgs(['replay', 'f.json']).options.uploadDir).toBeUndefined();
+  });
+
   it('accepts replay as a command', () => {
     expect(parseArgs(['replay', 'flow.json']).command).toBe('replay');
   });
@@ -296,5 +301,31 @@ describe('normalizeUrl', () => {
   it.each(['not a url', 'http://', 'example.com:port', ''])('refuses %j', (typed) => {
     expect(() => normalizeUrl(typed)).toThrow(UsageError);
     expect(() => normalizeUrl(typed)).toThrow(/is not a URL/);
+  });
+});
+
+describe('parseArgs for replay', () => {
+  it('takes the folder and the variables a timeline may use', () => {
+    const { options } = parseArgs([
+      'replay',
+      'f.json',
+      '--upload-dir',
+      'files',
+      '--secret',
+      'A_USER',
+      '--secret=A_KEY',
+    ]);
+    expect(options).toMatchObject({ uploadDir: 'files', secrets: ['A_USER', 'A_KEY'] });
+  });
+
+  it('wants the name of a variable, and does not repeat what it got instead', () => {
+    const wrong = () => parseArgs(['replay', 'f.json', '--secret', 'A_KEY=hunter2']);
+    expect(wrong).toThrow(/name of an environment variable/);
+    expect(wrong).not.toThrow(/hunter2/);
+  });
+
+  it('tells a size that was asked for from the default', () => {
+    expect(parseArgs(['replay', 'f.json']).options.viewportGiven).toBeUndefined();
+    expect(parseArgs(['replay', 'f.json', '--viewport=1280x800']).options.viewportGiven).toBe(true);
   });
 });

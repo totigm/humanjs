@@ -27,8 +27,11 @@ export interface StepPatch {
   readonly secret?: string | null;
 }
 
-/** Per-step replay status, shown as a badge in the editor. */
-export type ReplayStatus = 'running' | 'pass' | 'fail';
+/**
+ * Per-step replay status, shown as a badge in the editor. `skipped` is a step
+ * there was nothing to replay for, such as a masked password.
+ */
+export type ReplayStatus = 'running' | 'pass' | 'fail' | 'skipped';
 
 /** CLI → dashboard. */
 export type ServerMessage =
@@ -54,10 +57,14 @@ export type ServerMessage =
       readonly id: string;
       readonly status: ReplayStatus;
       readonly error?: string;
+      /** Why the step was skipped. */
+      readonly reason?: string;
     }
   | {
       readonly type: 'replayDone';
       readonly status: 'pass' | 'fail';
+      /** How many steps were skipped, when the run got to its end. */
+      readonly skipped?: number;
       /** True when the run was cancelled rather than failing on a step. */
       readonly aborted?: boolean;
       /** Step that failed, when `status` is `'fail'` and a specific step caused it. */

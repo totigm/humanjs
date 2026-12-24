@@ -46,7 +46,7 @@ export type {
   PersonalityExtension,
   PresetName,
 } from './resolve';
-export { resolvePersonality } from './resolve';
+export { isPresetName, resolvePersonality } from './resolve';
 export type { Rng } from './rng';
 export { createRng } from './rng';
 export type { PlanScrollOptions, ScrollSegment } from './scroll';

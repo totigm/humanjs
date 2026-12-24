@@ -217,6 +217,42 @@ describe('humanjs', () => {
     expect(failed.stdout).toMatch(/FAIL {2}step \d+ of \d+ \(hover\)/);
   });
 
+  it('replays at the recorded size, with the variables and files it was given', async () => {
+    const page =
+      '<input id="key"><input id="file" type="file"><p id="size"></p>' +
+      '<script>size.textContent = innerWidth + "x" + innerHeight</script>';
+    const event = (type: string, params: object) => ({ type, params, tMs: 0, durationMs: 0 });
+    const timeline = {
+      name: 'flow',
+      personality: 'careful',
+      speed: 'instant',
+      seed: null,
+      durationMs: 3,
+      viewport: { width: 640, height: 480 },
+      events: [
+        event('goto', { url: `data:text/html,${encodeURIComponent(page)}` }),
+        event('type', { target: '#key', length: 3, secret: 'APP_KEY' }),
+        event('upload', { target: '#file', files: '/somewhere/else/note.txt' }),
+        event('assert', { kind: 'text', target: '#size', value: '640x480' }),
+      ],
+    };
+    await writeFile(join(cwd, 'flow.json'), JSON.stringify(timeline));
+    await writeFile(join(cwd, 'note.txt'), 'hello');
+    const replay = (...flags: string[]) => {
+      const args = ['replay', 'flow.json', '--headless', '--upload-dir', '.', ...flags];
+      return exec(process.execPath, [BIN, ...args], cwd, { APP_KEY: 'abc' });
+    };
+
+    const refused = await replay();
+    expect(refused.code).toBe(2);
+    expect(refused.stderr).toContain('--secret APP_KEY');
+
+    expect((await replay('--secret', 'APP_KEY')).stdout).toContain('PASS  4 steps');
+    // A size that was asked for wins, and the last step was recorded at another.
+    const resized = await replay('--secret', 'APP_KEY', '--viewport', '800x600');
+    expect(resized.stdout).toContain('expected text "640x480", got "800x600"');
+  });
+
   describe('run flow.ts, with no project set up', () => {
     // Without `"type": "module"` in reach, Node takes a `.ts` for CommonJS and
     // loads it another way. That is the normal case in a folder made to try

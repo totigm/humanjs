@@ -43,7 +43,9 @@ export const grandma: PersonalityExtension = {
 
 You can also export a fully built `Personality` (every facet specified) — useful
 when you don't want to inherit from a preset. Compose presets with `blend()`,
-and resolve any config to a flat `Personality` with `resolvePersonality()`.
+and resolve any config to a flat `Personality` with `resolvePersonality()`. It
+throws on a preset name that doesn't exist, listing the ones that do; use
+`isPresetName()` to check a name from a config file first.
 
 ### The settings
 
