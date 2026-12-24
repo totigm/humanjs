@@ -112,7 +112,7 @@ export class Clicks {
     const found = press?.el === el ? press.params : null;
 
     const label = path.find((node): node is HTMLLabelElement => node instanceof HTMLLabelElement);
-    const control = el === label ? label.control : null;
+    const control = el === label ? labelledBy(label) : null;
     this.#labelled = control;
     // The second click comes before anything else can happen.
     if (control) {
@@ -152,7 +152,9 @@ export class Clicks {
       this.#steps.put(first.key, { type: 'doubleClick', params: first.params });
       return;
     }
-    this.#lastClick = { key: this.#steps.add({ type: 'click', params }), el, params };
+    // A click with a key held does something else than enter the field.
+    const field = 'modifiers' in params ? null : textFieldOf(labelledBy(el) ?? el);
+    this.#lastClick = { key: this.#steps.add({ type: 'click', params }, field), el, params };
   }
 
   /**
@@ -209,6 +211,10 @@ export class Clicks {
     });
   }
 }
+
+/** What a click on `el` clicks in turn, when that is a label. */
+const labelledBy = (el: Element): Element | null =>
+  el instanceof HTMLLabelElement ? el.control : null;
 
 /** Controls that a click changes, or opens something of the browser's own on: the change is the step. */
 const isOwnStep = (el: Element): boolean =>
