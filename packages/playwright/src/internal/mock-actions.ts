@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { findHidingPanelInPage } from '../mouse/panels';
 
 /**
  * Test support for the mocked-`Page` unit tests. Not part of the build.
@@ -75,14 +76,18 @@ export function actionable<T extends MockLocatorLike>(locator: T, mouse: MockMou
 
   locator.waitFor ??= vi.fn().mockResolvedValue(undefined);
   // Asked about the spot an action is aimed at: a mock element fills its box,
-  // has no border, and nothing covers it.
-  locator.evaluate ??= vi.fn().mockResolvedValue({
-    moved: null,
-    border: { left: 0, top: 0 },
-    isOnElement: true,
-    isCovered: false,
-    isEmbedded: false,
-  });
+  // has no border, nothing covers it, and it is not inside a panel.
+  locator.evaluate ??= vi.fn(async (question: unknown) =>
+    question === findHidingPanelInPage
+      ? null
+      : {
+          moved: null,
+          border: { left: 0, top: 0 },
+          isOnElement: true,
+          isCovered: false,
+          isEmbedded: false,
+        },
+  );
 
   locator.click ??= vi.fn();
   locator.click.mockImplementation(async (options: PointerOptions = {}) => {

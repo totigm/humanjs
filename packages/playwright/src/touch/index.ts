@@ -27,6 +27,7 @@ import {
   type TouchPointer,
   toLocator,
 } from '../mouse';
+import { findHidingPanel } from '../mouse/panels';
 import { openTouchGestures, type TouchGestures } from './gestures';
 
 export type { TouchGestures } from './gestures';
@@ -341,14 +342,15 @@ async function executeTouchDrag(
   let { point: fromPoint } = ends.from;
   let { point: toPoint } = ends.to;
   const viewport = await readViewport(ctx);
-  const assertDropInReach = () => {
-    if (!viewport || !ends.to.box || isInViewport(toPoint, viewport)) return;
+  const assertDropInReach = async () => {
+    if (isPoint(to) || !viewport) return;
+    if (isInViewport(toPoint, viewport) && !(await findHidingPanel(toLocator(to, ctx)))) return;
     throw new Error(
       'Cannot drag: the source and the drop target do not fit on the screen together, ' +
         'and a finger that is holding something cannot scroll the page',
     );
   };
-  assertDropInReach();
+  await assertDropInReach();
 
   if (!instant) await reach(fromPoint, ctx);
 
@@ -385,7 +387,7 @@ async function executeTouchDrag(
         ctx,
       );
       toPoint = aim.point;
-      assertDropInReach();
+      await assertDropInReach();
     }
 
     const path = instant
