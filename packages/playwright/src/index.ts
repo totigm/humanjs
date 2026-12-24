@@ -320,8 +320,11 @@ export interface Human {
    * the one it has, written the way HTML writes it: `'2026-02-02'`, `'13:45'`,
    * `'#ff8800'`. One the field cannot take throws. `paste` does the same.
    *
-   * In `speed: 'instant'`, falls back to `locator.pressSequentially` with
-   * zero inter-key delay — events still fire, but humanization is skipped.
+   * A field that is covered, disabled or read-only fails the action, the way
+   * `click()` fails on one.
+   *
+   * In `speed: 'instant'`, the click has no motion and the keys no delay —
+   * events still fire, but humanization is skipped.
    */
   type(target: Locator | string, value: string): Promise<void>;
   /**
@@ -335,10 +338,11 @@ export interface Human {
    * the page's `paste` event handler to fire, call `human.press('Mod+V')`
    * after setting clipboard contents yourself.
    *
-   * Like typed text, it goes after whatever the field already holds.
+   * Like typed text, it goes after whatever the field already holds, and only
+   * into a field that takes text.
    *
-   * In `speed: 'instant'`, behaves identically — paste is already instant
-   * by nature.
+   * In `speed: 'instant'`, only the click is different: it has no motion. The
+   * rest of a paste is instant by nature.
    */
   paste(target: Locator | string, value: string): Promise<void>;
   /**
@@ -351,7 +355,11 @@ export interface Human {
    * Pair with `type()` to edit an existing value:
    * `await human.clear('#name'); await human.type('#name', 'New');`
    *
-   * In `speed: 'instant'`, delegates to Playwright's native `locator.clear()`.
+   * In part of an editor, like one paragraph, that part is what is cleared. A
+   * date, time or color input is emptied whole.
+   *
+   * In `speed: 'instant'`, clicks without motion and delegates the rest to
+   * Playwright's native `locator.clear()`.
    */
   clear(target: Locator | string): Promise<void>;
   /**
@@ -997,9 +1005,10 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           // event (executeClick called directly, bypassing performAction),
           // same pattern as click's built-in hover-before-click motion.
           //
-          // Skipped in instant mode (the whole point of which is to bypass
-          // humanization) and for empty values (no typing to set up).
-          if (speed !== 'instant' && value.length > 0) {
+          // At every speed: it is also what makes sure the field can be typed
+          // into, and what puts the focus where the page wants it. Only
+          // skipped for empty values (no typing to set up).
+          if (value.length > 0) {
             await prepareFocusingClick(target, { page });
             await executeClick(target, mouseCtx());
           }
@@ -1019,8 +1028,8 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
         async () => {
           // Implicit click before pasting — same reasoning as `type`. A real
           // user clicks the field before pasting; they don't teleport-focus.
-          // Skipped in instant mode and for empty values.
-          if (speed !== 'instant' && value.length > 0) {
+          // Skipped for empty values.
+          if (value.length > 0) {
             await prepareFocusingClick(target, { page });
             await executeClick(target, mouseCtx());
           }
@@ -1034,11 +1043,8 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
         { type: 'clear', params: { target: describeMouseTarget(target) } },
         async () => {
           // Implicit click to focus the field first — same pattern as type/paste
-          // (a real user clicks into a field before wiping it). Skipped in
-          // instant mode, where executeClear uses native locator.clear().
-          if (speed !== 'instant') {
-            await executeClick(target, mouseCtx());
-          }
+          // (a real user clicks into a field before wiping it).
+          await executeClick(target, mouseCtx());
           await executeClear(target, { page, personality, rng, speed });
         },
       );

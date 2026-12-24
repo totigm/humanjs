@@ -175,12 +175,28 @@ describe('keyboard (integration)', () => {
       expect(await page.inputValue('#field')).toBe(`${TEXT}!`);
     });
 
-    it('replaces what the page selects on click', async () => {
+    it('leaves the caret alone after a click that never reached the field', async () => {
       const human = await open('fast', {
-        html: '<input id="quantity" value="1" onclick="this.select()">',
+        html: `<div id="editor" contenteditable style="width:200px">${TEXT}</div>
+          <div id="cover" style="position:absolute;inset:0 0 auto;height:120px"></div>
+          <input id="other" value="12" style="position:absolute;top:200px;width:60px">`,
       });
-      await human.type('#quantity', '5');
-      expect(await page.inputValue('#quantity')).toBe('5');
+      page.setDefaultTimeout(500);
+      await expect(human.type('#editor', 'x')).rejects.toThrow(/intercepts pointer events/);
+      await human.click('#other');
+      await human.press('3');
+      expect(await page.textContent('#editor')).toBe(TEXT);
+      expect(await page.inputValue('#other')).toContain('3');
     });
+
+    for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+      it(`replaces what the page selects on click (${speed})`, async () => {
+        const human = await open(speed, {
+          html: '<input id="quantity" value="1" onclick="this.select()">',
+        });
+        await human.type('#quantity', '5');
+        expect(await page.inputValue('#quantity')).toBe('5');
+      });
+    }
   });
 });

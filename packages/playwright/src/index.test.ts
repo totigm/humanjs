@@ -140,6 +140,7 @@ function makeKeyboardMockPage(): MockPage {
         insertedText.push(text);
         return Promise.resolve();
       }),
+      type: vi.fn().mockResolvedValue(undefined),
     },
     mouse: {
       move: vi.fn().mockResolvedValue(undefined),
@@ -632,17 +633,17 @@ describe('createHuman', () => {
       expect(types).toEqual(['type']);
     });
 
-    it("uses pressSequentially with delay 0 in 'instant' mode", async () => {
-      const { page, locator, pressedKeys, mouseClicks } = makeKeyboardMockPage();
+    it("clicks and types the value in one go in 'instant' mode", async () => {
+      const { page, locator, pressedKeys } = makeKeyboardMockPage();
       const human = await createHuman(page, { speed: 'instant' });
       await human.type('input', 'abc');
-      expect(locator.pressSequentially).toHaveBeenCalledWith('abc', { delay: 0 });
+      expect(page.keyboard.type).toHaveBeenCalledExactlyOnceWith('abc');
       // Per-key press should never be invoked in instant mode.
       expect(pressedKeys).toEqual([]);
-      expect(locator.focus).not.toHaveBeenCalled();
-      // Instant mode also skips the implicit click — the whole point of
-      // 'instant' is to bypass humanization for fast CI runs.
-      expect(mouseClicks).toEqual([]);
+      // The click is a plain one, with no motion before it.
+      expect(locator.click).toHaveBeenCalledTimes(1);
+      expect(page.mouse.move).not.toHaveBeenCalled();
+      expect(human.cursorPosition).toEqual({ x: 120, y: 120 });
     });
 
     it("emits a 'type' action with target description and length to plugins", async () => {
@@ -717,11 +718,12 @@ describe('createHuman', () => {
       expect(mouseClicks).toHaveLength(1);
     });
 
-    it('skips the implicit click in instant mode', async () => {
-      const { page, mouseClicks, insertedText } = makeKeyboardMockPage();
+    it('clicks without motion in instant mode', async () => {
+      const { page, locator, insertedText } = makeKeyboardMockPage();
       const human = await createHuman(page, { speed: 'instant' });
       await human.paste('input', 'abc');
-      expect(mouseClicks).toEqual([]);
+      expect(locator.click).toHaveBeenCalledTimes(1);
+      expect(page.mouse.move).not.toHaveBeenCalled();
       // The value still lands — instant mode bypasses humanization, not the
       // primitive itself.
       expect(insertedText).toEqual(['abc']);
@@ -1719,13 +1721,14 @@ describe('human.clear', () => {
     expect(locator.clear).not.toHaveBeenCalled();
   });
 
-  it('instant mode uses native locator.clear() with no gesture', async () => {
-    const { page, locator, press, mouseClick } = makeClearPage();
+  it('instant mode clicks and uses native locator.clear(), with no gesture', async () => {
+    const { page, locator, press } = makeClearPage();
     const human = await createHuman(page, { speed: 'instant' });
     await human.clear('#name');
     expect(locator.clear).toHaveBeenCalledTimes(1);
     expect(press).not.toHaveBeenCalled();
-    expect(mouseClick).not.toHaveBeenCalled();
+    expect(locator.click).toHaveBeenCalledTimes(1);
+    expect(page.mouse.move).not.toHaveBeenCalled();
   });
 });
 

@@ -21,13 +21,18 @@ const PAGE = `<!doctype html><body style="margin:0;height:3000px;position:relati
   </style>
   <button id="button" style="top:20px">Button</button>
   <input id="field" style="top:60px;width:300px">
-  <input id="next" style="top:90px;width:300px">
+  <div id="wrapper" style="top:90px"><input id="next" style="width:300px"></div>
   <textarea id="notes" style="top:120px;width:300px;height:80px"></textarea>
   <input id="filled" value="already here" style="top:220px">
+  <div id="picker" style="top:20px;left:200px" onclick="document.getElementById('field').focus()">Pick</div>
   <input id="full" value="${FULL}" style="top:220px;left:300px;width:150px">
   <input id="email" type="email" value="${FULL}" style="top:220px;left:480px;width:150px">
   <textarea id="letter" style="top:20px;left:480px;width:200px;height:60px">${LETTER}</textarea>
   <div id="editor" contenteditable style="top:100px;left:480px;width:200px"><p>${FULL}</p><p>And <b>bold</b></p></div>
+  <label for="filled" id="filled-label" style="top:200px">Filled</label>
+  <label for="email" id="email-label" style="top:200px;left:480px">Email</label>
+  <label id="due-label" style="top:190px;left:700px">Due <input id="due" type="date" value="2026-02-02"></label>
+  <input id="at" type="time" value="13:45" style="top:220px;left:700px">
   <label style="top:250px"><input id="agree" type="checkbox">Agree</label>
   <label style="top:275px"><input id="agreed" type="checkbox" checked>Agreed</label>
   <select id="plan" style="top:300px"><option value="free">Free<option value="pro">Pro</select>
@@ -46,7 +51,7 @@ const PAGE = `<!doctype html><body style="margin:0;height:3000px;position:relati
     for (const type of ['click', 'dblclick', 'contextmenu', 'drop'])
       document.addEventListener(type, (e) => {
         if (type === 'contextmenu') e.preventDefault();
-        if (!e.target.closest('input, textarea, [contenteditable]')) window.seen.push(type + ' ' + e.target.id);
+        window.seen.push(type + ' ' + e.target.id);
       });
     document.addEventListener('dragover', (e) => { if (e.target.id === 'slot') e.preventDefault(); });
     document.addEventListener('drop', (e) => {
@@ -60,11 +65,7 @@ const PAGE = `<!doctype html><body style="margin:0;height:3000px;position:relati
   </script>
 </body>`;
 
-/**
- * Everything a primitive could have left behind. Clicks in a text field are
- * not among it: `type` clicks to put the focus there the way a person does,
- * and in instant mode there is no such person.
- */
+/** Everything a primitive could have left behind. */
 const readState = (page: Page) =>
   page.evaluate(() => {
     const value = (id: string) => (document.getElementById(id) as HTMLInputElement).value;
@@ -75,6 +76,11 @@ const readState = (page: Page) =>
       shortcuts: spied.shortcuts,
       fields: ['field', 'next', 'notes', 'filled', 'plan'].map(value),
       full: ['full', 'email', 'letter'].map(value),
+      picked: ['due', 'at'].map(value),
+      // A date with only some of its parts has no value either.
+      isIncomplete: ['due', 'at'].some(
+        (id) => (document.getElementById(id) as HTMLInputElement).validity.badInput,
+      ),
       editor: document.getElementById('editor')?.innerHTML,
       checked: ['agree', 'agreed'].map(checked),
       files: Array.from(
@@ -144,7 +150,58 @@ const PRIMITIVES: readonly Primitive[] = [
     },
     { full: [`${FULL}0`, FULL, LETTER] },
   ],
+  ...(['type', 'paste'] as const).map(
+    (act): Primitive => [
+      `${act}, into what a label is for`,
+      async (human) => {
+        await human[act]('#filled-label', '!');
+        await human[act]('#email-label', '0');
+        await human[act]('#due-label', '2027-11-30');
+      },
+      {
+        fields: ['', '', '', 'already here!', 'free'],
+        full: [FULL, `${FULL}0`, LETTER],
+        picked: ['2027-11-30', '13:45'],
+      },
+    ],
+  ),
+  ...(['type', 'paste'] as const).map(
+    (act): Primitive => [
+      `${act}, into part of an editor`,
+      (human) => human[act]('#editor p:first-child', '0'),
+      { editor: `<p>${FULL}0</p><p>And <b>bold</b></p>`, focused: 'editor' },
+    ],
+  ),
+  [
+    'type, through what hands the focus on',
+    async (human) => {
+      await human.type('#picker', 'one');
+      await human.type('#wrapper', 'two');
+    },
+    { fields: ['one', 'two', '', 'already here', 'free'] },
+  ],
   ['clear', (human) => human.clear('#filled'), { fields: ['', '', '', '', 'free'] }],
+  [
+    'clear, what a label is for',
+    (human) => human.clear('#filled-label'),
+    { fields: ['', '', '', '', 'free'] },
+  ],
+  [
+    'clear, part of an editor, and again',
+    async (human) => {
+      await human.clear('#editor p:first-child');
+      await human.clear('#editor p:first-child');
+    },
+    { editor: '<p><br></p><p>And <b>bold</b></p>' },
+  ],
+  [
+    'clear, a date and a time',
+    async (human) => {
+      await human.clear('#due');
+      await human.clear('#at');
+    },
+    { picked: ['', ''], isIncomplete: false },
+  ],
   ['check', (human) => human.check('#agree'), { checked: [true, true] }],
   ['uncheck', (human) => human.uncheck('#agreed'), { checked: [false, false] }],
   [
@@ -218,6 +275,37 @@ describe('a primitive leaves the page the same at every speed (integration)', ()
       await context.close();
     }
   };
+
+  /** Fields a person gets nowhere with, and what Playwright says about each. */
+  const OUT_OF_REACH = [
+    ['a covered field', '#field', /intercepts pointer events/],
+    ['a disabled field', '#next', /not enabled/],
+    ['a read-only field', '#filled', /not editable/],
+  ] as const;
+
+  for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+    for (const [name, field, reason] of OUT_OF_REACH) {
+      it(`type, paste and clear fail on ${name} (${speed})`, async () => {
+        const state = await run(speed, async (human, page) => {
+          await page.evaluate(() => {
+            const input = (id: string) => document.getElementById(id) as HTMLInputElement;
+            const cover = document.createElement('div');
+            cover.style.cssText = 'top:55px;width:400px;height:32px;z-index:1';
+            input('field').before(cover);
+            input('field').value = 'here too';
+            input('next').value = 'and here';
+            input('next').disabled = true;
+            input('filled').readOnly = true;
+          });
+          page.setDefaultTimeout(700);
+          await expect(human.type(field, 'x')).rejects.toThrow(reason);
+          await expect(human.paste(field, 'x')).rejects.toThrow(reason);
+          await expect(human.clear(field)).rejects.toThrow(reason);
+        });
+        expect(state.fields).toEqual(['here too', 'and here', '', 'already here', 'free']);
+      });
+    }
+  }
 
   for (const [name, act, expected] of PRIMITIVES) {
     it(name, async () => {
