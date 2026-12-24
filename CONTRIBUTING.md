@@ -36,6 +36,7 @@ Common root scripts (all fan out across the workspace via turbo):
 | `pnpm lint` | Biome check |
 | `pnpm lint:fix` | Biome check + autofix |
 | `pnpm check:exports` | `publint --strict` on every package |
+| `pnpm test:integration` | The `*.integration.test.ts` suites, in a real Chromium |
 
 To work on a single package, scope it: `pnpm --filter @humanjs/playwright build`. The `pnpm demo:*` scripts run the examples in `apps/examples` against a live browser.
 
@@ -44,8 +45,11 @@ To work on a single package, scope it: `pnpm --filter @humanjs/playwright build`
 Run the same gate CI runs:
 
 ```bash
-pnpm typecheck && pnpm test && pnpm lint && pnpm check:exports
+pnpm --filter @humanjs/playwright exec playwright install chromium   # once
+pnpm verify
 ```
+
+It takes a few minutes: it ends by rehearsing a release (`pnpm release:rehearse`) in a throwaway clone, against a registry on your machine. Nothing is published. While you work, the individual scripts above are quicker.
 
 A [lefthook](https://github.com/evilmartians/lefthook) pre-commit hook runs Biome, and a commit-msg hook runs commitlint — so a malformed commit or unformatted file is caught locally.
 

@@ -48,7 +48,6 @@ Open as a stack of PRs, each building on the last.
 ## Next
 
 - **npm Trusted Publishing.** The release pipeline authenticates with a token that expires. When it lapses the release fails with an opaque `E404`, which has already cost one outage. Trusted Publishing removes the credential entirely.
-- **A CI check that exercises the release workflow.** Nothing does today, which is why the `changesets/action` upgrade reached `main` broken: the action rejects Changesets CLI v2, and only a push to `main` revealed it.
 
 ## Later
 
