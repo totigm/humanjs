@@ -1,5 +1,5 @@
 import type { Locator } from 'playwright';
-import { mayBeSecret } from '../internal/secret-field';
+import { mayBeSecret } from '../internal/input-watch';
 
 /**
  * What a field holds at this moment, or undefined when that is not known or not
