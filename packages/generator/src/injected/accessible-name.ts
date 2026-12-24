@@ -1,4 +1,5 @@
 import { parentOf, queryAll } from './dom';
+import { isSensitive } from './sensitive';
 
 /**
  * Roles and accessible names as Playwright's `role=` engine computes them.
@@ -113,11 +114,37 @@ function referenced(el: Element, attribute: string): Element[] {
   return [...new Set(found)].filter((ref): ref is HTMLElement => ref !== null);
 }
 
+/** Attributes that say something of an element whatever its role is. */
+const GLOBAL_ARIA = (
+  'atomic busy controls current describedby details dropeffect flowto grabbed hidden ' +
+  'keyshortcuts live owns relevant roledescription'
+)
+  .split(' ')
+  .map((name) => `[aria-${name}]`)
+  .join();
+const FOCUSABLE =
+  'a[href],area[href],button,details,select,textarea,input:not([hidden]),[tabindex]';
+
+/** Whether an element has too much to say to be `none`, so that its own role stands. */
+function keepsItsRole(el: Element, role: string | null): boolean {
+  const nameable = !NAMELESS.has(role ?? '');
+  return (
+    el.matches(GLOBAL_ARIA) ||
+    (nameable && el.matches('[aria-label],[aria-labelledby]')) ||
+    (el.matches(FOCUSABLE) && !el.matches(':disabled'))
+  );
+}
+
 /** The element's ARIA role, or null when it has none worth naming. */
 export function roleOf(el: Element): string | null {
   const given = (el.getAttribute('role') ?? '').split(/\s+/).find((role) => KNOWN_ROLES.has(role));
-  if (given) return given;
+  if (given && given !== 'none' && given !== 'presentation') return given;
+  const own = nativeRole(el);
+  return given && !keepsItsRole(el, own) ? given : own;
+}
 
+/** The role HTML gives an element. */
+function nativeRole(el: Element): string | null {
   const tag = el.localName;
   if (tag === 'a' || tag === 'area') return el.hasAttribute('href') ? 'link' : null;
   if (tag === 'img') return el.getAttribute('alt') === '' ? null : 'img';
@@ -139,6 +166,8 @@ interface Walk {
   /** Started from a hidden element someone pointed at, so hidden text counts. */
   readonly hidden: boolean;
   readonly seen: Set<Element>;
+  /** Set when the text of a sensitive field went into the name. */
+  readonly secret: { found: boolean };
 }
 
 /**
@@ -177,9 +206,15 @@ export class Names {
     return concealed;
   }
 
+  /**
+   * The element's name, or '' when it has none that can be written down: a
+   * password in the middle of a label is part of its name too.
+   */
   nameOf(el: Element): string {
     if (NAMELESS.has(roleOf(el) ?? '')) return '';
-    return normalizeSpace(this.#text(el, { via: 'self', hidden: false, seen: new Set() }));
+    const secret = { found: false };
+    const text = this.#text(el, { via: 'self', hidden: false, seen: new Set(), secret });
+    return secret.found ? '' : normalizeSpace(text);
   }
 
   #text(el: Element, walk: Walk): string {
@@ -236,6 +271,7 @@ export class Names {
 
   /** What a control nested in someone else's name stands for, or null when it is not one. */
   #controlValue(el: Element, role: string, walk: Walk): string | null {
+    if (isSensitive(el)) walk.secret.found = true;
     if (role === 'textbox' || role === 'searchbox') {
       const isField = el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
       return isField ? el.value : (el.textContent ?? '');

@@ -111,6 +111,25 @@ const cases: Case[] = [
     html: '<div class="it" role="dialog"><p>Sure?</p><button>Yes</button></div>',
   },
   {
+    name: 'a field that says it is presentational, and has a name',
+    html: '<input class="it" role="none" aria-label="q">',
+    first: 'role=textbox[name="q"]',
+  },
+  {
+    name: 'an image that says it is presentational, and is described',
+    html: '<img class="it" role="presentation" alt="Map" src="data:," aria-describedby="x">',
+    first: 'role=img[name="Map"]',
+  },
+  {
+    name: 'an element that is presentational',
+    html: '<div class="it" role="none" title="Row">One</div>',
+    first: 'text="One"',
+  },
+  {
+    name: 'a button that is presentational but disabled',
+    html: '<button class="it" role="presentation" title="Close" disabled><i></i></button>',
+  },
+  {
     name: 'an id a stylesheet would have to escape',
     html: '<div class="it" id="1:a.b"></div>',
     first: '#\\31 \\:a\\.b',
@@ -190,4 +209,22 @@ describe('inferSelectors', () => {
       }
     });
   }
+
+  it('leaves what a sensitive field holds out of every selector', async () => {
+    await page.setContent(`<!doctype html><body>
+      <label><input type="checkbox"> Protect with <input type="password" value="hunter2"></label>
+      <label><input type="checkbox"> Pay with <input autocomplete="cc-number" value="hunter2"></label>
+      <label><input type="checkbox"> PIN <input style="-webkit-text-security:disc" value="hunter2"></label>
+      <label><input type="checkbox"> Call it <input value="Home"></label>`);
+    await page.addScriptTag({ path: inject('selectorsPath') });
+    const candidates = await page.evaluate(() =>
+      [...document.querySelectorAll('[type=checkbox], label')].map((el) =>
+        window.selectors.inferSelectors(el),
+      ),
+    );
+    expect(JSON.stringify(candidates)).not.toContain('hunter2');
+    // A field like any other is part of the name, for Playwright too.
+    expect(candidates.flat()).toContain('role=checkbox[name="Call it Home"]');
+    expect(await page.locator('role=checkbox[name="Call it Home"]').count()).toBe(1);
+  });
 });

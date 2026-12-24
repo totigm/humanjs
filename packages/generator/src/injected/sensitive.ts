@@ -1,3 +1,5 @@
+import { eventElement, queryAll, searchRoots } from './dom';
+
 /**
  * Which fields hold something that should not be written into a recording.
  *
@@ -5,8 +7,8 @@
  * the field into plain text while it still holds the password, so a field that
  * has ever been a password stays one. Some pages do that by putting another
  * field in its place, so the one that took over is a password too. And a card
- * number or a one-time code never was a password field; the page says what it
- * is through `autocomplete`.
+ * number, a one-time code or a PIN may never have been a password field; the
+ * page says what it is through `autocomplete`, or by drawing dots over it.
  *
  * Masking costs the user one edit, or one "secret" checkbox, in the dashboard.
  */
@@ -20,8 +22,29 @@ const SENSITIVE_AUTOCOMPLETE = new Set([
 
 type Field = HTMLInputElement | HTMLTextAreaElement;
 
-const isField = (target: EventTarget | null): target is Field =>
+const isField = (target: Element | null): target is Field =>
   target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+
+/** Fields found to be sensitive, which they stay whatever the page makes of them. */
+const known = new WeakSet<Element>();
+
+/** Whether what `el` holds should stay out of the recording, selectors included. */
+export function isSensitive(el: Element): boolean {
+  if (known.has(el)) return true;
+  if (!isField(el)) return false;
+  if (el.type === 'password' || isDotted(el)) {
+    known.add(el);
+    return true;
+  }
+  const tokens = (el.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
+  return tokens.some((token) => SENSITIVE_AUTOCOMPLETE.has(token));
+}
+
+/** Whether the page draws dots in place of the text, as `type="password"` does. */
+function isDotted(field: Field): boolean {
+  const drawnAs = getComputedStyle(field).getPropertyValue('-webkit-text-security');
+  return drawnAs !== '' && drawnAs !== 'none';
+}
 
 /** A password field in view, as it was when the person last did something. */
 interface Seen {
@@ -37,8 +60,8 @@ function namesOf(field: Field): string[] {
   return [field.id, field.name, label.trim(), field.placeholder].filter(Boolean);
 }
 
+/** Follows the password fields of a page, to know them after the page changed them. */
 export class SensitiveFields {
-  readonly #oncePassword = new WeakSet<Element>();
   readonly #root: Document;
   #seen: readonly Seen[] = [];
 
@@ -48,7 +71,7 @@ export class SensitiveFields {
     new MutationObserver((records) => {
       for (const { target, oldValue } of records) {
         if (target instanceof Element && oldValue?.toLowerCase() === 'password') {
-          this.#oncePassword.add(target);
+          known.add(target);
         }
       }
     }).observe(root, {
@@ -61,31 +84,37 @@ export class SensitiveFields {
     // asks for it with a click or a key, so look before the page gets that.
     const early = { capture: true, passive: true };
     root.addEventListener('pointerdown', () => this.#look(), early);
-    root.addEventListener('keydown', () => this.#look(), early);
+    root.addEventListener(
+      'keydown',
+      ({ key, metaKey, ctrlKey }) => {
+        // The keys that press a button, or that a page can have a shortcut on.
+        if (key === 'Enter' || key === ' ' || metaKey || ctrlKey) this.#look();
+      },
+      early,
+    );
     // And decide about a field before typing in it makes it look like no other.
     root.addEventListener(
       'focusin',
-      ({ target }) => {
-        if (isField(target)) this.has(target);
+      (event) => {
+        const el = eventElement(event);
+        if (isField(el)) this.has(el);
       },
       early,
     );
   }
 
   has(field: Field): boolean {
-    if (this.#oncePassword.has(field)) return true;
-    if (field.type === 'password' || this.#replacesPassword(field)) {
-      this.#oncePassword.add(field);
-      return true;
-    }
-    const tokens = (field.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
-    return tokens.some((token) => SENSITIVE_AUTOCOMPLETE.has(token));
+    if (isSensitive(field)) return true;
+    if (!this.#replacesPassword(field)) return false;
+    known.add(field);
+    return true;
   }
 
   /** Note the password fields in view. With none, the last ones are still those to compare with. */
   #look(): void {
-    const fields = [...this.#root.querySelectorAll<HTMLInputElement>('input[type="password"]')];
-    for (const field of fields) this.#oncePassword.add(field);
+    const roots = searchRoots(this.#root);
+    const fields = queryAll(roots, 'input[type="password"]') as HTMLInputElement[];
+    for (const field of fields) known.add(field);
     const inView = fields.filter((field) => field.checkVisibility());
     if (inView.length === 0) return;
     this.#seen = inView.map((field) => ({

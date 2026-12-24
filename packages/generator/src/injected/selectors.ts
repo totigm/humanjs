@@ -20,6 +20,9 @@ const TEST_ID_ATTRS = ['data-testid', 'data-test-id', 'data-test', 'data-qa'];
 const MAX_NAME = 200;
 const MAX_TEXT = 50;
 
+/** Roles that say an element is nothing in particular. */
+const NO_ROLE = new Set(['none', 'presentation', 'generic']);
+
 /** Elements whose text is a value, or not theirs to click by. */
 const NOT_BY_TEXT = 'input,textarea,select,html,body';
 
@@ -164,7 +167,7 @@ export function inferSelectors(
   const role = roleOf(el);
   const names = new Names(roots);
   const name = role ? names.nameOf(el) : '';
-  if (role && name && name.length <= MAX_NAME) {
+  if (role && !NO_ROLE.has(role) && name && name.length <= MAX_NAME) {
     add(`role=${role}[name=${quote(name)}]`, byRole(roots, names, role, name));
   }
 
