@@ -169,6 +169,7 @@ async function fillWholeValue(
   await ctx.beforeInput?.(locator);
   try {
     await locator.fill(value);
+    noteKey(ctx.page);
   } catch (error) {
     // Playwright writes the value into the call log, which its errors carry as
     // a `log` and as part of the message.
@@ -539,7 +540,7 @@ export async function executePress(key: KeyOrChord, ctx: KeyboardContext): Promi
 /** When the last key was sent to each page, for the gap to the next one. */
 const lastKeyAt = new WeakMap<Page, number>();
 
-/** To be called when an action that ends on a key is done. */
+/** To be called at the end of an action that a person ends on a key. */
 function noteKey(page: Page): void {
   lastKeyAt.set(page, performance.now());
 }
