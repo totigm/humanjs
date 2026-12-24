@@ -3,7 +3,12 @@ import type { BrowserConfig, McpEnv } from './env';
 
 // Fakes + mock fns, hoisted so the vi.mock factories below can use them.
 const m = vi.hoisted(() => {
-  const fakePage = { on: vi.fn(), off: vi.fn() };
+  const fakePage = {
+    on: vi.fn(),
+    off: vi.fn(),
+    setDefaultTimeout: vi.fn(),
+    setDefaultNavigationTimeout: vi.fn(),
+  };
   const fakeContext = { newPage: vi.fn(), pages: vi.fn(), close: vi.fn() };
   const fakeBrowser = { newContext: vi.fn(), contexts: vi.fn(), close: vi.fn() };
   return {
@@ -26,12 +31,21 @@ vi.mock('playwright', () => ({
   },
 }));
 
-vi.mock('@humanjs/playwright', () => ({
+vi.mock('@humanjs/playwright', async (importOriginal) => ({
+  // The real wording: the note an agent reads is built from it.
+  describeTargetShifts: (await importOriginal<typeof import('@humanjs/playwright')>())
+    .describeTargetShifts,
   createHuman: m.createHuman,
   installMouseHelper: m.installMouseHelper,
 }));
 
-import { DEFAULT_SESSION_ID, SessionManager } from './session';
+import {
+  DEFAULT_SESSION_ID,
+  navigationTimeoutMs,
+  SessionManager,
+  targetShiftNote,
+  withNotes,
+} from './session';
 
 function makeEnv(browser: BrowserConfig = { mode: 'ephemeral' }, channel?: string): McpEnv {
   return {
@@ -42,6 +56,7 @@ function makeEnv(browser: BrowserConfig = { mode: 'ephemeral' }, channel?: strin
     uploadDir: '/tmp/uploads',
     viewport: { width: 1440, height: 900 },
     autoInstall: true,
+    actionTimeoutMs: 5000,
     browser,
     channel,
   };
@@ -211,5 +226,88 @@ describe('SessionManager — observability', () => {
     const afterClose = m.fakePage.off.mock.calls.length;
     session.observers.detach();
     expect(m.fakePage.off.mock.calls.length).toBe(afterClose);
+  });
+});
+
+describe('SessionManager — what an agent is told', () => {
+  it('gives actions a short timeout and navigation a long one', async () => {
+    const mgr = new SessionManager(makeEnv());
+    await mgr.get();
+    expect(m.fakePage.setDefaultTimeout).toHaveBeenCalledWith(5000);
+    expect(m.fakePage.setDefaultNavigationTimeout).toHaveBeenCalledWith(30_000);
+  });
+
+  it('builds every Human with the target-shift plugin, recreated ones included', async () => {
+    const mgr = new SessionManager(makeEnv());
+    await mgr.get();
+    await mgr.setSpeed(undefined, 'fast');
+    for (const [, options] of m.createHuman.mock.calls) {
+      expect(options.plugins.map((p: { name: string }) => p.name)).toEqual([
+        'humanjs-mcp:target-shift-notes',
+      ]);
+    }
+    expect(m.createHuman).toHaveBeenCalledTimes(2);
+  });
+
+  it('turns a reported shift into a note on the session', async () => {
+    const mgr = new SessionManager(makeEnv());
+    const session = await mgr.get();
+    const [, options] = m.createHuman.mock.calls[0] ?? [];
+    const notes = await withNotes(session, async () => {
+      await options.plugins[0].afterAction(
+        { type: 'click' },
+        { type: 'click', durationMs: 900, targetShifts: [{ dx: 0, dy: 60 }] },
+      );
+    });
+    expect(notes).toEqual([
+      targetShiftNote('target moved 60px down while the cursor was on its way to it'),
+    ]);
+  });
+
+  it('says nothing when the page held still', async () => {
+    const mgr = new SessionManager(makeEnv());
+    const session = await mgr.get();
+    const [, options] = m.createHuman.mock.calls[0] ?? [];
+    const notes = await withNotes(session, async () => {
+      await options.plugins[0].afterAction({ type: 'click' }, { type: 'click', durationMs: 900 });
+    });
+    expect(notes).toEqual([]);
+  });
+});
+
+describe('withNotes', () => {
+  it("does not attribute an earlier action's note to this one", async () => {
+    const session = { notes: ['stale'] };
+    expect(await withNotes(session, async () => {})).toEqual([]);
+  });
+
+  it('leaves the session empty afterwards', async () => {
+    const session = { notes: [] as string[] };
+    await withNotes(session, async () => {
+      session.notes.push('x');
+    });
+    expect(session.notes).toEqual([]);
+  });
+});
+
+describe('navigationTimeoutMs', () => {
+  it("never drops below Playwright's 30s", () => {
+    expect(navigationTimeoutMs(5000)).toBe(30_000);
+  });
+
+  it('follows a longer action timeout', () => {
+    expect(navigationTimeoutMs(45_000)).toBe(45_000);
+  });
+
+  it('keeps 0 as "wait forever"', () => {
+    expect(navigationTimeoutMs(0)).toBe(0);
+  });
+});
+
+describe('targetShiftNote', () => {
+  it('says the action landed, why the page is suspect, and what to do', () => {
+    const note = targetShiftNote('target moved 60px down while the cursor was on its way to it');
+    expect(note).toMatch(/^note: the target moved 60px down/);
+    expect(note).toContain('take a fresh one before acting on coordinates');
   });
 });
