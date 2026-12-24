@@ -14,7 +14,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 Includes types that are not exported themselves and that an export mentions.
 
 ```ts
-import { BrowserContextOptions, CreateHumanOptions, Human, InstallMouseHelperOptions, LaunchOptions, Page, Recording, RecordingQuality } from '@humanjs/playwright';
+import { BrowserContextOptions, CreateHumanOptions, Human, InstallMouseHelperOptions, LaunchOptions, MyBrowserName, Page, Recording, RecordingQuality } from '@humanjs/playwright';
 
 type RecordCallback = (human: Human, page: Page) => Promise<void>;
 
@@ -33,6 +33,7 @@ interface RecordOptions extends CreateHumanOptions {
     readonly context?: BrowserContextOptions;
     readonly userDataDir?: string;
     readonly cdpUrl?: string;
+    readonly myBrowser?: boolean | MyBrowserName;
     readonly channel?: string;
     readonly cursor?: boolean | InstallMouseHelperOptions;
 }

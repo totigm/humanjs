@@ -8,6 +8,8 @@ import {
   type InstallMouseHelperOptions,
   installMouseHelper,
   type LaunchOptions,
+  type MyBrowserName,
+  openInMyBrowser,
   type Page,
   type Recording,
   type RecordingQuality,
@@ -80,8 +82,8 @@ export interface RecordOptions extends CreateHumanOptions {
   readonly url?: string;
   /**
    * Viewport dimensions. Overrides the quality preset's viewport. Applies to
-   * the default and persistent (`userDataDir`) modes; ignored when attaching
-   * over `cdpUrl`, where the real browser window's size wins (see `cdpUrl`).
+   * the default and persistent (`userDataDir`) modes. With `cdpUrl` or
+   * `myBrowser` the window keeps its own size.
    */
   readonly viewport?: { readonly width: number; readonly height: number };
   /** Run headless. Defaults to `false` so users can watch the recording happen. */
@@ -99,25 +101,35 @@ export interface RecordOptions extends CreateHumanOptions {
    */
   readonly userDataDir?: string;
   /**
-   * Record by **attaching to a browser you already launched** over CDP (e.g.
-   * `"http://localhost:9222"`). Reuses that browser's existing context — your
-   * real logins, tabs, extensions. Start the browser yourself with
-   * `--remote-debugging-port`. HumanJS never closes a browser it attached to;
-   * it only borrows it. Takes precedence over `userDataDir`.
+   * Record in a window of **a browser you launched yourself** with
+   * `--remote-debugging-port` (e.g. `"http://localhost:9222"`), with the logins
+   * it has. The window is HumanJS's own and is closed at the end; your tabs and
+   * the browser are left alone. Needs Playwright 1.61 or later. Takes
+   * precedence over `myBrowser` and `userDataDir`.
    *
-   * `launch` / `headless` / `channel` / `viewport` don't apply here — you're
-   * borrowing a window HumanJS doesn't own, so the browser's real window size
-   * wins. Forcing a `viewport` would only *emulate* one and letterbox the
-   * capture. For a fixed recording resolution, launch the browser yourself
-   * with `--window-size=1920,1080`, or use the default / persistent modes.
+   * `launch` / `headless` / `channel` / `viewport` / `context` don't apply: the
+   * browser is already running, and the video has the size of the window.
+   * `quality` still decides the encoding.
    */
   readonly cdpUrl?: string;
+  /**
+   * Record in a window of **the browser you already have open**, with your
+   * logins and extensions: `true`, or its name when several are open
+   * (`'chrome'`, `'dia'`, …). **The callback acts with your accounts there**,
+   * and the recording shows what is on the pages. Off by default.
+   *
+   * It works as `cdpUrl` does, with the same options left out. See
+   * `openInMyBrowser` in `@humanjs/playwright` for what you do to let HumanJS
+   * connect. Needs Chrome 144 or later, or a browser made from it, and
+   * Playwright 1.61 or later. Takes precedence over `userDataDir`.
+   */
+  readonly myBrowser?: boolean | MyBrowserName;
   /**
    * Playwright browser channel — e.g. `'chrome'`, `'msedge'`. Launches that
    * installed browser's binary instead of bundled Chromium (applies to the
    * default and `userDataDir` modes). NOTE: a channel alone does NOT reuse
-   * your existing profile — pair it with `userDataDir` (persistent) or
-   * `cdpUrl` (attach) for real logins.
+   * your existing profile — use `myBrowser`, `cdpUrl` or `userDataDir` for
+   * logins.
    */
   readonly channel?: string;
   /**
@@ -143,14 +155,17 @@ export interface RecordOptions extends CreateHumanOptions {
 export type RecordCallback = (human: Human, page: Page) => Promise<void>;
 
 /**
- * One-call session recording. Launches (or attaches to) a browser, opens a
- * page, creates a humanized session, runs `fn`, and returns a
+ * One-call session recording. Launches a browser (or uses one that is open),
+ * opens a page, creates a humanized session, runs `fn`, and returns a
  * {@link Recording} you can export to video, JSON timeline, or read in-memory.
  *
  * Browser source (default → ephemeral fresh profile):
  * - `userDataDir` — a persistent profile that keeps logins across runs.
- * - `cdpUrl` — attach to a browser you launched yourself (real logins/tabs);
- *   never closed on finish, only disconnected from.
+ * - `myBrowser` — a window in the browser you have open, with your logins.
+ * - `cdpUrl` — a window in a browser you launched yourself with a debugging port.
+ *
+ * With the last two, `record()` closes its window at the end and disconnects.
+ * The browser stays open. A script stopped with Ctrl-C leaves the window there.
  *
  * If `options.output` is set, the recording is saved there (with
  * `Recording.save()`, so the extension picks the format) before `record()`
@@ -203,6 +218,7 @@ export async function record(
     context: contextOptions,
     userDataDir,
     cdpUrl,
+    myBrowser,
     channel,
     cursor,
     ...createHumanOptions
@@ -219,6 +235,7 @@ export async function record(
 
   const { page, dispose } = await acquireRecordingContext({
     cdpUrl,
+    myBrowser,
     userDataDir,
     channel,
     headless: headless ?? false,
@@ -230,7 +247,7 @@ export async function record(
 
   try {
     // The overlay is the context's business here: `acquireRecordingContext`
-    // installed it above (or did not, for `cursor: false`), which also covers
+    // saw to it above (or did not, for `cursor: false`), which also covers
     // popups and pages opened later. `createHuman` installs one of its own by
     // default, so it has to be told not to — otherwise it puts the cursor
     // back on the very page `cursor: false` asked to keep clean.
@@ -269,6 +286,7 @@ export async function record(
 /** Internal options for {@link acquireRecordingContext}. */
 interface AcquireOptions {
   readonly cdpUrl?: string;
+  readonly myBrowser?: boolean | MyBrowserName;
   readonly userDataDir?: string;
   readonly channel?: string;
   readonly headless: boolean;
@@ -279,10 +297,10 @@ interface AcquireOptions {
 }
 
 /**
- * Resolves the browser source — CDP attach > persistent profile > ephemeral
- * — and returns the page to drive plus a `dispose` that tears down only what
- * we created. A CDP-attached browser is borrowed: `dispose` disconnects from
- * it and leaves its windows, tabs and logins as they are.
+ * Resolves the browser source — `cdpUrl` > `myBrowser` > persistent profile >
+ * ephemeral — and returns the page to drive plus a `dispose` that tears down
+ * only what we created. In a browser that was already open that is our window
+ * and the connection.
  *
  * When opening the page fails halfway, whatever was already open is disposed
  * of here: the caller never got a handle to do it with.
@@ -290,25 +308,13 @@ interface AcquireOptions {
 async function acquireRecordingContext(
   opts: AcquireOptions,
 ): Promise<{ page: Page; dispose: () => Promise<void> }> {
-  if (opts.cdpUrl) {
-    const browser = await chromium.connectOverCDP(opts.cdpUrl);
-    // For a browser that was connected to rather than launched, `close()`
-    // drops the connection and nothing else. Without it the open socket keeps
-    // the caller's process alive after the recording is done.
-    return disposingOnFailure(
-      async () => {
-        // Reuse its existing context so we record their real session; only
-        // make a fresh one if there's none.
-        const context = browser.contexts()[0] ?? (await browser.newContext({ ...opts.context }));
-        return openPage(context, opts.cursor);
-      },
-      async () => {
-        // `cursor: false` put none in, so one that is there is somebody else's.
-        const [context] = browser.contexts();
-        if (context && opts.cursor !== false) await removeOverlay(context);
-        await browser.close();
-      },
-    );
+  if (opts.cdpUrl || opts.myBrowser) {
+    const window = await openInMyBrowser({
+      cdpUrl: opts.cdpUrl || undefined,
+      browser: typeof opts.myBrowser === 'string' ? opts.myBrowser : undefined,
+      cursor: opts.cursor,
+    });
+    return disposingOnFailure(async () => window.page, window.close);
   }
 
   // Persistent profile — the context owns its browser, so closing it tears
@@ -343,30 +349,6 @@ async function acquireRecordingContext(
       await browser.close();
     },
   );
-}
-
-/** Longest wait for the tabs of a borrowed browser, one of which may be stuck. */
-const TIDY_UP_MS = 1000;
-
-/**
- * Takes our cursor overlay out of a context that goes on without us. What puts
- * it into new pages ends with the connection, but not what is in one already.
- */
-async function removeOverlay(context: BrowserContext): Promise<void> {
-  const frames = context.pages().flatMap((page) => page.frames());
-  const removed = frames.map((frame) =>
-    frame
-      .evaluate(
-        "document.querySelectorAll('[data-humanjs-cursor], [data-humanjs-touch]').forEach((node) => node.remove())",
-      )
-      .catch(() => undefined),
-  );
-  let timer: NodeJS.Timeout | undefined;
-  const longEnough = new Promise((resolve) => {
-    timer = setTimeout(resolve, TIDY_UP_MS);
-  });
-  await Promise.race([Promise.all(removed), longEnough]);
-  clearTimeout(timer);
 }
 
 /** The page to record in a context, with the cursor overlay already installed. */

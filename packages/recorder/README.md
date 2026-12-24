@@ -39,7 +39,7 @@ const rec = await record(async (human) => {
 await rec.toTimeline('actions.json');
 ```
 
-`record()` launches a browser, opens a page, creates a humanized session, runs the callback, manages the entire lifecycle — and returns a `Recording` you can export to any supported format.
+`record()` launches a browser (or [uses yours](#recording-a-logged-in-flow)), opens a page, creates a humanized session, runs the callback, manages the entire lifecycle — and returns a `Recording` you can export to any supported format.
 
 ## API shape
 
@@ -90,11 +90,14 @@ await record(
     url: 'https://example.com',  // optional — open this first; the video starts once it has loaded
     personality: 'careful',      // any PersonalityConfig
     seed: 'session-42',          // deterministic when set
-    viewport: { width: 1920, height: 1080 }, // ephemeral/persistent only — CDP uses the real window
+    viewport: { width: 1920, height: 1080 }, // not with myBrowser or cdpUrl, which keep the window's size
     headless: false,             // defaults false so you can watch the recording
+                                 // (headless, viewport, channel, launch and context are for a
+                                 // browser that record() launches, not for myBrowser or cdpUrl)
     cursor: true,                // auto-install visible cursor overlay (default true)
     userDataDir: './.profile',   // persistent profile — stay logged in across runs
-    cdpUrl: 'http://localhost:9222', // OR attach to a browser you launched (precedence)
+    myBrowser: true,             // OR a window in the browser you have open (before userDataDir)
+    cdpUrl: 'http://localhost:9222', // OR in a browser you launched (before both)
     channel: 'chrome',           // launch installed Chrome instead of bundled Chromium
     launch: { args: ['--no-sandbox'] },  // forwarded to chromium.launch()
     context: { locale: 'en-US' },         // forwarded to browser.newContext()
@@ -113,28 +116,38 @@ await record(
 
 ## Recording a logged-in flow
 
-By default each `record()` call uses a fresh, signed-out browser. Two ways to record something behind a login:
+By default each `record()` call uses a fresh, signed-out browser. Three ways to record something behind a login:
 
 ```ts
-// Persistent profile — sign in once (in a headed run), reuse it forever
+// A window in the browser you have open, with your logins and extensions
+await record({ output: 'dashboard.mp4', myBrowser: true }, async (human) => {
+  await human.goto('https://app.example.com/dashboard');
+});
+
+// A persistent profile: sign in once (in a headed run), reuse it forever
 await record({ output: 'dashboard.mp4', userDataDir: './.humanjs-profile' }, async (human) => {
   await human.goto('https://app.example.com/dashboard');
 });
 
-// Or attach to a browser you already launched (real logins/tabs)
+// A window in a browser you launched yourself
 //   chrome --remote-debugging-port=9222 --user-data-dir="$HOME/.humanjs-chrome"
 await record({ output: 'flow.mp4', cdpUrl: 'http://localhost:9222' }, async (human) => {
   await human.goto('https://app.example.com/dashboard');
 });
 ```
 
-- **`userDataDir`** keeps cookies/logins across runs (a dedicated profile, starts empty).
-- **`cdpUrl`** records a browser you launched yourself — its existing session. HumanJS **never closes** a browser it attached to; it disconnects when the recording is done, takes its cursor off the page and leaves the tabs open. Takes precedence over `userDataDir`.
-- **`channel`** (`'chrome'` / `'msedge'`) swaps the binary but, on its own, still uses a fresh profile — pair it with `userDataDir` or `cdpUrl` for real logins.
+> **With `myBrowser`, your script acts with your accounts**, and the recording shows what is on your pages: names, mail, balances. Watch a recording before you share it.
 
-> You can't attach to your everyday Chrome — it only exposes a CDP port when launched with `--remote-debugging-port`, and Chrome refuses that on the default profile. Use a dedicated `--user-data-dir` (you sign in once there), or `userDataDir` to let HumanJS manage one.
+- **`myBrowser`** takes `true`, or the name of the browser if several are open (`'chrome'`, `'dia'`, …). You tick a checkbox once, and your browser asks for permission when the script connects. HumanJS writes what to do to stderr. [The library's README](https://github.com/totigm/humanjs/blob/main/packages/playwright/README.md#use-the-browser-you-already-have-open) has the steps, the names and what to expect. It needs Chrome 144 or later, or a browser made from it. So far it has only been tried with a test copy of Chromium.
+- **`cdpUrl`** works in the same way with a browser you started with `--remote-debugging-port`. Chrome ignores that port on the profile you use every day, so give it a `--user-data-dir` of its own.
+- **`userDataDir`** keeps cookies and logins across runs, in a dedicated profile that starts empty.
+- **`channel`** (`'chrome'` / `'msedge'`) swaps the binary but, on its own, still uses a fresh profile.
 
-> **Recording resolution in CDP mode:** the attached browser's real window size wins — `viewport` is intentionally not applied. HumanJS is borrowing a window it doesn't own, and forcing a size would only *emulate* one (letterboxing the capture so the frames don't match what you see). Need a specific resolution? Launch the browser with `--window-size=1920,1080` to size the real window, or use the default/persistent modes where HumanJS owns the window and `viewport` applies directly.
+With `myBrowser` and `cdpUrl`:
+
+- **The recording is of a window of HumanJS's own.** Your tabs are left alone, and have no cursor drawn on them. `record()` closes its window at the end, also when your callback throws, and the browser stays open. If you stop the script with Ctrl-C, the window stays for you to close.
+- **The video has the size of the page in that window**, in screen pixels, so twice as many each way on a screen with a scale of 2. `viewport` does not apply, and `quality` decides only the encoding. For a fixed size, use a browser that `record()` launches.
+- **They need Playwright 1.61 or later.** The rest of this package works from 1.49.
 
 ## Quality presets
 
