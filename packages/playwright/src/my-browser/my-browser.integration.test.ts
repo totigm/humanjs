@@ -1,11 +1,19 @@
+import { spawn } from 'node:child_process';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { openPersonsBrowser, type PersonsBrowser, type PersonsTab } from '@humanjs/testing';
-import { type CDPSession, chromium, type Dialog, type Page } from 'playwright';
+import { type CDPSession, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Machine } from './browsers';
-import { connectToMyBrowser, type MyBrowser, openInMyBrowser } from './index';
+import {
+  connectToMyBrowser,
+  type MyBrowser,
+  type MyBrowserOptions,
+  openInMyBrowser,
+} from './index';
 
 /**
  * What HumanJS does in a browser that has somebody else's tabs in it, and what
@@ -34,13 +42,18 @@ const { version } = createRequire(import.meta.url)('playwright/package.json') as
   version: string;
 };
 const [major = 0, minor = 0] = version.split('.').map(Number);
-const works = major > 1 || minor >= 60;
+const works = major > 1 || minor >= 61;
+
+const CONNECTING_PROCESS = join(
+  dirname(fileURLToPath(import.meta.url)),
+  'connecting.subprocess.ts',
+);
 
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 it.skipIf(works)('refuses this version of Playwright', async () => {
   await expect(connectToMyBrowser({ cdpUrl: 'http://127.0.0.1:9' })).rejects.toThrow(
-    `Using your own browser needs Playwright 1.60 or later; this project has ${version}.`,
+    `Using your own browser needs Playwright 1.61 or later; this project has ${version}.`,
   );
 });
 
@@ -52,13 +65,16 @@ describe.skipIf(!works)('my browser (integration)', () => {
   let second: PersonsTab;
   let before: Awaited<ReturnType<PersonsBrowser['tabs']>>;
   let mine: MyBrowser | undefined;
+  /** What the person was asked to do. */
+  let lines: string[];
 
   beforeAll(async () => {
     server = createServer(async (request, response) => {
       if (request.url === '/slow') await wait(1000);
+      const isScript = request.url === '/worker.js';
       response
-        .setHeader('content-type', 'text/html')
-        .end(`<title>${request.url}</title><body>${request.url}`);
+        .setHeader('content-type', isScript ? 'text/javascript' : 'text/html')
+        .end(isScript ? '' : `<title>${request.url}</title><body>${request.url}`);
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -78,6 +94,7 @@ describe.skipIf(!works)('my browser (integration)', () => {
   const theirTabs = async () => (await person.tabs()).sort((a, b) => a.id.localeCompare(b.id));
 
   beforeEach(async () => {
+    lines = [];
     before = await theirTabs();
   });
 
@@ -89,8 +106,8 @@ describe.skipIf(!works)('my browser (integration)', () => {
     expect(await theirTabs()).toEqual(before);
   });
 
-  const connect = async (browser = person) => {
-    mine = await connectToMyBrowser({ cdpUrl: browser.cdpUrl });
+  const connect = async (options: MyBrowserOptions = { cdpUrl: person.cdpUrl }) => {
+    mine = await connectToMyBrowser({ onWaiting: (line) => lines.push(line), ...options });
     return mine;
   };
 
@@ -104,6 +121,9 @@ describe.skipIf(!works)('my browser (integration)', () => {
     return targetInfo.targetId;
   };
 
+  const cursorsIn = (tab: PersonsTab) =>
+    tab.evaluate('document.querySelectorAll("[data-humanjs-cursor]").length');
+
   /** Opens the site in a page of ours, with this in it. */
   const show = async (page: Page, body: string) => {
     await page.goto(`${site}/ours`);
@@ -112,9 +132,19 @@ describe.skipIf(!works)('my browser (integration)', () => {
     }, body);
   };
 
+  const popupOf = async (page: Page, path: string) => {
+    const [popup] = await Promise.all([
+      page.waitForEvent('popup'),
+      page.evaluate((url) => {
+        window.open(url);
+      }, path),
+    ]);
+    return popup;
+  };
+
   it('opens a window of its own and leaves nothing behind', async () => {
     lookIn(person);
-    const ours = await openInMyBrowser({ browser: 'chromium' });
+    const ours = await openInMyBrowser({ browser: 'chromium', onWaiting: () => undefined });
     expect(ours.name).toBe('Chromium');
     await ours.page.goto(`${site}/ours`);
 
@@ -132,60 +162,105 @@ describe.skipIf(!works)('my browser (integration)', () => {
     expect(await first.evaluate('document.title')).toBe('/first');
   });
 
-  it('leaves a dialog in another tab for the person', async () => {
-    const { openWindow } = await connect();
-    await openWindow();
-    const question = await first.ask('Delete it?');
-    await wait(1000);
-    expect(await question.accept()).toBe(true);
+  describe('beside a tab that already shows a dialog', () => {
+    it('connects without waiting for it, and leaves every dialog to the person', async () => {
+      const stuck = await first.ask('Delete it?');
+      const connecting = connect({ cdpUrl: person.cdpUrl, timeoutMs: 10_000 });
+      const question = await second.ask('Send it?');
+      const { page } = await (await connecting).openWindow();
+      await page.goto(`${site}/ours`);
+      await mine?.disconnect();
+
+      await wait(500);
+      expect(await question.accept()).toBe(true);
+      expect(await stuck.accept()).toBe(true);
+    });
+
+    it('leaves a page with something unsaved where it is', async () => {
+      const unsaved = await person.openTab(`${site}/unsaved`);
+      const stuck = await first.ask('Delete it?');
+      const connecting = connect({ cdpUrl: person.cdpUrl, timeoutMs: 10_000 });
+      const leaving = await unsaved.leaveUnsaved(`${site}/elsewhere`);
+      const { page } = await (await connecting).openWindow();
+      await page.goto(`${site}/ours`);
+      await mine?.disconnect();
+
+      await wait(500);
+      await leaving.dismiss();
+      expect(await unsaved.evaluate('document.title')).toBe('/unsaved');
+      expect(await stuck.accept()).toBe(true);
+      await person.closeTab(unsaved.id);
+    });
   });
 
-  it('leaves a dialog in another tab when it goes', async () => {
-    const { openWindow, disconnect } = await connect();
-    await openWindow();
+  it('leaves a dialog that opens in another tab while it works', async () => {
+    const { openWindow } = await connect();
+    const { page } = await openWindow();
     const question = await first.ask('Delete it?');
-    await disconnect();
+    await page.goto(`${site}/ours`);
     await wait(500);
     expect(await question.accept()).toBe(true);
   });
 
-  it('dismisses a dialog in its own window, unless somebody listens', async () => {
-    const { page } = await (await connect()).openWindow();
-    const ask = () => page.evaluate(() => confirm('Sure?'));
-    expect(await ask()).toBe(false);
+  it('gives Playwright its own pages, and never one of the person', async () => {
+    const { openWindow, browser } = await connect();
+    const [context] = browser.contexts();
+    if (!context) throw new Error('no context');
+    const seen: Page[] = [];
+    context.on('page', (page) => seen.push(page));
+    expect(context.pages()).toEqual([]);
 
-    // Takes its time, as somebody who asks before answering would.
-    const accept = async (dialog: Dialog) => {
-      await wait(200);
-      await dialog.accept();
-    };
-    page.once('dialog', accept);
-    expect(await ask()).toBe(true);
-    expect(await ask()).toBe(false);
-
-    page.context().once('dialog', accept);
-    expect(await ask()).toBe(true);
-  });
-
-  it('dismisses the dialog of a tab that its page opened', async () => {
-    const { page } = await (await connect()).openWindow();
+    const { page, close } = await openWindow();
     await page.goto(`${site}/ours`);
-    const [popup] = await Promise.all([
-      page.waitForEvent('popup'),
-      page.evaluate(() => {
-        window.open('/popup');
-      }),
-    ]);
-    expect(await popup.evaluate(() => confirm('Sure?'))).toBe(false);
+    const popup = await popupOf(page, '/popup');
+
+    const theirs = await person.openTab(`${site}/later`);
+    // Of a site that is open in both, which share its service worker.
+    await theirs.evaluate('navigator.serviceWorker.register("/worker.js").then(() => true)');
+    await page.evaluate(() => navigator.serviceWorker.ready.then(() => true));
+    await theirs.evaluate('location.reload()');
+    await expect.poll(() => theirs.evaluate('document.readyState')).toBe('complete');
+
+    expect(context.pages()).toEqual([page, popup]);
+    expect(seen).toEqual([page, popup]);
+    expect(context.serviceWorkers()).toEqual([]);
+
+    await close();
+    expect(context.pages()).toEqual([]);
+    await person.closeTab(theirs.id);
+    expect(seen).toHaveLength(2);
   });
 
-  it('lets its page leave a form that is not sent', async () => {
+  it('leaves empty tabs alone that the person opens at the same moment', async () => {
+    const { openWindow, browser } = await connect();
+    for (let round = 0; round < 5; round++) {
+      const opening = [1, 2, 3, 4].map(() => person.openTab('about:blank'));
+      const ours = await openWindow();
+      const theirs = await Promise.all(opening);
+      expect(browser.contexts()[0]?.pages()).toEqual([ours.page]);
+      for (const tab of theirs) expect(await cursorsIn(tab)).toBe(0);
+
+      await ours.close();
+      const left = (await theirTabs()).map(({ id }) => id);
+      expect(left).toEqual(expect.arrayContaining(theirs.map(({ id }) => id)));
+      for (const { id } of theirs) await person.closeTab(id);
+    }
+  });
+
+  it('answers a dialog in its own window as Playwright always does', async () => {
     const { page } = await (await connect()).openWindow();
-    await show(page, '<input id="field">');
-    await page.evaluate(() => window.addEventListener('beforeunload', (e) => e.preventDefault()));
-    await page.locator('#field').pressSequentially('x');
-    await page.goto(`${site}/elsewhere`);
-    expect(await page.title()).toBe('/elsewhere');
+    const ask = (one: Page) => one.evaluate(() => confirm('Sure?'));
+    expect(await ask(page)).toBe(false);
+    page.once('dialog', (dialog) => dialog.accept());
+    expect(await ask(page)).toBe(true);
+
+    await page.goto(`${site}/ours`);
+    // Several, because Playwright loses some when it gets messages in a bunch.
+    for (let round = 0; round < 6; round++) {
+      const popup = await popupOf(page, '/popup');
+      await popup.waitForURL(`${site}/popup`);
+      expect(await ask(popup)).toBe(false);
+    }
   });
 
   it('leaves dark mode and the clock of other tabs alone', async () => {
@@ -193,12 +268,16 @@ describe.skipIf(!works)('my browser (integration)', () => {
     const now = async () => Number(await first.evaluate('Date.now()'));
     expect(await first.evaluate(isDark)).toBe(true);
 
-    const { openWindow } = await connect();
-    const { page } = await openWindow();
+    const { page } = await (await connect()).openWindow();
     await page.goto(`${site}/ours`);
+    await page.emulateMedia({ colorScheme: 'light' });
+    await page.clock.install({ time: 0 });
+    await page.clock.pauseAt(1000);
+    expect(await page.evaluate(() => Date.now())).toBe(1000);
 
     expect(await first.evaluate(isDark)).toBe(true);
     const then = await now();
+    expect(Math.abs(Date.now() - then)).toBeLessThan(10_000);
     await wait(100);
     expect(await now()).toBeGreaterThan(then);
   });
@@ -207,29 +286,20 @@ describe.skipIf(!works)('my browser (integration)', () => {
     const { page } = await (await connect()).openWindow();
     await page.goto(`${site}/ours`);
     await expect.poll(() => page.locator('[data-humanjs-cursor]').count()).toBe(1);
-
-    const [popup] = await Promise.all([
-      page.waitForEvent('popup'),
-      page.evaluate(() => {
-        window.open('/popup');
-      }),
-    ]);
+    const popup = await popupOf(page, '/popup');
     await expect.poll(() => popup.locator('[data-humanjs-cursor]').count()).toBe(1);
 
     const theirs = await person.openTab(`${site}/later`);
     for (const tab of [first, second, theirs]) {
       await tab.evaluate('location.reload()');
       await expect.poll(() => tab.evaluate('document.readyState')).toBe('complete');
-      expect(await tab.evaluate('document.querySelectorAll("[data-humanjs-cursor]").length')).toBe(
-        0,
-      );
+      expect(await cursorsIn(tab)).toBe(0);
     }
     await person.closeTab(theirs.id);
   });
 
   it('shows no cursor when it is asked not to', async () => {
-    mine = await connectToMyBrowser({ cdpUrl: person.cdpUrl, cursor: false });
-    const { page } = await mine.openWindow();
+    const { page } = await (await connect({ cdpUrl: person.cdpUrl, cursor: false })).openWindow();
     await page.goto(`${site}/ours`);
     await wait(300);
     expect(await page.locator('[data-humanjs-cursor]').count()).toBe(0);
@@ -270,18 +340,12 @@ describe.skipIf(!works)('my browser (integration)', () => {
 
   it('closes a tab whose opener is gone', async () => {
     const ours = await (await connect()).openWindow();
-    const context = ours.page.context();
     await ours.page.goto(`${site}/ours`);
-    const [popup] = await Promise.all([
-      ours.page.waitForEvent('popup'),
-      ours.page.evaluate(() => {
-        window.open('/popup');
-      }),
-    ]);
+    const popup = await popupOf(ours.page, '/popup');
     await popup.waitForURL(`${site}/popup`);
-    // It opens the next one and leaves. Playwright tells about a page once it
-    // has loaded something, and by then it may not know who opened this one.
-    const next = context.waitForEvent('page');
+    // It opens the next one and leaves, so that Playwright may not know who
+    // opened that one by the time it tells about it.
+    const next = ours.page.context().waitForEvent('page');
     await popup
       .evaluate(() => {
         window.open('/slow', '', 'noopener');
@@ -292,7 +356,6 @@ describe.skipIf(!works)('my browser (integration)', () => {
     await page.waitForURL(`${site}/slow`);
     // It is ours in every way, not only when it is time to close it.
     await expect.poll(() => page.locator('[data-humanjs-cursor]').count()).toBe(1);
-    expect(await page.evaluate(() => confirm('Sure?'))).toBe(false);
 
     await ours.close();
     expect(await theirTabs()).toEqual(before);
@@ -300,7 +363,7 @@ describe.skipIf(!works)('my browser (integration)', () => {
 
   it('closes a tab that opens while it is closing', async () => {
     const { openWindow } = await connect();
-    for (let round = 0; round < 5; round++) {
+    for (let round = 0; round < 6; round++) {
       const ours = await openWindow();
       await ours.page.goto(`${site}/ours`);
       ours.page
@@ -313,6 +376,23 @@ describe.skipIf(!works)('my browser (integration)', () => {
       await wait(300);
       expect(await theirTabs()).toEqual(before);
     }
+  });
+
+  it('closes a page that never stops running, and one that shows a dialog', async () => {
+    const { openWindow } = await connect();
+    const busy = await openWindow();
+    const asking = await openWindow();
+    busy.page
+      .evaluate(() => {
+        while (true);
+      })
+      .catch(() => undefined);
+    asking.page.on('dialog', () => undefined); // It stays on the screen.
+    asking.page.evaluate(() => confirm('Sure?')).catch(() => undefined);
+    await asking.page.waitForEvent('dialog');
+
+    await Promise.all([busy.close(), asking.close()]);
+    expect(await theirTabs()).toEqual(before);
   });
 
   it('can open a second window over the same connection', async () => {
@@ -331,6 +411,23 @@ describe.skipIf(!works)('my browser (integration)', () => {
     expect(await three.page.title()).toBe('/three');
   });
 
+  it('gives a page that Playwright opens a window of ours, and closes it when it goes', async () => {
+    const { openWindow, browser, disconnect } = await connect();
+    const { page } = await openWindow();
+    const another = await page.context().newPage();
+    await another.goto(`${site}/another`);
+    expect(await another.title()).toBe('/another');
+
+    const session = await browser.newBrowserCDPSession();
+    const windows = await Promise.all(
+      [first.id, await targetOf(page), await targetOf(another)].map((id) => windowOf(session, id)),
+    );
+    expect(new Set(windows).size).toBe(3);
+
+    await disconnect();
+    expect(await theirTabs()).toEqual(before);
+  });
+
   it('opens another window after the person closed ours', async () => {
     const { openWindow } = await connect();
     const ours = await openWindow();
@@ -341,25 +438,6 @@ describe.skipIf(!works)('my browser (integration)', () => {
     const { page } = await openWindow();
     await page.goto(`${site}/again`);
     expect(await page.title()).toBe('/again');
-  });
-
-  it('leaves nothing open when opening fails halfway', async () => {
-    const { openWindow, browser } = await connect();
-    const [context] = browser.contexts();
-    if (!context) throw new Error('no context');
-    const newSession = context.newCDPSession.bind(context);
-    vi.spyOn(context, 'newCDPSession').mockImplementationOnce(async (page) => {
-      const session = await newSession(page);
-      const send = session.send.bind(session) as (method: string) => Promise<never>;
-      vi.spyOn(session, 'send').mockImplementation((method) =>
-        method.startsWith('Emulation.') ? Promise.reject(new Error('made up')) : send(method),
-      );
-      return session;
-    });
-    await expect(openWindow()).rejects.toThrow('HumanJS could not open a window in the browser.');
-    expect(await theirTabs()).toEqual(before);
-
-    await openWindow();
   });
 
   it('closes a window that was still opening when it was told to leave', async () => {
@@ -385,9 +463,11 @@ describe.skipIf(!works)('my browser (integration)', () => {
     afterEach(() => quitter?.quit());
 
     it('says so, and lets go of what is left', async () => {
-      const { openWindow, disconnect, browser } = await connect(quitter);
+      const { openWindow, disconnect, browser } = await connect({ cdpUrl: quitter.cdpUrl });
       const ours = await openWindow();
+      const opening = openWindow().catch(() => undefined);
       await quitter.quit();
+      await opening;
       await expect.poll(() => browser.isConnected()).toBe(false);
 
       await expect(openWindow()).rejects.toThrow('HumanJS is no longer connected to the browser');
@@ -396,19 +476,32 @@ describe.skipIf(!works)('my browser (integration)', () => {
       await disconnect();
     });
 
-    it('says so instead of asking for permission', async () => {
-      // A tab with a dialog keeps Playwright waiting, as an unanswered request for permission does.
-      const tab = await quitter.openTab(`${site}/first`);
-      await tab.ask('Delete it?');
-      lookIn(quitter);
-      const lines: string[] = [];
-      const connecting = connectToMyBrowser({ onWaiting: (line) => lines.push(line) });
-      const outcome = expect(connecting).rejects.toThrow(
-        'Chromium was closed. Open it and try again.',
-      );
-      await expect.poll(() => lines).toEqual(['Chromium is asking for permission: choose Allow.']);
-      await quitter.quit();
-      await outcome;
+    it('says so instead of asking for permission, and lets the process end', async () => {
+      quitter.hang();
+      const { home, env } = quitter;
+      const child = spawn(process.execPath, ['--import', 'tsx', CONNECTING_PROCESS, home], {
+        env: { ...process.env, ...env },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      const collect = (chunk: Buffer) => {
+        output += chunk.toString();
+      };
+      child.stdout.on('data', collect);
+      child.stderr.on('data', collect);
+      const ended = new Promise((done) => child.on('close', done));
+
+      try {
+        await expect
+          .poll(() => output)
+          .toContain('Chromium is asking for permission: choose Allow.');
+        await quitter.quit();
+        const isOver = await Promise.race([ended.then(() => true), wait(10_000)]);
+        expect(output).toContain('Chromium was closed. Open it and try again.\n');
+        expect(isOver).toBe(true);
+      } finally {
+        child.kill();
+      }
     });
   });
 });

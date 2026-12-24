@@ -709,11 +709,13 @@ What to expect:
 
 - **Your own tabs are left alone.** They are not read, changed or closed, their dialogs wait for you, and the visible cursor is only in our window. Closing it also closes the tabs that were opened from it, and nothing else: a tab of yours that you moved there stays.
 - **The window opens in the profile you used last**, if you have several.
-- **The page belongs to a context that has all your tabs in it.** What you set on `page.context()`, such as a route or a dialog listener, applies to them as well, so set it on `page`. Do not use `page.clock` here: Playwright has one clock for the whole context.
-- **Answer the dialogs that are open before you connect.** Connecting waits for every tab, and one that shows a dialog does not answer. A dialog that opens in the moment it takes to connect, usually less than a second, is dismissed by Playwright.
+- **Playwright only knows about our pages.** `page.context().pages()` does not have your tabs, and what you set on that context, such as a route or `page.clock`, does not reach them. What belongs to the profile is shared: `page.context().clearCookies()` signs you out too.
+- **Service workers are out of sight**, those of your extensions included: `context.serviceWorkers()` is empty, and routes and request events do not get what a service worker asks for.
+- **Stopped at a breakpoint, your code holds up new tabs**: a link of yours that opens in a new tab waits until it runs again.
+- **Downloads are saved where your browser always saves them**, and Playwright's `download` event does not happen.
 - **The page has the size of the window**, not a fixed viewport.
 
-It needs Chrome 144 or later, or a browser made from it, and Playwright 1.60 or later. Earlier versions of Playwright change your tabs when they connect, so they are refused.
+It needs Chrome 144 or later, or a browser made from it, and Playwright 1.61 or later. Earlier versions of Playwright take over every tab when they connect, so they are refused.
 
 | Option | Default | |
 |---|---|---|

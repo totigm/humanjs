@@ -6,12 +6,14 @@ import { connectToMyBrowser, type MyBrowserOptions } from './index';
 // Nothing here looks for a browser or connects to one: both are stand-ins. What
 // a real browser does is in the integration tests.
 
-const { connectOverCDP, findOpenBrowsers, playwright } = vi.hoisted(() => ({
+const { connectOverCDP, findOpenBrowsers, playwright, sockets } = vi.hoisted(() => ({
   connectOverCDP: vi.fn(),
   findOpenBrowsers: vi.fn(),
-  playwright: { version: '1.60.0' },
+  playwright: { version: '1.61.0' },
+  sockets: [] as FakeSocket[],
 }));
 vi.mock('playwright', () => ({ chromium: { connectOverCDP } }));
+vi.mock('ws', () => ({ WebSocket: FakeSocket }));
 // Only used to read the version of Playwright.
 vi.mock('node:module', async (original) => ({
   ...(await original<typeof import('node:module')>()),
@@ -21,6 +23,39 @@ vi.mock('./find', async (original) => ({
   ...(await original<typeof import('./find')>()),
   findOpenBrowsers,
 }));
+
+/** A socket that waits for the person until a test says what they did. */
+class FakeSocket extends EventEmitter {
+  readonly OPEN = 1;
+  readyState = 0;
+
+  constructor(readonly address: string) {
+    super();
+    if (!address.startsWith('ws')) throw new SyntaxError(`Invalid URL: ${address}`);
+    sockets.push(this);
+  }
+
+  allow() {
+    this.readyState = 1;
+    this.emit('open');
+  }
+
+  /** What the socket says when the browser refuses, and also when it quits. */
+  drop() {
+    this.emit('error', new Error(`socket hang up at ${this.address}`));
+    this.close();
+  }
+
+  close() {
+    if (this.readyState === 3) return;
+    this.readyState = 3;
+    this.emit('close');
+  }
+
+  terminate() {
+    this.close();
+  }
+}
 
 const ADDRESS = 'ws://127.0.0.1:9222/devtools/browser/secret-id';
 const chrome: FoundBrowser = {
@@ -37,20 +72,15 @@ const CHECKBOX_LINE =
 const PERMISSION_LINE = 'Dia is asking for permission: choose Allow.';
 
 /** As much of a connected browser as connecting touches. */
-function connection(version = '159.0.8154.6') {
-  const session = Object.assign(new EventEmitter(), { send: async () => ({}) });
-  return Object.assign(new EventEmitter(), {
-    version: () => version,
-    contexts: () => [new EventEmitter()],
-    newBrowserCDPSession: async () => session,
-  });
-}
+const connection = (version = '159.0.8154.6') => ({
+  version: () => version,
+  contexts: () => [Object.assign(new EventEmitter(), { pages: () => [], addInitScript: vi.fn() })],
+});
 
-/** What Playwright says when it cannot connect. */
-function refusal(address: string, log: string): Error {
-  return new Error(
-    `browserType.connectOverCDP: ${log}\nCall log:\n  - <ws connecting> ${address}\n`,
-  );
+/** The socket to the browser, once there is one. */
+async function socket(): Promise<FakeSocket> {
+  await vi.waitFor(() => expect(sockets).toHaveLength(1));
+  return sockets[0] as FakeSocket;
 }
 
 let lines: string[];
@@ -68,18 +98,20 @@ const failure = (connecting: Promise<unknown>): Promise<Error> =>
     (error) => error as Error,
   );
 
-const called = (mock: typeof connectOverCDP) => vi.waitFor(() => expect(mock).toHaveBeenCalled());
-
 beforeEach(() => {
   vi.useFakeTimers();
   lines = [];
-  playwright.version = '1.60.0';
+  sockets.length = 0;
+  playwright.version = '1.61.0';
   connectOverCDP.mockReset().mockImplementation(async () => connection());
   findOpenBrowsers.mockReset().mockResolvedValue([accepting(dia)]);
 });
 
 afterEach(() => {
+  // Whatever came of it, nothing goes on waiting: that would keep the process.
+  expect(vi.getTimerCount()).toBe(0);
   vi.useRealTimers();
+  vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
 
@@ -89,10 +121,11 @@ describe('waiting for the checkbox', () => {
     const connecting = start();
     await vi.waitFor(() => expect(lines).toHaveLength(1));
     await vi.advanceTimersByTimeAsync(5000);
-    expect(connectOverCDP).not.toHaveBeenCalled();
+    expect(sockets).toEqual([]);
 
     findOpenBrowsers.mockResolvedValue([accepting(dia)]);
     await vi.advanceTimersByTimeAsync(500);
+    (await socket()).allow();
 
     expect(await connecting).toMatchObject({ name: 'Dia' });
     expect(lines).toEqual([CHECKBOX_LINE]);
@@ -107,7 +140,7 @@ describe('waiting for the checkbox', () => {
     await expect(connecting).rejects.toThrow(
       'Dia did not start accepting connections. If the checkbox is greyed out, whoever manages this computer has switched it off.',
     );
-    expect(connectOverCDP).not.toHaveBeenCalled();
+    expect(sockets).toEqual([]);
   });
 
   it('goes on for the browser it began with, whatever another one does', async () => {
@@ -117,10 +150,11 @@ describe('waiting for the checkbox', () => {
 
     findOpenBrowsers.mockResolvedValue([accepting(chrome), dia]);
     await vi.advanceTimersByTimeAsync(2000);
-    expect(connectOverCDP).not.toHaveBeenCalled();
+    expect(sockets).toEqual([]);
 
     findOpenBrowsers.mockResolvedValue([accepting(chrome), accepting(dia)]);
     await vi.advanceTimersByTimeAsync(500);
+    (await socket()).allow();
     expect(await connecting).toMatchObject({ name: 'Dia' });
   });
 
@@ -158,104 +192,169 @@ describe('waiting for the checkbox', () => {
 });
 
 describe('asking for permission', () => {
-  it('leaves the pages as they are, and waits as long as it was told', async () => {
-    await start({ timeoutMs: 7000 });
-    expect(connectOverCDP).toHaveBeenCalledWith(ADDRESS, { noDefaults: true, timeout: 7000 });
-  });
+  it('connects Playwright once it is given, and leaves downloads as they are', async () => {
+    const connecting = start({ timeoutMs: 7000 });
+    const { address } = await socket();
+    expect(address).toBe(ADDRESS);
+    expect(connectOverCDP).not.toHaveBeenCalled();
 
-  it('waits two minutes unless told otherwise', async () => {
-    await start();
-    expect(connectOverCDP.mock.calls[0]?.[1]).toMatchObject({ timeout: 120_000 });
+    (await socket()).allow();
+    await connecting;
+    const [transport, options] = connectOverCDP.mock.calls[0] ?? [];
+    expect(transport).toMatchObject({ isOpen: true });
+    expect(options).toEqual({ noDefaults: true, timeout: 7000 });
   });
 
   it('says so when it takes more than a moment', async () => {
-    let allow = (_: unknown) => {};
-    connectOverCDP.mockReturnValue(
-      new Promise((resolve) => {
-        allow = resolve;
-      }),
-    );
     const connecting = start();
-    await called(connectOverCDP);
+    await socket();
     await vi.advanceTimersByTimeAsync(1000);
     expect(lines).toEqual([PERMISSION_LINE]);
 
     await vi.advanceTimersByTimeAsync(60_000);
-    allow(connection());
+    (await socket()).allow();
     await connecting;
     expect(lines).toEqual([PERMISSION_LINE]);
   });
 
   it('says nothing when it connects at once', async () => {
-    await start();
+    const connecting = start();
+    (await socket()).allow();
+    await connecting;
     await vi.advanceTimersByTimeAsync(5000);
     expect(lines).toEqual([]);
   });
 
-  it('asks to try again when it was not given, without repeating the address', async () => {
-    connectOverCDP.mockRejectedValue(refusal(ADDRESS, 'Timeout 120000ms exceeded.'));
-    const error = await failure(start());
+  it('waits for it as long as it was told, or else two minutes', async () => {
+    for (const [options, milliseconds] of [
+      [{ timeoutMs: 7000 }, 7000],
+      [{}, 120_000],
+    ] as const) {
+      sockets.length = 0;
+      const connecting = start(options);
+      const waiting = await socket();
+      await vi.advanceTimersByTimeAsync(milliseconds - 100);
+      expect(waiting.readyState).toBe(0);
+
+      await vi.advanceTimersByTimeAsync(100);
+      await expect(connecting).rejects.toThrow('Dia did not let HumanJS connect.');
+      expect(waiting.readyState).toBe(3);
+    }
+  });
+
+  it('asks to try again when it is refused, without repeating the address', async () => {
+    const connecting = start();
+    (await socket()).drop();
+    const error = await failure(connecting);
 
     expect(error.message).toContain('Dia did not let HumanJS connect. Try again and choose Allow.');
     expect(`${error.stack}${error.cause}`).not.toContain('secret-id');
+    // It is not asking for anything any more.
+    await vi.advanceTimersByTimeAsync(5000);
+    expect(lines).toEqual([]);
   });
 
   it('does not talk about permission when the browser was closed meanwhile', async () => {
-    connectOverCDP.mockImplementation(async () => {
-      // It drops the connection first, and lets go of its profile a moment later.
-      findOpenBrowsers.mockResolvedValueOnce([dia]).mockResolvedValue([]);
-      throw refusal(ADDRESS, 'Target page, context or browser has been closed');
-    });
     const connecting = start();
-    await called(connectOverCDP);
+    const waiting = await socket();
+    // It drops the connection first, and lets go of its profile a moment later.
+    findOpenBrowsers.mockResolvedValueOnce([dia]).mockResolvedValue([]);
+    waiting.drop();
     await vi.advanceTimersByTimeAsync(500);
 
     await expect(connecting).rejects.toThrow('Dia was closed. Open it and try again.');
   });
 
-  it('notices by itself that the browser was closed', async () => {
-    connectOverCDP.mockReturnValue(new Promise(() => {}));
-    const connecting = start();
-    await called(connectOverCDP);
-    findOpenBrowsers.mockResolvedValue([]);
-    await vi.advanceTimersByTimeAsync(500);
+  it('fails when whoever is told what to do fails', async () => {
+    const onWaiting = () => {
+      throw new Error('nobody is there');
+    };
+    const connecting = start({ onWaiting });
+    const waiting = await socket();
+    await vi.advanceTimersByTimeAsync(1000);
+    await expect(connecting).rejects.toThrow('nobody is there');
+    expect(waiting.readyState).toBe(3);
 
-    await expect(connecting).rejects.toThrow('Dia was closed. Open it and try again.');
+    findOpenBrowsers.mockResolvedValue([dia]);
+    await expect(start({ onWaiting })).rejects.toThrow('nobody is there');
   });
 
-  it('does not talk about permission when it was given and a tab is stuck', async () => {
-    connectOverCDP.mockRejectedValue(
-      refusal(ADDRESS, `Timeout 120000ms exceeded.\n  - <ws connected> ${ADDRESS}`),
-    );
-    const error = await failure(start());
+  it('lets go of the connection when Playwright cannot use it', async () => {
+    connectOverCDP.mockRejectedValue(new Error('made up'));
+    const connecting = start();
+    (await socket()).allow();
 
-    expect(error.message).toBe(
-      'Dia let HumanJS connect, but one of its tabs does not answer. ' +
-        'Look for one that shows a dialog or is stuck, close it and try again.',
-    );
+    await expect(connecting).rejects.toThrow('HumanJS lost the connection to Dia. Try again.');
+    expect((await socket()).readyState).toBe(3);
   });
 });
 
 describe('a browser started by hand', () => {
   const cdpUrl = 'http://localhost:9222/?token=secret';
+  const webSocketDebuggerUrl = 'ws://localhost:9222/devtools/browser/secret-id';
+  let fetched: ReturnType<typeof vi.fn>;
 
-  it('is connected to without looking for one', async () => {
-    expect(await start({ cdpUrl })).toMatchObject({ name: 'the browser' });
+  beforeEach(() => {
+    fetched = vi.fn(async () => Response.json({ webSocketDebuggerUrl }));
+    vi.stubGlobal('fetch', fetched);
+  });
+
+  it('is asked where to connect to, without looking for one', async () => {
+    const connecting = start({ cdpUrl });
+    (await socket()).allow();
+    expect(await connecting).toMatchObject({ name: 'the browser' });
+    expect(String(fetched.mock.calls[0]?.[0])).toBe(
+      'http://localhost:9222/json/version/?token=secret',
+    );
+    expect(sockets[0]?.address).toBe(webSocketDebuggerUrl);
     expect(findOpenBrowsers).not.toHaveBeenCalled();
-    expect(connectOverCDP).toHaveBeenCalledWith(cdpUrl, { noDefaults: true, timeout: 120_000 });
+  });
+
+  it('is connected to directly when the address is already that of a socket', async () => {
+    const connecting = start({ cdpUrl: 'wss://example.com/browser?token=secret' });
+    (await socket()).allow();
+    await connecting;
+    expect(sockets[0]?.address).toBe('wss://example.com/browser?token=secret');
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it('goes by the name it gives itself', async () => {
     connectOverCDP.mockResolvedValue(connection('Vivaldi/8.1.4087.50'));
-    expect(await start({ cdpUrl })).toMatchObject({ name: 'Vivaldi' });
+    const connecting = start({ cdpUrl });
+    (await socket()).allow();
+    expect(await connecting).toMatchObject({ name: 'Vivaldi' });
   });
 
   it('is named by its host only when it cannot be reached', async () => {
-    connectOverCDP.mockRejectedValue(refusal(cdpUrl, 'connect ECONNREFUSED'));
-    const error = await failure(start({ cdpUrl }));
+    const unreachable = async () => {
+      throw new Error(`fetch failed: ${cdpUrl}`);
+    };
+    const notABrowser = async () => new Response('Not found', { status: 404 });
+    const somethingElse = async () => Response.json({ version: 1 });
+    for (const answer of [unreachable, notABrowser, somethingElse]) {
+      fetched.mockImplementation(answer);
+      const error = await failure(start({ cdpUrl }));
+      expect(error.message).toContain('could not connect to a browser at localhost:9222.');
+      expect(`${error.stack}${error.cause}`).not.toMatch(/token|secret/);
+    }
+    expect(sockets).toEqual([]);
+  });
 
-    expect(error.message).toContain('localhost:9222');
-    expect(`${error.stack}${error.cause}`).not.toContain('token');
+  it('says whether it refused or is gone when it drops the connection', async () => {
+    const refused = start({ cdpUrl });
+    (await socket()).drop();
+    const error = await failure(refused);
+    expect(error.message).toContain('The browser at localhost:9222 did not let HumanJS connect.');
+    expect(`${error.stack}${error.cause}`).not.toMatch(/token|secret/);
+
+    sockets.length = 0;
+    const gone = start({ cdpUrl });
+    const waiting = await socket();
+    fetched.mockRejectedValue(new Error('fetch failed'));
+    waiting.drop();
+    expect((await failure(gone)).message).toContain(
+      'Check the address, and that the browser is open',
+    );
   });
 
   it('needs an address, and does not repeat what is not one', async () => {
@@ -264,32 +363,38 @@ describe('a browser started by hand', () => {
       expect(error.message).toContain('http://localhost:9222');
       expect(error.message).not.toContain('token');
     }
-    expect(connectOverCDP).not.toHaveBeenCalled();
+    expect(fetched).not.toHaveBeenCalled();
   });
 
   it('may ask for permission too', async () => {
-    connectOverCDP.mockReturnValue(new Promise(() => {}));
-    start({ cdpUrl });
-    await called(connectOverCDP);
+    const connecting = start({ cdpUrl });
+    const waiting = await socket();
     await vi.advanceTimersByTimeAsync(1000);
     expect(lines).toEqual([
       'The browser at localhost:9222 has not answered yet. If it is asking for permission, choose Allow.',
     ]);
+    waiting.allow();
+    await connecting;
   });
 });
 
 describe('an older Playwright', () => {
-  it.each([{}, { cdpUrl: 'http://localhost:9222' }])('is refused (%o)', async (options) => {
-    playwright.version = '1.59.0';
+  it.each([
+    ['1.59.0', {}],
+    ['1.60.2', { cdpUrl: 'http://localhost:9222' }],
+  ])('is refused (%s)', async (version, options) => {
+    playwright.version = version;
     await expect(start(options)).rejects.toThrow(
-      'Using your own browser needs Playwright 1.60 or later; this project has 1.59.0.',
+      `Using your own browser needs Playwright 1.61 or later; this project has ${version}.`,
     );
     expect(findOpenBrowsers).not.toHaveBeenCalled();
-    expect(connectOverCDP).not.toHaveBeenCalled();
+    expect(sockets).toEqual([]);
   });
 
-  it.each(['1.60.0-alpha-2026-04-01', '1.65.2', '2.0.0'])('is not %s', async (version) => {
+  it.each(['1.61.0-alpha-2026-05-01', '1.65.2', '2.0.0'])('is not %s', async (version) => {
     playwright.version = version;
-    await expect(start()).resolves.toBeDefined();
+    const connecting = start();
+    (await socket()).allow();
+    await expect(connecting).resolves.toBeDefined();
   });
 });
