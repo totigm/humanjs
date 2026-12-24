@@ -2,6 +2,10 @@
   "$schema": "https://turbo.build/schema.json",
   "extends": ["//"],
   "tasks": {
+    "test:integration": {
+      "dependsOn": ["build"],
+      "inputs": ["$TURBO_DEFAULT$"]
+    },
     "build": {
       "dependsOn": ["^build"],
       "inputs": ["$TURBO_DEFAULT$", "app/**", "public/**", "next.config.ts", "postcss.config.mjs"],
@@ -10,10 +14,6 @@
     "dev": {
       "cache": false,
       "persistent": true
-    },
-    "test:integration": {
-      "dependsOn": ["build"],
-      "inputs": ["$TURBO_DEFAULT$"]
     },
     "typecheck": {
       "inputs": ["app/**", "tsconfig.json", "next.config.ts"]
