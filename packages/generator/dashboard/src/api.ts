@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import type {
+  Activity,
   ClientMessage,
   RecordingStatus,
   ReplayStatus,
@@ -10,6 +11,7 @@ import type {
 export interface GeneratorState {
   readonly targetUrl: string;
   readonly recording: RecordingStatus;
+  readonly activity: Activity | null;
   readonly steps: readonly Step[];
   readonly personality: string;
   readonly personalities: readonly string[];
@@ -76,6 +78,7 @@ export function useGenerator(): Generator {
         setState({
           targetUrl: message.targetUrl,
           recording: message.recording,
+          activity: message.activity,
           steps: message.steps,
           personality: message.personality,
           personalities: message.personalities,

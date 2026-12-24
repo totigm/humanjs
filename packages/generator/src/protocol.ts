@@ -37,12 +37,17 @@ export type ReplayStatus = 'running' | 'pass' | 'fail';
  */
 export type RecordingStatus = 'live' | 'full' | 'closed';
 
+/** What the CLI has a browser window open for. It does one of these at a time. */
+export type Activity = 'replay' | 'export';
+
 /** CLI → dashboard. */
 export type ServerMessage =
   | {
       readonly type: 'state';
       readonly targetUrl: string;
       readonly recording: RecordingStatus;
+      /** What is running now, or null when a replay or a video export can start. */
+      readonly activity: Activity | null;
       readonly steps: readonly Step[];
       readonly personality: string;
       readonly personalities: readonly string[];

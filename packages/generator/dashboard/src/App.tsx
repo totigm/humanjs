@@ -271,6 +271,9 @@ export function App() {
     );
   }
 
+  const running = replay.running || state.activity === 'replay';
+  const canStart = order.length > 0 && !running && state.activity === null;
+
   return (
     <div className="layout">
       <section
@@ -297,7 +300,7 @@ export function App() {
                 onChange={(v) => send({ type: 'setPersonality', personality: v })}
               />
             </div>
-            {replay.running ? (
+            {running ? (
               <button
                 type="button"
                 className="run running"
@@ -309,7 +312,7 @@ export function App() {
               <button
                 type="button"
                 className="run"
-                disabled={order.length === 0}
+                disabled={!canStart}
                 onClick={() => send({ type: 'replay' })}
               >
                 ▶ Run
@@ -323,19 +326,22 @@ export function App() {
             </button>
             <button
               type="button"
-              disabled={order.length === 0 || replay.running}
+              disabled={!canStart}
               onClick={() => send({ type: 'export', format: 'mp4' })}
             >
               Export .mp4
             </button>
             <button
               type="button"
-              disabled={order.length === 0 || replay.running}
+              disabled={!canStart}
               onClick={() => send({ type: 'export', format: 'gif' })}
             >
               Export .gif
             </button>
           </div>
+          {state.activity === 'export' && (
+            <p className="muted">Exporting the video. You can run the steps when it is done.</p>
+          )}
           {replay.result && (
             <ReplayBanner
               result={replay.result}

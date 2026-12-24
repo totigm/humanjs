@@ -79,6 +79,28 @@ describe('dashboard', () => {
     expect(commands.map((command) => command.type)).toEqual(['reorder']);
   });
 
+  it('offers to start something only while nothing is running', async () => {
+    click('#a');
+    await page.goto(server.url);
+    const run = page.getByRole('button', { name: 'Run' });
+    const video = page.getByRole('button', { name: 'Export .mp4' });
+    await expect.poll(() => run.isEnabled()).toBe(true);
+
+    session.activity = 'export';
+    await page.getByText('Exporting the video').waitFor();
+    expect(await run.isDisabled()).toBe(true);
+    expect(await video.isDisabled()).toBe(true);
+
+    // A dashboard opened halfway through a run did not hear it start.
+    session.activity = 'replay';
+    await page.getByRole('button', { name: 'Cancel' }).waitFor();
+    expect(await video.isDisabled()).toBe(true);
+
+    session.activity = null;
+    await expect.poll(() => run.isEnabled()).toBe(true);
+    expect(await video.isEnabled()).toBe(true);
+  });
+
   it('says when the recording window closes, and when the session ends', async () => {
     await page.goto(server.url);
     session.recordingClosed();

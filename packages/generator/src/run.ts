@@ -3,6 +3,7 @@ import { recordReplay, replayTimeline } from '@humanjs/playwright';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { attachCapture } from './capture/attach';
 import { openInBrowser } from './open-browser';
+import type { ServerMessage } from './protocol';
 import { createDashboardServer } from './server';
 import { Session } from './session';
 
@@ -43,8 +44,6 @@ export async function openSession(
   const outputDir = options.outputDir ?? process.cwd();
   const server = await createDashboardServer();
   let replayController: AbortController | null = null;
-  // One in-flight replay/export at a time (both pop a fresh window and replay).
-  let busy = false;
   const session = new Session({
     targetUrl,
     server,
@@ -74,11 +73,12 @@ export async function openSession(
   // Replay the curated timeline in a fresh, capture-free window (so it can't
   // re-record itself), streaming per-step results to the dashboard. Stops at
   // the first failure; cancellable; the window is always closed afterwards.
+  // The dashboard hears that it is over last, when the next run can start.
   const runReplay = async (): Promise<void> => {
-    if (busy) return; // a replay or export is already in flight
+    if (session.activity) return; // one window at a time
     const steps = store.list();
     if (steps.length === 0) return;
-    busy = true;
+    session.activity = 'replay';
     const stepId = (index: number): string | undefined => steps[index]?.id;
     const controller = new AbortController();
     replayController = controller;
@@ -88,6 +88,7 @@ export async function openSession(
     // and broadcasts a `replayDone` — otherwise Run would stay disabled and the
     // dashboard would be stuck "running".
     let context: BrowserContext | undefined;
+    let done: ServerMessage;
     try {
       const browser = await liveBrowser();
       context = await browser.newContext({ viewport: null });
@@ -102,42 +103,43 @@ export async function openSession(
       });
       const failedStepId =
         result.failedIndex === undefined ? undefined : stepId(result.failedIndex);
-      server.broadcast({
+      done = {
         type: 'replayDone',
         status: result.status,
         durationMs: result.durationMs,
         ...(failedStepId ? { failedStepId } : {}),
-      });
+      };
     } catch (cause) {
       const aborted = cause instanceof Error && cause.name === 'AbortError';
-      server.broadcast({
+      done = {
         type: 'replayDone',
         status: 'fail',
         aborted,
         durationMs: Date.now() - startedAt,
         ...(aborted ? {} : { error: cause instanceof Error ? cause.message : String(cause) }),
-      });
-    } finally {
-      await context?.close().catch(() => {});
-      replayController = null;
-      busy = false;
+      };
     }
+    await context?.close().catch(() => {});
+    replayController = null;
+    session.activity = null;
+    server.broadcast(done);
   };
 
   // Export an .mp4 / .gif: replay the curated timeline in a fresh, capture-free
   // window while capturing frames (recordReplay), then assemble to disk. The
   // user watches the clean replay happen; the window/frames are always released.
   const exportVideo = async (format: 'mp4' | 'gif'): Promise<void> => {
-    if (busy) return;
+    if (session.activity) return;
     const steps = store.list();
     if (steps.length === 0) return;
-    busy = true;
+    session.activity = 'export';
     const path = resolve(outputDir, `humanjs-recording.${format}`);
     let context: BrowserContext | undefined;
     let recording: Awaited<ReturnType<typeof recordReplay>> | undefined;
     // A failing step doesn't throw (recordReplay returns a partial Recording) —
     // capture the first failure so we can flag the video as truncated.
     let firstFailure: { index: number; type: string; error?: string } | undefined;
+    let done: ServerMessage;
     try {
       const browser = await liveBrowser();
       context = await browser.newContext({ viewport: null });
@@ -155,17 +157,17 @@ export async function openSession(
       const warning = firstFailure
         ? `replay failed at step ${firstFailure.index + 1} (${firstFailure.type})${firstFailure.error ? `: ${firstFailure.error}` : ''}`
         : undefined;
-      server.broadcast({ type: 'exported', path, ...(warning ? { partial: true, warning } : {}) });
+      done = { type: 'exported', path, ...(warning ? { partial: true, warning } : {}) };
       console.log(`  Exported ${format} → ${path}${warning ? ` (partial — ${warning})` : ''}`);
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : String(cause);
-      server.broadcast({ type: 'exportFailed', format, error });
+      done = { type: 'exportFailed', format, error };
       console.warn(`  ${format} export failed: ${error}`);
-    } finally {
-      await recording?.dispose().catch(() => {});
-      await context?.close().catch(() => {});
-      busy = false;
     }
+    await recording?.dispose().catch(() => {});
+    await context?.close().catch(() => {});
+    session.activity = null;
+    server.broadcast(done);
   };
 
   const browser = await liveBrowser();
