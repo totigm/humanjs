@@ -16,13 +16,12 @@ import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { MyBrowser } from '@humanjs/playwright';
 import type { Page } from 'playwright';
 import { type CliOptions, DEFAULT_PERSONALITY, UsageError } from '../args';
 import { errorPageLine } from '../error-page';
 import { onEarlyExit } from '../exit';
 import { assertRecordFormat, recordNeedsFrames } from '../export';
-import { withMyBrowser } from '../my-browser';
+import { type BorrowedBrowser, withMyBrowser } from '../my-browser';
 import { recordSession } from '../session';
 import { stackVideos } from '../stack';
 import { type TourResult, tour } from './demo';
@@ -102,7 +101,7 @@ async function recordLane(
   label: string,
   accent: string,
   options: CliOptions,
-  mine: MyBrowser | null,
+  mine: BorrowedBrowser | null,
   /** Omit on the first lane, so it chooses; pass its choice to the second. */
   hoverTarget?: string | null,
 ): Promise<Lane> {

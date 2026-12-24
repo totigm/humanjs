@@ -82,7 +82,9 @@ async function loadFlow(path: string): Promise<Flow> {
 
 export async function runScript(path: string, options: CliOptions): Promise<void> {
   const flow = await loadFlow(path);
-  const recorded = await runSession(options, `humanjs run ${path}`, flow);
+  const recorded = await runSession(options, `humanjs run ${path}`, flow, {
+    flowMayClose: true,
+  });
   if (recorded !== null) console.log(`Recorded ${recorded} actions to ${options.record}`);
 }
 

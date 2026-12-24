@@ -15,6 +15,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
+import { pathToFileURL } from 'node:url';
 import { openPersonsBrowser, type PersonsBrowser, type PersonsTab } from '@humanjs/testing';
 import { chromium } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
@@ -92,8 +93,9 @@ describe('humanjs --my-browser', () => {
   const flow = (body: string) =>
     writeFile(
       join(cwd, 'flow.ts'),
+      // `--timeout` is for what the test is about, and not for a slow start.
       `export default async (human: any, page: any) => {
-        await human.goto('http://${host}');
+        await page.goto('http://${host}', { timeout: 30_000 });
         ${body}
       };`,
     );
@@ -204,7 +206,7 @@ describe('humanjs --my-browser', () => {
           page.waitForEvent('popup', { timeout: 20_000 }),
           human.click('a'),
         ]);
-        await other.waitForLoadState();
+        await other.waitForLoadState('load', { timeout: 30_000 });
         await page.waitForTimeout(300);
         const settings = (page: any) => page.evaluate((media: string[]) =>
           media.filter((query) => matchMedia(query).matches).length, ${JSON.stringify(MEDIA)});
@@ -212,10 +214,10 @@ describe('humanjs --my-browser', () => {
         await human.click('#missing');
       `);
       const media = ['--color-scheme', 'dark', '--reduced-motion', '--forced-colors'];
-      const run = await expectExit(1, 'run', 'flow.ts', '--timeout', '400', ...media);
+      const run = await expectExit(1, 'run', 'flow.ts', '--timeout', '4000', ...media);
       expect(run.stdout).toBe('3 3\n');
       // It failed by itself, and that is what is told.
-      expect(run.stderr).toContain('Timeout 400ms exceeded');
+      expect(run.stderr).toContain('Timeout 4000ms exceeded');
       expect(run.stderr).toContain('flow.ts');
     });
 
@@ -248,71 +250,163 @@ describe('humanjs --my-browser', () => {
     });
   });
 
+  it.each(['page.context().close()', 'page.context().browser().close()'])(
+    'closes the window when the flow calls %s',
+    async (call) => {
+      await flow(`await ${call}; console.log('done');`);
+      expect(await expectExit(0, 'run', 'flow.ts')).toMatchObject({
+        stdout: 'done\n',
+        stderr: '✓ Connected to Chromium\n',
+      });
+    },
+  );
+
   it('says in a line that a page does not open', async () => {
     const { stderr } = await expectExit(1, 'demo', 'localhost:1');
     expect(stderr).toMatch(/^✓ Connected to Chromium\nCould not open http:\/\/localhost:1.*\n$/);
   });
 
-  describe('when the window or the browser goes away halfway', () => {
-    const commands = [
+  describe.each([
+    ['window', 'The window was closed before this was done.'],
+    ['browser', 'Chromium was closed, or ended the connection, before this was done.'],
+  ])('when the %s goes away halfway', (what, reason) => {
+    /** Runs it, takes the window or the browser away, and tells how it ended and how long after. */
+    async function lose(...args: string[]): Promise<Run & { readonly ms: number }> {
+      const browser =
+        what === 'window' ? person : await openPersonsBrowser(chromium.executablePath());
+      try {
+        const known = await tabs(browser);
+        const { ended } = begin([...args, '--my-browser'], browser);
+        const id = await ourWindow(browser, known);
+        await untilItWorks();
+        const start = performance.now();
+        await (what === 'window' ? browser.closeTab(id) : browser.quit());
+        const run = await ended;
+        return { ...run, ms: performance.now() - start };
+      } finally {
+        if (browser !== person) await browser.quit();
+      }
+    }
+
+    /** What a command prints when that is the only thing there is to say. */
+    const said = { code: 1, stderr: `✓ Connected to Chromium\n${reason}\n` };
+
+    it.each([
       ['demo', []],
-      ['demo', ['--record', 'tour.json']],
+      ['demo', ['--record', 'tour.mp4']],
       ['compare', []],
-      ['run', []],
-    ] as const;
-    const target = (command: string) => (command === 'run' ? 'flow.ts' : host);
-
-    beforeEach(() => flow("for (;;) await human.scroll('natural');"));
-
-    it.each(commands)('%s %j says that the window was closed', async (command, flags) => {
-      const { ended } = begin([command, target(command), '--my-browser', ...flags]);
-      const id = await ourWindow(person, before);
-      await untilItWorks();
-      await person.closeTab(id);
-      const { code, stderr } = await ended;
-      expect(stderr).toBe('✓ Connected to Chromium\nThe window was closed before this was done.\n');
-      expect(code).toBe(1);
-      expect(await readdir(cwd)).not.toContain('tour.json');
+    ] as const)('%s %j says so', async (command, flags) => {
+      expect(await lose(command, host, ...flags)).toMatchObject(said);
+      expect(await readdir(cwd)).toEqual(['tmp']);
     });
 
     it('also when the page was still loading', async () => {
-      const { ended } = begin(['demo', `${host}/stuck`, '--my-browser']);
-      const id = await ourWindow(person, before);
-      await untilItWorks();
-      await person.closeTab(id);
-      expect((await ended).stderr).toContain('\nThe window was closed before this was done.\n');
+      expect(await lose('demo', `${host}/stuck`)).toMatchObject(said);
     });
 
-    it('replay says it at the step', async () => {
-      const goto = { type: 'goto', params: { url: `http://${host}/stuck` }, tMs: 0, durationMs: 1 };
-      const sizes = { personality: 'careful', speed: 'instant', seed: null, durationMs: 1 };
-      await writeFile(join(cwd, 'flow.json'), JSON.stringify({ ...sizes, events: [goto] }));
-      const { ended } = begin(['replay', 'flow.json', '--my-browser']);
-      const id = await ourWindow(person, before);
-      await untilItWorks();
-      await person.closeTab(id);
-      const { code, stdout } = await ended;
-      expect(stdout).toContain(
-        '  ✗  1  goto\n        The window was closed before this was done.\n\n  FAIL  step 1 of 1',
-      );
-      expect(code).toBe(1);
+    it.each([
+      ['an action', "for (;;) await human.scroll('natural');"],
+      ['waiting for a page', "await page.waitForURL('**/never');"],
+      ['waiting for an event', "await page.waitForEvent('popup');"],
+      ['an action that nobody waits for', "human.click('#missing'); await human.sleep(20_000);"],
+    ])('run says so during %s', async (_, body) => {
+      await flow(body);
+      const run = await lose('run', 'flow.ts');
+      expect(run).toMatchObject({ ...said, stdout: '' });
+      expect(run.ms).toBeLessThan(10_000);
     });
 
-    it.each(commands)('%s %j says that the browser was closed', async (command, flags) => {
-      const quitter = await openPersonsBrowser(chromium.executablePath());
-      try {
-        const { ended } = begin([command, target(command), '--my-browser', ...flags], quitter);
-        await untilItWorks();
-        await quitter.quit();
-        const { code, stderr } = await ended;
-        expect(stderr).toBe(
-          '✓ Connected to Chromium\n' +
-            'Chromium was closed, or ended the connection, before this was done.\n',
-        );
+    describe('replay', () => {
+      const event = (type: string, params: object) => ({ type, params, tMs: 0, durationMs: 1 });
+      const timeline = (...events: object[]) => {
+        const settings = { personality: 'careful', speed: 'human', seed: null, durationMs: 1 };
+        return writeFile(join(cwd, 'flow.json'), JSON.stringify({ ...settings, events }));
+      };
+
+      it('says it at the step', async () => {
+        await timeline(event('goto', { url: `http://${host}/stuck` }));
+        const { code, stdout } = await lose('replay', 'flow.json');
+        expect(stdout).toContain(`  ✗  1  goto\n        ${reason}\n\n  FAIL  step 1 of 1`);
         expect(code).toBe(1);
-      } finally {
-        await quitter.quit();
-      }
+      });
+
+      it.each([[[]], [['--record', 'again.gif']]])(
+        '%j does not wait for a pause to end',
+        async (flags) => {
+          await timeline(
+            event('goto', { url: `http://${host}` }),
+            event('sleep', { ms: 20_000 }),
+            event('scroll', { target: 'natural' }),
+          );
+          const { code, stdout, stderr, ms } = await lose('replay', 'flow.json', ...flags);
+          expect(stdout).toMatch(
+            new RegExp(
+              `\\n  ✓  1  goto\\n  ✗  2  sleep\\n {8}${reason}\\n\\n  FAIL  step 2 of 3 \\(sleep\\) · \\S+\\n$`,
+            ),
+          );
+          expect(stderr).toBe('✓ Connected to Chromium\n');
+          expect(code).toBe(1);
+          expect(ms).toBeLessThan(10_000);
+          expect((await readdir(cwd)).sort()).toEqual(['flow.json', 'tmp']);
+        },
+      );
+    });
+  });
+
+  it('run does not wait for a pause to end when the browser is closed', async () => {
+    const quitter = await openPersonsBrowser(chromium.executablePath());
+    try {
+      await flow("await human.sleep(20_000); console.log('still here');");
+      const { ended } = begin(['run', 'flow.ts', '--my-browser'], quitter);
+      await untilItWorks();
+      const start = performance.now();
+      await quitter.quit();
+      expect(await ended).toEqual({
+        code: 1,
+        stdout: '',
+        stderr:
+          '✓ Connected to Chromium\n' +
+          'Chromium was closed, or ended the connection, before this was done.\n',
+      });
+      expect(performance.now() - start).toBeLessThan(10_000);
+    } finally {
+      await quitter.quit();
+    }
+  });
+
+  it('leaves no temporary folder of Playwright when the browser is closed', async () => {
+    // It deletes the folder then, and tells nobody when that is done. Slowly, here.
+    const slow = join(cwd, 'slow.mjs');
+    await writeFile(
+      slow,
+      `import fs from 'node:fs';
+      const { rm } = fs.promises;
+      fs.promises.rm = (...args) =>
+        new Promise((done) => setTimeout(done, 50)).then(() => rm(...args));`,
+    );
+    const quitter = await openPersonsBrowser(chromium.executablePath());
+    try {
+      const env = { ...quitter.env, NODE_OPTIONS: `--import=${pathToFileURL(slow).href}` };
+      const { ended } = begin(['demo', host, '--my-browser'], { env });
+      await untilItWorks();
+      await quitter.quit();
+      expect((await ended).code).toBe(1);
+    } finally {
+      await quitter.quit();
+    }
+  });
+
+  it('run says after a pause that the window was closed in it', async () => {
+    // A flow may close its page and do something else, so that alone is no reason to stop.
+    await flow("await human.sleep(3000); await human.scroll('natural');");
+    const { ended } = begin(['run', 'flow.ts', '--my-browser']);
+    const id = await ourWindow(person, before);
+    await untilItWorks();
+    await person.closeTab(id);
+    expect(await ended).toEqual({
+      code: 1,
+      stdout: '',
+      stderr: '✓ Connected to Chromium\nThe window was closed before this was done.\n',
     });
   });
 
@@ -363,7 +457,10 @@ describe('humanjs --my-browser', () => {
         const start = performance.now();
         running.child.kill('SIGINT');
         expect((await running.ended).code).toBe(130);
-        expect(performance.now() - start).toBeGreaterThan(1900);
+        const took = performance.now() - start;
+        expect(took).toBeGreaterThan(1900);
+        // Closing it takes ten seconds when nothing puts an end to it.
+        expect(took).toBeLessThan(8000);
       } finally {
         person.recover();
       }

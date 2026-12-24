@@ -11,7 +11,6 @@ import {
   createHuman,
   type Human,
   installMouseHelper,
-  type MyBrowser,
   type Recording,
   resolveFfmpeg,
 } from '@humanjs/playwright';
@@ -20,7 +19,7 @@ import { type CliOptions, DEFAULT_PERSONALITY, DEFAULT_SPEED } from './args';
 import { launchBrowser, SetupError } from './browser';
 import { assertRecordFormat, exportRecording, recordNeedsFrames } from './export';
 import { buildMediaSettings, type MediaSettings } from './media';
-import { inWindow, withMyBrowser } from './my-browser';
+import { type BorrowedBrowser, inWindow, withMyBrowser } from './my-browser';
 
 /** What a command does once the page is there. */
 export type SessionFlow = (human: Human, page: Page) => Promise<void> | void;
@@ -48,7 +47,7 @@ export async function openContext(
  */
 export async function withPage<T>(
   options: CliOptions,
-  mine: MyBrowser | null,
+  mine: BorrowedBrowser | null,
   { cursor }: { readonly cursor: boolean },
   use: (page: Page) => Promise<T>,
 ): Promise<T> {
@@ -72,7 +71,7 @@ export async function withPage<T>(
 /** A page driven by a `Human` with the personality, speed and seed asked for. */
 async function withHuman<T>(
   options: CliOptions,
-  mine: MyBrowser | null,
+  mine: BorrowedBrowser | null,
   use: (human: Human, page: Page) => Promise<T>,
   { filmed = false }: { readonly filmed?: boolean } = {},
 ): Promise<T> {
@@ -96,7 +95,7 @@ async function withHuman<T>(
 /** Runs a flow and records it. The recording is the caller's to dispose of. */
 export function recordSession(
   options: CliOptions,
-  mine: MyBrowser | null,
+  mine: BorrowedBrowser | null,
   recording: { readonly name: string; readonly video: boolean },
   flow: SessionFlow,
 ): Promise<Recording> {
@@ -109,7 +108,8 @@ export function recordSession(
 }
 
 /**
- * Runs a flow, recording it to `--record` if that was given.
+ * Runs a flow, recording it to `--record` if that was given. `flowMayClose` is
+ * for a flow of somebody else, which may close the page and go on without it.
  *
  * Returns how many actions were recorded, or null when nothing was.
  */
@@ -117,16 +117,21 @@ export async function runSession(
   options: CliOptions,
   name: string,
   flow: SessionFlow,
+  { flowMayClose = false }: { readonly flowMayClose?: boolean } = {},
 ): Promise<number | null> {
   if (options.record === undefined) {
-    await withMyBrowser(options, (mine) =>
-      withHuman(options, mine, async (human, page) => flow(human, page)),
+    await withMyBrowser(
+      options,
+      (mine) => withHuman(options, mine, async (human, page) => flow(human, page)),
+      { flowMayClose },
     );
     return null;
   }
   const video = recordNeedsFrames(assertRecordFormat(options.record));
-  const recording = await withMyBrowser(options, (mine) =>
-    recordSession(options, mine, { name, video }, flow),
+  const recording = await withMyBrowser(
+    options,
+    (mine) => recordSession(options, mine, { name, video }, flow),
+    { flowMayClose },
   );
   await exportRecording(recording, options.record);
   return recording.timeline.events.length;

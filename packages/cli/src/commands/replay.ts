@@ -32,7 +32,7 @@ import {
 import { errorPageLine, type SiteAnswers, watchAnswers } from '../error-page';
 import { isLeaving } from '../exit';
 import { assertRecordFormat, exportRecording } from '../export';
-import { explainClosing, withMyBrowser } from '../my-browser';
+import { explainClosing, WindowGoneError, withMyBrowser } from '../my-browser';
 import { withPage } from '../session';
 import { confineUploads, parseTimelineText, printable } from '../timeline';
 
@@ -152,24 +152,33 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
   const steps: ReplayStepResult[] = [];
   const stop = new AbortController();
   let answers: SiteAnswers | undefined;
+  /** The step it is at, until that one is over. */
+  let running: Pick<ReplayStepUpdate, 'index' | 'type'> | undefined;
   /** The step that ended it, until it is known why. */
   let failed: ReplayStepResult | undefined;
+  /** Whether the person's window is gone. The replay does not notice in a pause, and goes on. */
+  let isGone = () => false;
   const onStep = ({ status, ...step }: ReplayStepUpdate): void => {
+    if (stop.signal.aborted || isLeaving() || isGone()) return;
     // Only settled steps are printed. Rendering "running" would need
     // cursor control to overwrite, and ANSI escapes turn CI logs to soup.
     if (status === 'running') {
+      running = step;
       answers?.forget();
       return;
     }
-    if (stop.signal.aborted || isLeaving()) return;
     const problem =
       status === 'pass' ? navigationProblem(step.type, answers?.errorStatus()) : undefined;
     if (problem !== undefined) stop.abort();
     const settled: ReplayStepResult =
       problem === undefined ? { ...step, status } : { ...step, status: 'fail', error: problem };
+    if (status === 'fail') {
+      failed = settled;
+      return;
+    }
+    running = undefined;
     steps.push(settled);
-    if (status === 'fail') failed = settled;
-    else console.log(formatStep(settled, total));
+    console.log(formatStep(settled, total));
   };
   const replayOptions = { personality, speed, seed, secrets, onStep };
 
@@ -193,24 +202,33 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
     ? options.viewport
     : (timeline.viewport ?? options.viewport);
   let startedAt = Date.now();
-  const clip = await withMyBrowser(options, (mine) =>
-    withPage({ ...options, viewport }, mine, { cursor: true }, async (page) => {
-      // Opening the browser is not part of it, and neither is waiting for permission.
-      startedAt = Date.now();
-      answers = watchAnswers(page);
-      const clip = await replay(page);
-      if (failed) {
-        const reason = mine && (await explainClosing(mine, page, failed.error));
-        console.log(formatStep(reason ? { ...failed, error: reason } : failed, total));
-      }
-      return clip;
-    }),
-  );
+  let clip: Recording | null = null;
+  try {
+    clip = await withMyBrowser(options, (mine) =>
+      withPage({ ...options, viewport }, mine, { cursor: true }, async (page) => {
+        // Opening the browser is not part of it, and neither is waiting for permission.
+        startedAt = Date.now();
+        answers = watchAnswers(page);
+        isGone = () => mine !== null && page.isClosed();
+        const recording = await replay(page);
+        const gone = mine && failed && (await explainClosing(mine, page, failed.error));
+        if (gone) throw gone;
+        return recording;
+      }),
+    );
+  } catch (error) {
+    if (!(error instanceof WindowGoneError) || !running) throw error;
+    failed = { ...running, status: 'fail', error: error.message };
+  }
+  if (failed) {
+    steps.push(failed);
+    console.log(formatStep(failed, total));
+  }
   if (clip && options.record) await exportRecording(clip, options.record);
 
   const elapsed = Date.now() - startedAt;
   console.log(`\n  ${formatSummary(steps, total, elapsed)}`);
-  if (options.record) console.log(`  recorded to ${options.record}`);
+  if (clip) console.log(`  recorded to ${options.record}`);
 
   return succeeded(steps);
 }

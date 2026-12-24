@@ -1,11 +1,10 @@
 /**
  * Argument parsing for the `humanjs` command.
  *
- * Hand-rolled rather than pulled from a library: the surface is small, and
- * keeping it dependency-free means the parser is fully unit-testable — which
- * matters more here than anywhere else in the repo, because on a CLI the
- * error messages *are* the interface. Every rejection below names the offending value and lists
- * what was expected instead.
+ * Hand-rolled rather than pulled from a library for command lines: the surface
+ * is small, and on a CLI the error messages *are* the interface. Every
+ * rejection below names the offending value and lists what was expected
+ * instead. Nothing here looks at the machine, so all of it is unit-testable.
  */
 
 import { type MyBrowserName, parseMyBrowserName } from '@humanjs/playwright';

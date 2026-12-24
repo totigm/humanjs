@@ -6,13 +6,40 @@
  * nothing of the person's.
  */
 
+import { setTimeout as sleep } from 'node:timers/promises';
 import { connectToMyBrowser, type MyBrowser, type MyBrowserWindow } from '@humanjs/playwright';
-import type { Page } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import type { CliOptions } from './args';
 import { SetupError } from './browser';
 import { closeBeforeExit, untilExit } from './exit';
 import { applyMedia } from './media';
 import { PageError } from './page-error';
+
+/**
+ * How long the rest of the news may take, in ms, once something failed because
+ * a page is gone. It comes in pieces: that the page is closed, and then that it
+ * was the browser.
+ */
+const SETTLING_MS = 500;
+
+/**
+ * How long Playwright gets to delete its temporary folder, in ms, once the
+ * browser is gone. It takes a few, and there is no way to know when it is done.
+ */
+const CLEANING_MS = 200;
+
+/** The person's browser, for as long as a command works in it. */
+export interface BorrowedBrowser extends Pick<MyBrowser, 'name' | 'browser' | 'openWindow'> {
+  /** Whether the flow may close the page and go on without it. */
+  readonly flowMayClose: boolean;
+  /** Rejects when something fails that nobody waits for. Never resolves. */
+  readonly uncaught: Promise<never>;
+  /** Whether the connection was ended from here, by the command or by its flow. */
+  hasLeft(): boolean;
+}
+
+/** The window, or the whole browser, was closed under what was going on in it. */
+export class WindowGoneError extends PageError {}
 
 /** What the person has to know meanwhile. stdout is for what the command reports. */
 const say = (line: string): void => console.error(line);
@@ -54,11 +81,25 @@ async function connect(browser: CliOptions['myBrowser']): Promise<MyBrowser> {
  */
 export async function withMyBrowser<T>(
   options: CliOptions,
-  use: (mine: MyBrowser | null) => Promise<T>,
+  use: (mine: BorrowedBrowser | null) => Promise<T>,
+  { flowMayClose = false }: { readonly flowMayClose?: boolean } = {},
 ): Promise<T> {
   if (options.myBrowser === undefined) return use(null);
-  const mine = await connect(options.myBrowser);
-  const isClosed = closeBeforeExit(() => mine.disconnect());
+  const { name, browser, openWindow, disconnect } = await connect(options.myBrowser);
+  const [context] = browser.contexts();
+
+  // Playwright's own `close` ends the connection to a browser it did not start,
+  // and our window would stay. A flow that calls it means the window.
+  let hasLeft = false;
+  const endConnection = browser.close.bind(browser);
+  const leave = (): Promise<void> => {
+    hasLeft = true;
+    browser.close = endConnection; // `disconnect` calls it.
+    return disconnect();
+  };
+  browser.close = leave;
+  if (context) context.close = leave;
+  const isClosed = closeBeforeExit(leave);
 
   // An error that nobody catches ends the process as it is, and one `await`
   // missing in a flow is enough for that. Here it ends the flow instead.
@@ -66,9 +107,9 @@ export async function withMyBrowser<T>(
   const uncaught = new Promise<never>((_, reject) => {
     onUncaught = reject;
   });
+  uncaught.catch(() => undefined); // It may come when nobody is listening yet.
   process.on('uncaughtException', onUncaught);
 
-  const [context] = mine.browser.contexts();
   if (options.timeoutMs !== undefined) context?.setDefaultTimeout(options.timeoutMs);
   // For the pages that ours open. They have started by now.
   context?.on('page', (page) => {
@@ -76,65 +117,130 @@ export async function withMyBrowser<T>(
   });
 
   try {
-    const result = await Promise.race([use(mine), uncaught]);
-    await mine.disconnect();
+    const result = await use({
+      name,
+      browser,
+      openWindow,
+      flowMayClose,
+      uncaught,
+      hasLeft: () => hasLeft,
+    });
+    await leave();
     // What nobody waited for fails when its page closes, if not before.
     return await Promise.race([uncaught, result]);
   } finally {
-    await mine.disconnect();
+    const wasTakenAway = !hasLeft && !browser.isConnected();
+    await leave();
+    if (wasTakenAway) await sleep(CLEANING_MS);
     await untilExit();
     process.off('uncaughtException', onUncaught);
     isClosed();
   }
 }
 
-const browserWasClosed = (mine: MyBrowser): string =>
-  `${mine.name} was closed, or ended the connection, before this was done.`;
+/** Waits for an event, for as long as the news may take. */
+const aMoment = (arrange: (done: () => void) => void): Promise<void> =>
+  new Promise((resolve) => {
+    arrange(resolve);
+    setTimeout(resolve, SETTLING_MS);
+  });
+
+/** Whether the browser is gone. Playwright says that a while after what was open in it. */
+async function isGone(browser: Browser): Promise<boolean> {
+  if (browser.isConnected()) await aMoment((done) => browser.once('disconnected', done));
+  return !browser.isConnected();
+}
+
+const browserWasClosed = (name: string): string =>
+  `${name} was closed, or ended the connection, before this was done.`;
 
 /**
- * Why something failed in our window, if it is because the window is gone.
- * Playwright says that a page, a context or a browser was closed, and the
- * person only closed a window.
+ * Says that the window or the browser is gone, if that is why something failed
+ * in our window, and returns null if it is not. Playwright says that a page, a
+ * context or a browser was closed, and the person only closed a window.
  */
 export async function explainClosing(
-  mine: MyBrowser,
+  mine: BorrowedBrowser,
   page: Page,
   error: unknown,
-): Promise<string | null> {
+): Promise<WindowGoneError | null> {
+  if (error instanceof WindowGoneError) return error;
+  if (mine.hasLeft()) return null; // Nobody took it away.
   const message = messageOf(error);
   if (message.includes('net::ERR_ABORTED')) {
     // A page that was loading gives up before it hears that it was closed.
-    if (!page.isClosed()) await page.waitForEvent('close', { timeout: 500 }).catch(() => undefined);
+    if (!page.isClosed()) await aMoment((done) => page.once('close', done));
   } else if (!(error instanceof PageError) && !message.includes('has been closed')) {
     return null; // It failed by itself, whatever became of the window.
   }
-  if (!mine.browser.isConnected()) return browserWasClosed(mine);
-  return page.isClosed() ? 'The window was closed before this was done.' : null;
+  const { browser, name } = mine;
+  if (!page.isClosed() && browser.isConnected()) return null;
+  return new WindowGoneError(
+    (await isGone(browser))
+      ? browserWasClosed(name)
+      : 'The window was closed before this was done.',
+  );
 }
 
-async function openWindow(mine: MyBrowser): Promise<MyBrowserWindow> {
+/**
+ * Notices that the window is gone at once. A pause in a flow does not, and
+ * neither does the flow if nothing comes after it.
+ */
+function watchWindow(mine: BorrowedBrowser, page: Page) {
+  let onGone = () => {};
+  const gone = new Promise<never>((_, reject) => {
+    onGone = () => {
+      if (!mine.hasLeft()) reject(new PageError('The window is gone.'));
+    };
+  });
+  mine.browser.on('disconnected', onGone);
+  if (!mine.flowMayClose) page.on('close', onGone);
+  return {
+    /** Rejects then, for {@link explainClosing} to say which of the two it was. */
+    gone,
+    stop() {
+      mine.browser.off('disconnected', onGone);
+      page.off('close', onGone);
+    },
+  };
+}
+
+async function openWindow({
+  name,
+  browser,
+  openWindow,
+}: BorrowedBrowser): Promise<MyBrowserWindow> {
   try {
-    return await mine.openWindow();
+    return await openWindow();
   } catch (error) {
-    if (!mine.browser.isConnected()) throw new PageError(browserWasClosed(mine));
+    if (await isGone(browser)) throw new WindowGoneError(browserWasClosed(name));
     throw new SetupError(messageOf(error));
   }
 }
 
-/** Runs `use` in a window of its own, set up the way the flags ask, and closes the window. */
+/**
+ * Runs `use` in a window of its own, set up the way the flags ask, and closes
+ * the window. If the window goes away before that, it fails without waiting for
+ * `use`, which may be in the middle of something and is left to itself: the
+ * process is about to end.
+ */
 export async function inWindow<T>(
-  mine: MyBrowser,
+  mine: BorrowedBrowser,
   options: CliOptions,
   use: (page: Page) => Promise<T>,
 ): Promise<T> {
   const { page, close } = await openWindow(mine);
-  try {
+  const { gone, stop } = watchWindow(mine, page);
+  const work = async () => {
     await applyMedia(page, options);
-    return await use(page);
+    return use(page);
+  };
+  try {
+    return await Promise.race([work(), mine.uncaught, gone]);
   } catch (error) {
-    const reason = await explainClosing(mine, page, error);
-    throw reason === null ? error : new PageError(reason);
+    throw (await explainClosing(mine, page, error)) ?? error;
   } finally {
+    stop();
     await close().catch((error) => say(`${messageOf(error)} Close it yourself.`));
   }
 }

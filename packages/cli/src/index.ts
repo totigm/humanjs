@@ -230,9 +230,10 @@ async function main(): Promise<void> {
 
   if (command === 'run') watchForLeftovers(target);
 
-  // Setting exitCode rather than calling process.exit lets stdout flush —
-  // a truncated final line in a CI log is worse than useless.
-  if (!allPassed) process.exitCode = 1;
+  // Once what was printed is out: a truncated final line in a CI log is worse
+  // than useless. Not later, because a replay that lost its window may be in
+  // the middle of a pause, and would keep the process open until it is over.
+  if (!allPassed) process.stdout.write('', () => process.exit(1));
 }
 
 main().catch((error: unknown) => {
