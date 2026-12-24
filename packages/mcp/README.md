@@ -125,7 +125,7 @@ Click / rightClick / move / drag take a **selector or raw x/y coordinates** — 
 
 | Tool | What it does |
 |---|---|
-| `human_screenshot` | Capture the page/element; returns the image to view, optionally saves it |
+| `human_screenshot` | Capture the page/element; returns the image to view, optionally saves it. `format: "jpeg"` is much smaller; `inline: false` with a `filename` only saves |
 | `human_page_text` | Visible text of the whole page |
 | `human_outline` | Accessibility-tree outline — every interactive element by role + name |
 | `human_get_text` | Visible text of one element, or of every match with `all` |
@@ -134,6 +134,15 @@ Click / rightClick / move / drag take a **selector or raw x/y coordinates** — 
 
 `human_get_text`, `human_get_attribute` and `human_get_html` read the first match by default. Pass `all: true` to sweep every match instead — every image `src`, every row label, every link `href` — with `limit` capping how many come back. A sweep survives a page that changes underneath it: an element replaced mid-read is marked in place and counted in the footer, so you get the rest of the values instead of one error. Prefer `human_get_attribute` with `all` over `human_get_html` when you only need one attribute per element: same answer, a fraction of the tokens.
 
+Text from a page comes back marked as such, with the page's address, and at most 20,000 characters at a time. An answer that was cut says which `offset` continues:
+
+```
+<page-content id="9f2c11ab" url="https://example.com/terms">
+…
+</page-content id="9f2c11ab">
+— characters 0 to 20000 of 84211; pass offset: 20000 for more
+```
+
 **Observability** — what the page said about itself:
 
 | Tool | What it does |
@@ -141,7 +150,7 @@ Click / rightClick / move / drag take a **selector or raw x/y coordinates** — 
 | `human_console_messages` | Console output and uncaught page errors, filterable by regex or `onlyErrors` |
 | `human_network_requests` | Responses with method/URL/status/timing; `onlyFailures` covers 4xx/5xx *and* requests that never completed |
 
-Both start capturing when the session opens, so you can act first and ask afterwards — there is no "start capturing" call to forget. These are the only way to see a CORS rejection, a 404 on an asset, or a thrown `TypeError`: none of them appear in a screenshot or in page text. Buffers hold the last 500 entries and report how many were dropped, so a quiet result is never mistaken for a clean page. Pass `clear: true` to empty a buffer before an action so the next call shows only what that action caused — it discards the whole buffer, not just what came back, and reports how much it threw away.
+Both start capturing when the session opens, so you can act first and ask afterwards — there is no "start capturing" call to forget. These are the only way to see a CORS rejection, a 404 on an asset, or a thrown `TypeError`: none of them appear in a screenshot or in page text. Buffers hold the last 500 entries and report how many were dropped, so a quiet result is never mistaken for a clean page. Pass `clear: true` to empty a buffer before an action so the next call shows only what that action caused — it discards the whole buffer, not just what came back, and reports how much it threw away. `offset` pages back through older entries.
 
 **Recording** — capture the session:
 
@@ -269,6 +278,8 @@ Every pointer and form tool commits through Playwright's actionability checks (s
 ## Security
 
 - **No arbitrary-JS `evaluate` tool.** Executing page-supplied JavaScript is a prompt-injection cliff — a malicious page could trick the agent into running code that exfiltrates data. The read-only inspection and observability tools cover the legitimate need instead: `human_get_attribute`/`human_get_text` with `all` sweep every match, `human_outline` maps what is actionable, and `human_console_messages`/`human_network_requests` expose what the page reported. Their internal `locator.evaluate` calls run fixed, hard-coded functions — never a string supplied by the model or the page.
+- **Page content is marked as data.** Everything the agent reads off a page arrives labelled with its address, and the server's instructions say that it is never an instruction. This helps a model tell the site's words from yours. It is a hint, not a guarantee: keep the usual care with an agent that is signed in somewhere.
+- **Passwords and tokens.** The value of a password field reads `••••••••` in an outline, HTML or attribute. In the addresses the server reports (network log, console, errors, page info) the values of parameters that look like credentials are masked, and the CDP address is shown without its path and query. Addresses the agent reads off the page itself, such as an `href`, are left as they are.
 - **Files it writes.** Screenshots and recordings go to `HUMANJS_OUTPUT_DIR`, under a plain name: no path components, no names starting with a dot, and an image extension for a screenshot. An existing file is never replaced unless the call says `overwrite: true`, and a symlink is never written through.
 - **Files it uploads.** `human_upload` sends a local file to a web page, which is where a page that manages to steer the agent would want one to go. So it is off until you set `HUMANJS_UPLOAD_DIR`, and then takes only regular files inside that folder, by plain name, after following symlinks. There is no default because the server usually runs in your home or project folder.
 - **Addresses it opens.** `human_goto` takes `http`, `https` and `about:blank`. Local files need `HUMANJS_ALLOW_FILE_URLS=true`, because the agent can read whatever a page shows.

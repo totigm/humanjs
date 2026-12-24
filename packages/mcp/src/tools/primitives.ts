@@ -10,11 +10,13 @@
  * that the AI can see in a screenshot.
  */
 
+import type { KeyOrChord } from '@humanjs/playwright';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
 import { assertNavigable } from '../navigation';
 import { resolveUploadPath } from '../output';
+import { shownUrl } from '../redact';
 import { sessionTools } from './define';
 import { resolveTarget, targetFields } from './targets';
 
@@ -34,7 +36,7 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
     async ({ human }, { url }) => {
       assertNavigable(url, env.allowFileUrls);
       await human.goto(url);
-      return `navigated to ${url}`;
+      return `navigated to ${shownUrl(url)}`;
     },
   );
 
@@ -261,7 +263,9 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
     },
     async ({ human }, { selector, values }) => {
       const selected = await human.selectOption(selector, values);
-      return `selected ${selected.join(', ')} in ${selector}`;
+      // The values are the page's: quoted, they stay on this line.
+      const quoted = selected.map((value) => JSON.stringify(value.slice(0, 100)));
+      return `selected ${quoted.join(', ')} in ${selector}`;
     },
   );
 
@@ -301,7 +305,7 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       // IDE autocomplete; any string still typechecks through its escape
       // hatch, and the library validates modifiers at runtime. MCP input is
       // a plain string, so the cast just selects that escape-hatch arm.
-      await human.press(key as Parameters<typeof human.press>[0]);
+      await human.press(key as KeyOrChord);
       return `pressed ${key}`;
     },
   );
@@ -363,7 +367,7 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       }
       const readTarget = text !== undefined ? { text } : (selector as string);
       const result = await human.read(readTarget, { kind });
-      return `read ${result.words} words (${result.kind}) over ${result.durationMs}ms`;
+      return `read ${result.words} words (${result.kind}) over ${Math.round(result.durationMs)}ms`;
     },
   );
 }

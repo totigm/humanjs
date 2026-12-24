@@ -29,6 +29,7 @@ import {
   exportRecording,
   needsVideo,
 } from './recording-export';
+import { shownUrl } from './redact';
 import { type HumanSettings, Session, type StoppedRecording } from './session';
 
 export const DEFAULT_SESSION_ID = 'default';
@@ -186,7 +187,7 @@ export class SessionManager {
     const viewport = previous.page.viewportSize() ?? undefined;
     const session = await this.#open(slot, previous.settings, viewport);
     notes.unshift(
-      `note: the browser session was restarted because ${ended}. It is now at ${session.page.url()} and nothing from the page before is left, so navigate again.`,
+      `note: the browser session was restarted because ${ended}. It is now at ${shownUrl(session.page.url())} and nothing from the page before is left, so navigate again.`,
     );
     return session;
   }

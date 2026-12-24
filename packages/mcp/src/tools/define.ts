@@ -6,13 +6,15 @@
  * order, and passing on what the session noticed along the way.
  */
 
+import { stripVTControlCharacters } from 'node:util';
 import type { McpServer, ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
+import { redactUrls } from '../redact';
 import type { Session } from '../session';
 import type { Outcome, SessionManager } from '../session-manager';
 
-/** What a tool answers: a line of text, or content blocks. */
+/** What a tool answers: text, or content blocks. */
 export type Reply = string | CallToolResult['content'];
 
 export interface ToolConfig<Shape extends z.ZodRawShape> {
@@ -49,10 +51,14 @@ export function serverTool<Shape extends z.ZodRawShape>(
   handler: (args: Args<Shape>) => Promise<Reply | Outcome<Reply>>,
 ): void {
   const callback = async (args: Args<Shape>): Promise<CallToolResult> => {
-    const reply = await handler(args);
-    return typeof reply === 'object' && 'notes' in reply
-      ? toResult(reply.value, reply.notes)
-      : toResult(reply);
+    try {
+      const reply = await handler(args);
+      return typeof reply === 'object' && 'notes' in reply
+        ? toResult(reply.value, reply.notes)
+        : toResult(reply);
+    } catch (error) {
+      throw presentable(error);
+    }
   };
   // The SDK derives the callback's type from the shape through conditional
   // types that TypeScript cannot resolve while `Shape` is still generic.
@@ -84,4 +90,17 @@ function toResult(reply: Reply, notes: readonly string[] = []): CallToolResult {
   }
   if (notes.length === 0) return { content: reply };
   return { content: [...reply, { type: 'text', text: notes.join('\n') }] };
+}
+
+const ERROR_LIMIT = 4000;
+
+/**
+ * An error as the agent should read it. Playwright writes its errors for a
+ * terminal, with color codes, and quotes the addresses it was working with.
+ */
+function presentable(error: unknown): Error {
+  const message = error instanceof Error ? error.message : String(error);
+  const text = redactUrls(stripVTControlCharacters(message)).trimEnd();
+  if (text.length <= ERROR_LIMIT) return new Error(text);
+  return new Error(`${text.slice(0, ERROR_LIMIT)}… (${text.length - ERROR_LIMIT} more characters)`);
 }

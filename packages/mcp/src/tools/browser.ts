@@ -15,6 +15,7 @@ import { z } from 'zod';
 import type { ToolContext } from '../context';
 import type { BrowserConfig } from '../env';
 import { describeExport } from '../recording-export';
+import { hostOf } from '../redact';
 import type { SessionManager } from '../session-manager';
 import { serverTool } from './define';
 
@@ -112,7 +113,7 @@ function describeBrowser(config: BrowserConfig): string[] {
   switch (config.mode) {
     case 'cdp':
       return [
-        `Mode: attached to your running browser over CDP (${config.cdpUrl}).`,
+        `Mode: attached to your running browser over CDP (${hostOf(config.cdpUrl)}).`,
         "Uses that browser's existing logins, tabs, and extensions.",
       ];
     case 'persistent':
