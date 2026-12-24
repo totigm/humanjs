@@ -27,6 +27,12 @@ export interface ReadingContext {
   readonly getMousePosition: () => Point;
   /** Updates the tracked cursor position after a scan completes. */
   readonly setMousePosition: (point: Point) => void;
+  /**
+   * `true` when the session's pointer is a finger. There is no cursor to
+   * trace the lines with, so the read is a dwell and nothing moves — as if
+   * `withMotion: false` had been passed.
+   */
+  readonly touch?: boolean;
 }
 
 /**
@@ -144,7 +150,7 @@ export async function executeRead(
     speedFactor: speedModeFactor(ctx.speed),
   });
 
-  const withMotion = options.withMotion ?? true;
+  const withMotion = !ctx.touch && (options.withMotion ?? true);
   if (withMotion && locator && durationMs > 0) {
     // Walk a humanized scan path across the rendered text over the dwell
     // duration. `walkMouseAlongPath` paces the steps so motion ends exactly

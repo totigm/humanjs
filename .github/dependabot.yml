@@ -5,6 +5,15 @@ updates:
     schedule:
       interval: weekly
     open-pull-requests-limit: 10
+    # A version waits a week before it is proposed here, and a major a month:
+    # long enough for a bad or a hijacked release to be noticed and pulled.
+    # Security updates do not wait.
+    cooldown:
+      default-days: 7
+      semver-major-days: 30
+    # Everything routine arrives as one of these groups. What is left out is a
+    # major version outside the landing: each comes alone, so that one that
+    # needs work does not hold back the rest.
     groups:
       # playwright (prod dep) and @playwright/test (dev dep) MUST bump together:
       # @humanjs/playwright's test fixture bridges both, and a version skew makes
@@ -28,17 +37,67 @@ updates:
           - "react-dom"
           - "@types/react"
           - "@types/react-dom"
+      # The landing. Private and deployed from a preview anyone can look at, so
+      # majors come along too. (framer-motion is also the generator dashboard's.)
+      web:
+        patterns:
+          - "next"
+          - "framer-motion"
+          - "lucide-react"
+          - "@vercel/*"
+          - "tailwindcss"
+          - "@tailwindcss/*"
+          - "postcss"
+      # What the published packages install on somebody else's machine. The two
+      # groups below exclude everything the groups above claim (YAML anchors are
+      # not allowed in this file, hence the repetition).
+      production-dependencies:
+        dependency-type: production
+        exclude-patterns:
+          - "playwright"
+          - "@playwright/*"
+          - "react"
+          - "react-dom"
+          - "@types/react"
+          - "@types/react-dom"
+          - "next"
+          - "framer-motion"
+          - "lucide-react"
+          - "@vercel/*"
+          - "tailwindcss"
+          - "@tailwindcss/*"
+          - "postcss"
+        update-types:
+          - minor
+          - patch
       dev-dependencies:
         dependency-type: development
         exclude-patterns:
           - "playwright"
           - "@playwright/*"
+          - "react"
+          - "react-dom"
           - "@types/react"
           - "@types/react-dom"
+          - "next"
+          - "framer-motion"
+          - "lucide-react"
+          - "@vercel/*"
+          - "tailwindcss"
+          - "@tailwindcss/*"
+          - "postcss"
         update-types:
           - minor
           - patch
+  # The workflows pin actions to commits. Dependabot moves the commit and the
+  # version in the comment next to it.
   - package-ecosystem: github-actions
     directory: "/"
     schedule:
       interval: monthly
+    cooldown:
+      default-days: 7
+    groups:
+      actions:
+        patterns:
+          - "*"
