@@ -180,6 +180,30 @@ describe('humanjs', () => {
     expect(failed.stdout).toMatch(/FAIL {2}step \d+ of \d+ \(hover\)/);
   });
 
+  describe('run flow.ts, with no project set up', () => {
+    // Without `"type": "module"` in reach, Node takes a `.ts` for CommonJS and
+    // loads it another way. That is the normal case in a folder made to try
+    // this in, and in most projects that have a package.json.
+    it.each([
+      ['no package.json', null],
+      ['a package.json that says nothing about modules', '{ "name": "mine" }'],
+      ['an ESM package', '{ "type": "module" }'],
+    ])('works next to %s', async (_, manifest) => {
+      if (manifest !== null) await writeFile(join(cwd, 'package.json'), manifest);
+      await writeFile(join(cwd, 'greeting.ts'), "export const greeting: string = 'flow ran';");
+      await writeFile(
+        join(cwd, 'flow.ts'),
+        `import { greeting } from './greeting';
+        export default async (human: { goto(url: string): Promise<void> }) => {
+          await human.goto('http://${host}');
+          console.log(greeting);
+        };`,
+      );
+      const { stdout } = await expectExit(0, 'run', 'flow.ts');
+      expect(stdout.trim()).toBe('flow ran');
+    });
+  });
+
   it('says what it did when there is nothing recorded to show for it', async () => {
     const { stdout } = await expectExit(0, 'demo', `http://${host}`, '--speed', 'instant');
     expect(stdout).toMatch(/^toured http:\/\/localhost:\d+ at 1280×800 in [\d.]+s$/m);

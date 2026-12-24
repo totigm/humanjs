@@ -100,7 +100,7 @@ OPTIONS
   --color-scheme <c>    light | dark
   --forced-colors       Render under forced-colors: active
   --out <dir>           Where check writes its screenshots (humanjs-check)
-  --timeout <ms>        Per-action timeout, recording or not. Playwright's default is 30000,
+  --timeout <ms>        Per-action timeout. Playwright's default is 30000,
                         which makes a failing CI step wait half a minute
                         to tell you something it knew immediately
   --headless            Run without a window (default is headed, because
