@@ -478,7 +478,9 @@ await rec.toTimeline('session.json');   // → JSON on disk
 const timeline = rec.timeline;          // → in-memory object
 ```
 
-The shape (`Timeline` with `personality`, `seed`, `speed`, `durationMs`, and an `events` array of `{ type, params, tMs, durationMs }`, plus `inputValue` on captured `type`/`paste` events) is intended for observability pipelines, replay infrastructure, analytics, and debugger UIs. `toTimeline()` doesn't touch the browser context — call it before or after `toVideo()`, multiple times, in any order.
+The shape (`Timeline` with `personality`, `seed`, `speed`, `durationMs`, and an `events` array of `{ type, params, tMs, durationMs }`, plus `inputValue` and `fieldValue` on captured `type`/`paste` events) is intended for observability pipelines, replay infrastructure, analytics, and debugger UIs. `toTimeline()` doesn't touch the browser context — call it before or after `toVideo()`, multiple times, in any order.
+
+It holds what a replay needs to do the same again: the options you passed to `scroll` and `read`, the seed as you gave it (`42` and `'42'` are different sessions), and, when the personality is a blend, an extension or your own, all of its settings in `personalityProfile`.
 
 #### Getting ffmpeg
 
@@ -498,9 +500,11 @@ await rec.toHumanJS('flow.ts', { flow: true }); // a flow for `npx @humanjs/cli 
 await rec.toPlaywright('session.spec.ts'); // @playwright/test spec (humanized)
 ```
 
-`toHumanJS()` emits a standalone script (`createHuman` + `human.*`); `toPlaywright()` emits a `@playwright/test` spec that drives the page through HumanJS, so the generated test runs humanized too. String selectors round-trip verbatim. Both work on timeline-only recordings and are unaffected by `dispose()`.
+`toHumanJS()` emits a standalone script (`createHuman` + `human.*`); `toPlaywright()` emits a `@playwright/test` spec that drives the page through HumanJS, so the generated test runs humanized too. String selectors round-trip verbatim, and a `Locator` is written as the selector behind it (`internal:role=button[name="Save"i]`), which `page.locator()` takes. Both work on timeline-only recordings and are unaffected by `dispose()`.
 
-`toPlaywright()` also derives the assertions it safely can from the recording — a `read` implies its target was visible (`toBeVisible`), a captured input implies its value (`toHaveValue`) — and leaves a `TODO` for outcome assertions (URL changed, text appeared) that can't be inferred from actions alone. It never fabricates assertions that might fail on a correct run.
+`toPlaywright()` also derives the assertions it safely can from the recording — a `read` implies its target was visible (`toBeVisible`), and text entered into an empty field implies what the field held afterwards (`toHaveValue`), which may not be what was typed if the page reformats it — and leaves a `TODO` for outcome assertions (URL changed, text appeared) that can't be inferred from actions alone. It never fabricates assertions that might fail on a correct run.
+
+A step that failed while you were recording, and that your script caught, is left out of the exported code as a comment: an optional cookie banner that wasn't there is not part of the flow.
 
 Generated tests are built to *be tests*: they run `speed: process.env.CI ? 'instant' : '<recorded>'` (instant in CI, recorded feel locally) and drop recorded `sleep()` pauses (timing fidelity belongs in a demo, not a test — pass `toPlaywright(path, { keepSleeps: true })` to keep them). The test title comes from the recording's name (`human.record({ name })`) and is overridable with `{ title }`.
 
@@ -515,16 +519,44 @@ import { chromium, replayTimeline } from '@humanjs/playwright';
 
 const page = await (await chromium.launch({ headless: false })).newPage();
 const result = await replayTimeline(page, recording.timeline, {
-  personality: 'careful',
+  speed: 'human',
   onStep: ({ index, type, status }) => console.log(`${index} ${type}: ${status}`),
 });
 
 result.status; // 'pass' | 'fail'
 result.failedIndex; // index of the failing step, when failed
-result.steps; // per-step { index, type, status, error? }
+result.skipped; // how many steps there was nothing to replay for
+result.steps; // per-step { index, type, status, error?, reason? }
 ```
 
-`assert` events are evaluated with plain Playwright APIs — there's no `@playwright/test` dependency — so they approximate `expect` (`toBeVisible` via `waitFor`, `toHaveText` via normalized text equality, `toHaveURL` via `page.url()`) without its auto-retry on text/url. Pass an `AbortSignal` via `{ signal }` to cancel a run; it rejects with an `AbortError`. The cursor is on and `speed` is `'human'` by default so the replay is watchable. You own `page`'s lifecycle — `replayTimeline` doesn't close it. This is the engine behind the `@humanjs/generator` dashboard's **Run** button.
+It moves the way the recording did: `personality`, `speed` and `seed` come from the timeline unless you pass them, and only then from the defaults (`'careful'`, `'human'`, no seed). `recordReplay` below does the same, and the timeline of the clip it returns says what it ran with.
+
+**A step nobody performed is `'skipped'`, never `'pass'`**, with a `reason`: an input whose text was masked, a read recorded only as a word count, a step that had failed while recording, or an action type this version doesn't know. The run goes on, and `status` can still be `'pass'`, so look at `skipped` too if a replay is your check.
+
+**Secrets.** To replay a masked input, name an environment variable in the step's params — `"params": { "target": "#password", "secret": "APP_PASSWORD" }`. The replay types its value, and exported code reads it through a `fromEnv('APP_PASSWORD')` helper. When the variable isn't set, that step fails and says which one it is.
+
+A replay reads only the variables you name, and does not start when the timeline asks for another:
+
+```ts
+await replayTimeline(page, timeline, { secrets: ['APP_PASSWORD'] });
+```
+
+The timeline decides which page the text is typed into, so allow a variable for one whose steps you know. `timelineSecrets(timeline)` lists the ones it asks for.
+
+**The page is yours**, and so is its size. `timeline.viewport` is the one the recording had, when it had one of its own: `browser.newPage({ viewport: timeline.viewport })`. Exported code does that by itself.
+
+**Timelines from a file** go through `parseTimeline`, which checks them and says what is wrong and in which event, before a browser is involved:
+
+```ts
+import { readFile } from 'node:fs/promises';
+import { parseTimeline } from '@humanjs/playwright';
+
+const timeline = parseTimeline(JSON.parse(await readFile('session.json', 'utf8')));
+```
+
+It accepts what `toTimeline()` writes, now or in an earlier version, or a bare array of `{ type, params }` events you wrote yourself. It rejects unknown action types, missing or mistyped params, and files from a newer version of the format. A timeline drives a browser, with your session in it and with the paths in its `upload` steps, so read one from someone else before you replay it.
+
+`assert` events are evaluated with plain Playwright APIs — there's no `@playwright/test` dependency — so they approximate `expect` (`toBeVisible` via `waitFor`, `toHaveText` via normalized text equality, `toHaveURL` via `page.url()`) without its auto-retry on text/url. Pass an `AbortSignal` via `{ signal }` to cancel a run; it rejects with an `AbortError`. The cursor is on by default so the replay is watchable. You own `page`'s lifecycle — `replayTimeline` doesn't close it. This is the engine behind the `@humanjs/generator` dashboard's **Run** button.
 
 ### Recording a replay to video / GIF
 
@@ -542,15 +574,15 @@ await clip.dispose();
 
 The humanized cursor is visible (the point is to show the motion). It returns the `Recording` even if the replay fails partway — the video stops there; verify with `replayTimeline` first for a clean take. It composes `replayTimeline`, the frame poller, and the same [ffmpeg](#getting-ffmpeg) assembly. This is the engine behind the generator's **Export .mp4 / .gif** buttons.
 
-By default the actual typed/pasted text is captured into the timeline (and the exported code). Values typed into `input[type="password"]` are always masked; set `captureInputs: false` to record none — exports then emit empty-string placeholders:
+By default the actual typed/pasted text is captured into the timeline (and the exported code). Values typed into a password field are always masked, also while a "show password" toggle has it as plain text (through `autocomplete`), and so are fields the page declares as a one-time code or a card number, and any value whose field could not be inspected. A text that goes on into the next field, after a tab for instance, is masked whole if one of the fields is one of those. Set `captureInputs: false` to record none — exports then emit empty-string placeholders:
 
 ```ts
 await human.record({ captureInputs: false }, fn);
 ```
 
-> Captured input values land in the timeline JSON and any exported code — treat those artifacts with the same care as the values themselves.
+> Captured input values land in the timeline JSON and any exported code — treat those artifacts with the same care as the values themselves. So do the URLs you pass to `goto`, whole: a user and password in one (`https://user:password@…`) or a token in its query are written down with it. Set `httpCredentials` on the browser context instead.
 
-Two limits, by design: a target passed as a `Locator` or a raw `point(x, y)` doesn't round-trip to a clean selector (points are emitted verbatim with a flag comment — locator/point → selector synthesis is a planned follow-up), and reads driven by word-count or raw text emit a note instead of code.
+Four limits, by design: a raw `point(x, y)` has no selector, so it is emitted verbatim with a flag comment; reads driven by word-count or raw text emit a note instead of code; a `Locator` made from an iframe's `Frame` object (`frame.getByRole(…)`) has no selector that works from the page, so its step is marked `unresolved`, fails when replayed and is exported as a comment. `page.frameLocator(…)` has one, and works. An upload made in memory (`{ name, mimeType, buffer }`) is marked the same way, because the timeline has its name and not its contents.
 
 **Quality presets** trade off file size, encoding time, and visual fidelity. The one a recording is made with (`'high'` unless you say otherwise) is also the one it is encoded with; pass `quality` to `toVideo()` to encode differently:
 

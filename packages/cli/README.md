@@ -119,7 +119,21 @@ replaying flow.json — 6 steps (careful, human)
 
 **It exits 1 on the first failed step**, which is the whole point — it drops into a CI job with no test framework and no code. A clean run exits 0. A step that opens a page fails when the site answers with an error page (404, 500): the page is there, and it is not the one that was recorded.
 
-The personality, speed and seed the timeline was recorded with are reused unless you override them. A run captured as `distracted` replays differently under `careful`, so reproducing the original conditions is the only sane default for a regression check.
+**A step it did not perform is not a pass.** A masked password, a read recorded as a word count, or a step that had already failed while recording has nothing to replay. It is printed as skipped, with the reason, and counted apart; a run where nothing at all was performed fails:
+
+```
+  –  4  type  skipped: the text was not recorded (a password, or captureInputs was off)
+
+  PASS  11 of 12 steps, 1 skipped · 9.4s
+```
+
+To replay a masked input, add `"secret": "APP_PASSWORD"` to that step's `params`, set the variable, and allow it with `--secret APP_PASSWORD`. A timeline reads only the variables you name: one that asks for another stops before the browser opens. The step fails if the variable is not set.
+
+**Uploads need `--upload-dir <dir>`.** A recording keeps the path your script used, and a timeline should not get to pick files from whatever machine replays it. Each file is looked up by its name in that folder, and only there. Without the flag, a timeline with uploads stops before the browser opens.
+
+A file that is not a timeline, was written by a newer version, or has a misspelled action or a missing param is rejected before the browser opens too (exit code 2). Even so, a timeline drives a browser on your machine: read one from someone else before you run it.
+
+The personality, speed, seed and page size the timeline was recorded with are reused unless you override them. A run captured as `distracted` replays differently under `careful`, so reproducing the original conditions is the only sane default for a regression check.
 
 `--record` works here too, so a replay can produce the video: `replay flow.json --record regression.mp4`.
 
@@ -156,21 +170,22 @@ The scripts that `recording.toHumanJS()` writes in the library are programs that
 
 A command refuses a flag it does nothing with, rather than ignoring it. `demo`, `run` and `replay` take all of these but `--out`; `compare` takes the same without `--speed`; `check` takes `--viewport`, `--timeout`, `--out`, `--headed` and `--headless`.
 
-| Option | Purpose |
-|---|---|
-| `--record <file>` | Also record the session. The extension picks the format: `.mp4` `.webm` `.gif` `.json` (timeline) `.ts` (HumanJS flow, for `run`) `.spec.ts` (Playwright test) |
-| `--personality <name>` | `careful` · `fast` · `distracted` · `precise` (default `careful`) |
-| `--speed <pace>` | `human` · `fast` · `instant` (default `human`) |
-| `--seed <string>` | Deterministic run — same seed, same trajectory, every time |
-| `--viewport <WxH>` | Browser size (default `1280x800`; `1440×900` works too). Accepts a comma-separated list to sweep sizes — see below |
-| `--reduced-motion` | Render under `prefers-reduced-motion: reduce` — pair with `--record`, since a still cannot show motion |
-| `--color-scheme <c>` | `light` or `dark` |
-| `--forced-colors` | Render under `forced-colors: active` (Windows High Contrast) |
-| `--out <dir>` | Where `check` writes its screenshots (default `humanjs-check`) |
-| `--timeout <ms>` | Per-action timeout. Playwright's default is 30000, which makes a failing CI step wait half a minute to report something it knew immediately |
-| `--headed`, `--headless` | With a window, or without one. The default is headed, because the point of `demo` is watching it |
-| `-h`, `--help` | Usage |
-| `-v`, `--version` | Version |
+| Option                   | Purpose                                                                                                                                                        |
+| ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--record <file>`        | Also record the session. The extension picks the format: `.mp4` `.webm` `.gif` `.json` (timeline) `.ts` (HumanJS flow, for `run`) `.spec.ts` (Playwright test) |
+| `--personality <name>`   | `careful` · `fast` · `distracted` · `precise` (default `careful`)                                                                                              |
+| `--speed <pace>`         | `human` · `fast` · `instant` (default `human`)                                                                                                                 |
+| `--seed <string>`        | Deterministic run — same seed, same trajectory, every time                                                                                                     |
+| `--viewport <WxH>`       | Browser size (default `1280x800`; `1440×900` works too). Accepts a comma-separated list to sweep sizes — see below                                             |
+| `--reduced-motion`       | Render under `prefers-reduced-motion: reduce` — pair with `--record`, since a still cannot show motion                                                         |
+| `--color-scheme <c>`     | `light` or `dark`                                                                                                                                              |
+| `--forced-colors`        | Render under `forced-colors: active` (Windows High Contrast)                                                                                                   |
+| `--out <dir>`            | Where `check` writes its screenshots (default `humanjs-check`)                                                                                                 |
+| `--upload-dir <dir>`     | The only folder `replay` attaches files from. Required when the timeline has uploads                                                                           |
+| `--timeout <ms>`         | Per-action timeout. Playwright's default is 30000, which makes a failing CI step wait half a minute to report something it knew immediately                    |
+| `--headed`, `--headless` | With a window, or without one. The default is headed, because the point of `demo` is watching it                                                               |
+| `-h`, `--help`           | Usage                                                                                                                                                          |
+| `-v`, `--version`        | Version                                                                                                                                                        |
 
 ## Testing the reduced-motion path
 
@@ -230,12 +245,12 @@ That writes a `@playwright/test` spec with assertions derived from the run. Type
 
 ## Exit codes
 
-| Code | Meaning |
-|---|---|
-| `0` | It ran. For `replay`, every step passed |
-| `1` | It ran and failed: a step of a `replay`, an action in a `run`, a page that did not load, a `check` or a `replay` that got an error page, a machine that needs something installed |
-| `2` | The command was typed wrong, and nothing was run |
-| `130`, `143` | It was interrupted, by Ctrl-C or by `kill`. Nothing is left behind |
+| Code         | Meaning                                                                                                                                                                           |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `0`          | It ran. For `replay`, every step passed                                                                                                                                           |
+| `1`          | It ran and failed: a step of a `replay`, an action in a `run`, a page that did not load, a `check` or a `replay` that got an error page, a machine that needs something installed |
+| `2`          | The command was typed wrong, and nothing was run                                                                                                                                  |
+| `130`, `143` | It was interrupted, by Ctrl-C or by `kill`. Nothing is left behind                                                                                                                |
 
 ## Honest limits
 
