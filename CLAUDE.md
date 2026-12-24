@@ -76,6 +76,7 @@ const human = await createHuman(page, {
   personality: 'careful',  // careful | fast | distracted | precise | custom
   seed: 'optional-seed',   // deterministic when set
   speed: 'human',          // human | fast | instant
+  pointer: 'auto',         // auto | mouse | touch — a finger on hasTouch contexts
   plugins: [],             // optional plugins — e.g. targetShiftReporter(console.warn)
 });
 
