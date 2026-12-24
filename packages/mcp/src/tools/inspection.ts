@@ -16,6 +16,7 @@
  */
 
 import { writeFile } from 'node:fs/promises';
+import { _SECRET_FIELDS } from '@humanjs/playwright';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
@@ -218,8 +219,9 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       },
     },
     async ({ page }, { selector, attribute, all, limit, offset }) => {
+      const reading = { name: attribute, secretFields: _SECRET_FIELDS };
       if (!all) {
-        const value = await page.locator(selector).first().evaluate(readAttribute, attribute);
+        const value = await page.locator(selector).first().evaluate(readAttribute, reading);
         return value === null
           ? `${selector} has no attribute "${attribute}"`
           : pageContent(page.url(), `${attribute}="${value}"`, offset);
@@ -227,7 +229,7 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       const elements = await page.locator(selector).all();
       const shown = elements.slice(0, limit ?? TEXT_SWEEP_LIMIT);
       const readings = await sweepRead(shown, (element) =>
-        element.evaluate(readAttribute, attribute, { timeout: SWEEP_READ_TIMEOUT_MS }),
+        element.evaluate(readAttribute, reading, { timeout: SWEEP_READ_TIMEOUT_MS }),
       );
       // A missing attribute is reported per element rather than dropped:
       // "which of these has no href" is usually the interesting answer —
@@ -253,7 +255,7 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
     },
     async ({ page }, { selector, all, limit, offset }) => {
       if (!all) {
-        const html = await page.locator(selector).first().evaluate(readHtml);
+        const html = await page.locator(selector).first().evaluate(readHtml, _SECRET_FIELDS);
         return pageContent(page.url(), html, offset);
       }
       // Capped tighter than the other sweeps: a handful of outerHTML dumps
@@ -261,7 +263,7 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       const elements = await page.locator(selector).all();
       const shown = elements.slice(0, limit ?? HTML_SWEEP_LIMIT);
       const readings = await sweepRead(shown, (element) =>
-        element.evaluate(readHtml, undefined, { timeout: SWEEP_READ_TIMEOUT_MS }),
+        element.evaluate(readHtml, _SECRET_FIELDS, { timeout: SWEEP_READ_TIMEOUT_MS }),
       );
       const body = sweepBody(readings, (value) => value, '\n\n');
       return sweepAnswer(page.url(), body, readings, elements.length, selector, offset);

@@ -62,10 +62,14 @@ export function redactUrl(url: string): string {
     url
       .replace(/^([a-z][a-z0-9+.-]*:\/\/)[^/?#]*@/i, `$1${MASK}@`)
       // `#` as well: some sign-in flows put the token in the fragment.
-      .replace(/([?&#])([^=&#?]+)=([^&#]+)/g, (whole, separator, name) =>
-        looksSecret(name) ? `${separator}${name}=${MASK}` : whole,
-      )
+      .replace(/([?&#])([^=&#?]+)=([^&#]+)/g, maskSecret)
+      // Some servers keep the session in the path: `/cart;jsessionid=…`.
+      .replace(/(;)([^=;/?&#]+)=([^;/?&#]+)/g, maskSecret)
   );
+}
+
+function maskSecret(whole: string, separator: string, name: string): string {
+  return looksSecret(name) ? `${separator}${name}=${MASK}` : whole;
 }
 
 const SHOWN_URL_LIMIT = 500;
@@ -85,6 +89,16 @@ const URL_IN_TEXT = /\b(?:https?|wss?):\/\/[^\s"'<>`]+/gi;
 /** {@link redactUrl} for every URL inside a text. */
 export function redactUrls(text: string): string {
   return text.replace(URL_IN_TEXT, redactUrl);
+}
+
+/**
+ * Masks what is in the fields that Playwright quotes in its errors, as in
+ * `<input id="pw" value="…"/>`. The quote does not escape what it holds and
+ * may be cut short, so neither the kind of field nor the end of its value
+ * can be told for certain: the rest of the tag goes, for every input.
+ */
+export function redactInputs(text: string): string {
+  return text.replace(/(<input\b.*?\svalue=").*\/>/gi, `$1${MASK}"…/>`);
 }
 
 /**

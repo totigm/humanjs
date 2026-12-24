@@ -24,6 +24,17 @@ beforeAll(async () => {
         // As a framework does: the attribute follows what is typed.
         pw.addEventListener('input', () => pw.setAttribute('value', pw.value))
       </script></form>`,
+    '/pay': `<form>
+        <input id="shown" autocomplete="section-a current-password" value="secret-shown">
+        <input id="code" autocomplete="one-time-code" value="secret-code">
+        <input id="card" autocomplete="CC-Number" value="secret-card">
+        <input id="cvc" autocomplete="cc-csc" value="secret-cvc">
+        <textarea autocomplete="new-password">secret-area</textarea>
+        <input id="name" autocomplete="cc-name" value="Ada">
+        <button disabled>Pay</button>
+        <template><input type="password" value="secret-template">
+          <template><input type="password" value="secret-nested"></template></template>
+      </form>`,
     '/chatty': `<script>
       console.log('x'.repeat(5000));
       console.error('callback failed: https://ada:pw@api.test/cb?code=s3cret&state=ok');
@@ -100,6 +111,41 @@ describe('credentials', () => {
     expect(answers.at(-1)?.text).toContain('[0] ada');
   });
 
+  it('stay there as well when the page says what else is secret', async () => {
+    const { call } = await open('/pay');
+    const outline = (await call('human_outline')).text;
+    const html = (await call('human_get_html', { selector: 'form' })).text;
+    const values = (
+      await call('human_get_attribute', { selector: 'input', attribute: 'value', all: true })
+    ).text;
+    const template = (await call('human_get_html', { selector: 'template' })).text;
+    for (const text of [outline, html, values]) {
+      expect(text).toContain('Ada');
+      expect(text.match(/••••••••/g)?.length).toBeGreaterThanOrEqual(4);
+    }
+    for (const text of [outline, html, values, template]) expect(text).not.toContain('secret-');
+  });
+
+  it('are left out of errors that quote the field', async () => {
+    const { call, sessions } = await open('/pay', { actionTimeoutMs: 500 });
+    const failed = [
+      await call('human_click', { selector: 'input' }),
+      await call('human_type', { selector: 'input', value: 'x' }),
+      await call('human_check', { selector: '#card' }),
+      await call('human_outline', { selector: 'input' }),
+      await call('human_screenshot', { selector: 'input' }),
+    ];
+    await sessions.run(undefined, ({ page }) =>
+      page.locator('#code').evaluate((field) => field.setAttribute('disabled', '')),
+    );
+    failed.push(await call('human_click', { selector: '#code' }));
+    for (const { text, isError } of failed) {
+      expect(isError).toBe(true);
+      expect(text).toContain('value="***"');
+      expect(text).not.toContain('secret-');
+    }
+  });
+
   it('are masked in the addresses the server reports', async () => {
     const { call } = await open('/chatty');
     await call('human_waitForLoadState', { state: 'networkidle' });
@@ -149,7 +195,7 @@ describe('a new tab', () => {
   it.each([['#tab'], ['#opens']])('opened by %s is reported on the click', async (selector) => {
     const { call } = await open('/');
     const { text } = await call('human_click', { selector });
-    expect(text).toMatch(/^clicked \S+\nnote: the page opened a new tab at http\S+\/two/);
+    expect(text).toMatch(/^clicked \S+\nnote: the page opened a new tab at "http\S+\/two\S*"\. /);
     expect(text).not.toContain('s3cret');
     // Once, and the session is still where it was.
     expect((await call('human_page_info')).text).toMatch(/title: Home\n<\/page-content id="\w+">$/);
@@ -162,7 +208,7 @@ describe('a new tab', () => {
     expect((await call('human_click', { selector: '#later' })).text).toBe('clicked #later');
     await opened;
     expect((await call('human_hover', { selector: '#later' })).text).toMatch(
-      /^hovered #later\nnote: the page opened a new tab at http\S+\/two\. /,
+      /^hovered #later\nnote: the page opened a new tab at "http\S+\/two"\. /,
     );
   });
 });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hostOf, hostsIn, redactUrl, redactUrls, shownUrl } from './redact';
+import { hostOf, hostsIn, redactInputs, redactUrl, redactUrls, shownUrl } from './redact';
 
 describe('redactUrl', () => {
   it.each([
@@ -20,6 +20,11 @@ describe('redactUrl', () => {
       'wss://b.test/?accessToken=***&apiKey=***&apikey=***',
     ],
     ['/relative?client_secret=abc', '/relative?client_secret=***'],
+    [
+      'https://a.test/cart;jsessionid=abc.node1/items;v=2?page=2',
+      'https://a.test/cart;jsessionid=***/items;v=2?page=2',
+    ],
+    ['https://a.test/x?token=abc;def&page=2', 'https://a.test/x?token=***&page=2'],
   ])('masks the credentials in %s', (url, expected) => {
     expect(redactUrl(url)).toBe(expected);
   });
@@ -48,6 +53,28 @@ describe('redactUrls', () => {
       'GET "https://a.test/x?token=***" failed (see https://a.test/docs)',
     );
   });
+});
+
+describe('redactInputs', () => {
+  it.each([
+    ['<input id="pw" value="abc"/> is not visible', '<input id="pw" value="***"…/> is not visible'],
+    // Nothing in the quote is escaped, and a long one is cut.
+    ['<input value="a" b="c"/>d" class="e"/>', '<input value="***"…/>'],
+    ['<input id="pw" value="abcd…/>', '<input id="pw" value="***"…/>'],
+    [
+      '1) <input id="a" value="b"/> aka x\n2) <input id="c"/> aka y',
+      '1) <input id="a" value="***"…/> aka x\n2) <input id="c"/> aka y',
+    ],
+  ])('masks the value in %j', (text, expected) => {
+    expect(redactInputs(text)).toBe(expected);
+  });
+
+  it.each(['<input id="pw"/> is not visible', '<li value="3">three</li>'])(
+    'leaves %j alone',
+    (text) => {
+      expect(redactInputs(text)).toBe(text);
+    },
+  );
 });
 
 describe('hostOf', () => {

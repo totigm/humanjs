@@ -10,7 +10,7 @@ import { stripVTControlCharacters } from 'node:util';
 import type { McpServer, ToolCallback } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult, ToolAnnotations } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { redactUrls } from '../redact';
+import { redactInputs, redactUrls } from '../redact';
 import type { Session } from '../session';
 import type { Outcome, SessionManager } from '../session-manager';
 
@@ -145,11 +145,12 @@ const ERROR_LIMIT = 4000;
 
 /**
  * An error as the agent should read it. Playwright writes its errors for a
- * terminal, with color codes, and quotes the addresses it was working with.
+ * terminal, with color codes, and quotes the addresses and the elements it
+ * was working with.
  */
 function presentable(error: unknown): Error {
   const message = error instanceof Error ? error.message : String(error);
-  const text = redactUrls(stripVTControlCharacters(message)).trimEnd();
+  const text = redactUrls(redactInputs(stripVTControlCharacters(message))).trimEnd();
   if (text.length <= ERROR_LIMIT) return new Error(text);
   return new Error(`${text.slice(0, ERROR_LIMIT)}… (${text.length - ERROR_LIMIT} more characters)`);
 }

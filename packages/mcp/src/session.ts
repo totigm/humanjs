@@ -251,7 +251,7 @@ const NEW_TAB_GRACE_MS = 150;
 
 /** What an agent should hear when the page opened a tab it cannot see. */
 export function newTabNote(url: string): string {
-  return `note: the page opened a new tab at ${shownUrl(url)}. This session stays on the original tab: no tool sees or acts on the new one. To work with that page, open its address with human_goto.`;
+  return `note: the page opened a new tab at ${JSON.stringify(shownUrl(url))}. This session stays on the original tab: no tool sees or acts on the new one. To work with that page, open its address with human_goto.`;
 }
 
 /** Navigation's limit: never shorter than Playwright's own 30s default. */
