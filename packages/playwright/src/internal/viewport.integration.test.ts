@@ -1,5 +1,5 @@
 import { type Browser, chromium, type Page } from 'playwright';
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHuman } from '../index';
 
 /** A page three screens long that keeps what the pointer and the wheel did. */
@@ -60,4 +60,46 @@ describe('a page as big as its window (integration)', () => {
       expect(await page.evaluate('belowWindow')).toBe(0);
     },
   );
+
+  it('keeps every overshoot and misclick inside the window', async () => {
+    const human = await createHuman(page, {
+      speed: 'fast',
+      seed: 'window',
+      personality: {
+        extends: 'fast',
+        mouse: { overshootProbability: 1, misclickProbability: 1 },
+      },
+    });
+    const { width, height } = await page.evaluate(() => ({
+      width: innerWidth,
+      height: innerHeight,
+    }));
+    await page.setContent(
+      '<button style="position: fixed; right: 0; bottom: 0; width: 60px; height: 20px">Go</button>',
+    );
+    await human.move({ x: width / 2, y: height / 2 });
+    const moves = vi.spyOn(page.mouse, 'move');
+
+    await human.click('button');
+
+    expect(moves.mock.calls.length).toBeGreaterThan(10);
+    expect(moves.mock.calls.filter(([x, y]) => x > width || y > height)).toEqual([]);
+  });
+
+  it('sweeps only the lines of an embedded text that show in the window', async () => {
+    await page.setContent('<iframe style="width: 600px; height: 3000px; border: 0"></iframe>');
+    const frame = page.frameLocator('iframe');
+    await frame.locator('body').evaluate((body) => {
+      body.innerHTML = `<p>${'word '.repeat(4000)}</p>`;
+    });
+    const human = await createHuman(page, { speed: 'fast', seed: 'window' });
+    const moves = vi.spyOn(page.mouse, 'move');
+
+    await human.read(frame.locator('p'), { wpmMultiplier: 100 });
+
+    expect(moves.mock.calls.length).toBeGreaterThan(0);
+    const height = await page.evaluate(() => innerHeight);
+    // The sweep of the last line may dip below it, by less than a line.
+    expect(moves.mock.calls.filter(([, y]) => y > height + 20)).toEqual([]);
+  });
 });

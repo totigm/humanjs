@@ -7,6 +7,9 @@ export interface Size {
   readonly height: number;
 }
 
+/** How many documents in a row may go away before they answer. */
+const MAX_NAVIGATIONS = 5;
+
 /**
  * The size of what is on screen, in the pixels everything else is measured in.
  *
@@ -21,5 +24,17 @@ export async function readViewport(ctx: {
 }): Promise<Size> {
   const given = ctx.touch ? null : ctx.page.viewportSize();
   if (given) return given;
-  return ctx.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+  for (let navigations = 1; ; navigations++) {
+    try {
+      return await ctx.page.evaluate(() => ({
+        width: window.innerWidth,
+        height: window.innerHeight,
+      }));
+    } catch (error) {
+      // The document went away while it was being asked. The next one has the
+      // same window, and Playwright waits for it.
+      const isNavigation = /because of a navigation/.test(String(error));
+      if (!isNavigation || navigations === MAX_NAVIGATIONS) throw error;
+    }
+  }
 }
