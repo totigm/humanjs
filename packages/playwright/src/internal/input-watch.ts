@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import type { JSHandle, Locator } from 'playwright';
+import { SECRET_FIELDS } from './secret-fields';
 
 /** What is known about the fields that a piece of text went into. */
 export type InputSeen =
@@ -9,8 +10,9 @@ export type InputSeen =
   /** None of them does. */
   | 'plain'
   /**
-   * The first one does not, and then the page went away, or the focus moved to
-   * where it could not be followed.
+   * The first one does not, and what came after it is not known: the page is
+   * going away, the focus moved to where it could not be followed, or a tab
+   * that should have moved it was put into the text.
    */
   | 'lost';
 
@@ -42,11 +44,13 @@ const ANSWER_WAIT_MS = 1000;
 export async function watchInput(locator: Locator): Promise<EndWatch> {
   let watch: JSHandle<PageWatch>;
   try {
-    watch = await locator.evaluateHandle(startWatch, undefined, { timeout: ANSWER_WAIT_MS });
+    watch = await locator.evaluateHandle(startWatch, SECRET_FIELDS, { timeout: ANSWER_WAIT_MS });
   } catch {
     return async () => 'secret';
   }
-  const ask = async (question: (started: PageWatch) => InputSeen): Promise<InputSeen> => {
+  const ask = async (
+    question: (started: PageWatch) => InputSeen | Promise<InputSeen>,
+  ): Promise<InputSeen> => {
     let timer: NodeJS.Timeout | undefined;
     const tooLate = new Promise<InputSeen>((resolve) => {
       timer = setTimeout(resolve, ANSWER_WAIT_MS, 'lost');
@@ -79,25 +83,21 @@ export async function mayBeSecret(field: Locator): Promise<boolean> {
 interface PageWatch {
   readonly seen: () => InputSeen;
   /** The same, for the last time. */
-  readonly end: () => InputSeen;
+  readonly end: () => Promise<InputSeen>;
 }
 
 /** Runs in the page, so it can use nothing from outside. */
-function startWatch(element: Element): PageWatch {
-  // The same list as the generator's recorder, in its `sensitive.ts`.
-  const secrets = ['current-password', 'new-password', 'one-time-code', 'cc-number', 'cc-csc'];
+function startWatch(element: Element, secretFields: string): PageWatch {
   const isSecret = (node: unknown): boolean => {
-    if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
-      // A component that keeps its fields to itself: nobody can say what they are.
-      return (
-        node instanceof HTMLElement &&
-        node.localName.includes('-') &&
-        !node.shadowRoot &&
-        !node.isContentEditable
-      );
-    }
-    const declared = (node.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
-    return node.type === 'password' || declared.some((token) => secrets.includes(token));
+    if (!(node instanceof Element)) return false;
+    if (node.matches(secretFields)) return true;
+    // A component that keeps its fields to itself: nobody can say what they are.
+    return (
+      node instanceof HTMLElement &&
+      node.localName.includes('-') &&
+      !node.shadowRoot &&
+      !node.isContentEditable
+    );
   };
 
   const page = element.ownerDocument;
@@ -108,6 +108,7 @@ function startWatch(element: Element): PageWatch {
 
   let secret = isSecret(focused) || isSecret(labelled);
   let lost = false;
+  let tabPressed = false;
 
   // Text only: a tab or an Enter leaves nothing in the field it is pressed in.
   // The path, and not the target, because that one stops at a shadow root.
@@ -115,26 +116,43 @@ function startWatch(element: Element): PageWatch {
     const text = event instanceof KeyboardEvent ? event.key : (event as InputEvent).data;
     const isText = event instanceof KeyboardEvent ? text?.length === 1 : Boolean(text);
     if (isText && isSecret(event.composedPath()[0])) secret = true;
+    // A tab nobody pressed. The rest was meant for the next field.
+    if (event.type === 'beforeinput' && text === '\t' && !tabPressed) lost = true;
+    tabPressed = event.type === 'keydown' && text === 'Tab';
   };
   // What happens in another document is not heard here.
   const onLeave = (): void => {
     if (view !== view.top || page.activeElement?.matches('iframe, frame')) lost = true;
   };
+  // The next page is on its way, and text can still go into this one meanwhile.
+  // A submit says so at once, `beforeunload` only when the browser gets to it.
+  const onUnload = (): void => {
+    lost = true;
+  };
+  const submits: Event[] = [];
+  const onSubmit = (event: Event): void => {
+    submits.push(event);
+  };
   const listeners = [
     ['keydown', onText],
     ['beforeinput', onText],
     ['blur', onLeave],
+    ['submit', onSubmit],
+    ['beforeunload', onUnload],
   ] as const;
   for (const [type, listener] of listeners) view.addEventListener(type, listener, true);
 
   const seen = (): InputSeen => {
     // Asked again each time, for a field that turns into a password on the way.
     if (secret || isSecret(element)) return 'secret';
-    return lost ? 'lost' : 'plain';
+    // By now the page has had its chance to handle the form itself.
+    return lost || submits.some((submit) => !submit.defaultPrevented) ? 'lost' : 'plain';
   };
   return {
     seen,
-    end: () => {
+    end: async () => {
+      // `form.submit()` fires no event, and only queues the way out.
+      await new Promise((resolve) => setTimeout(resolve));
       for (const [type, listener] of listeners) view.removeEventListener(type, listener, true);
       return seen();
     },

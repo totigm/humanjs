@@ -18,7 +18,7 @@ import {
   type SelectOptionValues,
   type UploadFiles,
 } from './forms';
-import { type EndWatch, watchInput } from './internal/secret-field';
+import { type EndWatch, watchInput } from './internal/input-watch';
 import { selectSubstringInElement } from './internal/select-substring';
 import { executeClear, executePaste, executePress, executeType, type KeyOrChord } from './keyboard';
 import { executeClick, executeDrag, executeHover, executeMove, type MouseTarget } from './mouse';

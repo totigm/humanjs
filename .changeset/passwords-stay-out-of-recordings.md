@@ -12,6 +12,6 @@ The text is also followed to the end. `human.type('#user', 'ada\tsecret')` goes 
 
 Fields declared as a one-time code or a card number (`autocomplete="one-time-code"`, `"cc-number"`, `"cc-csc"`) are masked as well. An exported flow that fills one now has a blank to complete, as it has for a password.
 
-In the generator, a field that was ever a password stays masked after such a toggle, the same fields are masked by `autocomplete`, and tabbing through a masked value in the dashboard no longer turns it into an empty one.
+In the generator, a field that was ever a password stays masked after such a toggle, and so does the field a page puts in its place to show it. The same fields are masked by `autocomplete`, and tabbing through a masked value in the dashboard no longer turns it into an empty one.
 
 If you have committed a timeline or a spec recorded against a login form, check it for the password, and for the text of a step that typed a user name and a password in one go.
