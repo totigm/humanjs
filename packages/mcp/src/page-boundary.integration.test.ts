@@ -43,6 +43,7 @@ describe('page content', () => {
     const { call } = await open('/');
     for (const [tool, args] of [
       ['human_page_text', {}],
+      ['human_page_info', {}],
       ['human_outline', {}],
       ['human_get_text', { selector: 'h1' }],
       ['human_get_text', { selector: 'h1', all: true }],
@@ -98,8 +99,8 @@ describe('credentials', () => {
   });
 
   it('are masked in the addresses the server reports', async () => {
-    const { call, sessions } = await open('/chatty');
-    await sessions.run(undefined, ({ page }) => page.waitForLoadState('networkidle'));
+    const { call } = await open('/chatty');
+    await call('human_waitForLoadState', { state: 'networkidle' });
     const console = (await call('human_console_messages')).text;
     expect(console).toContain('https://***@api.test/cb?code=***&state=ok');
     expect(console).toContain('… (3000 more characters)');
@@ -107,9 +108,11 @@ describe('credentials', () => {
     expect(network).toContain('/api?access_token=***&page=2');
 
     await call('human_goto', { url: `${site.url}/two?session_token=s3cret` });
+    const info = await call('human_page_info');
     const shot = await call('human_screenshot');
-    expect(shot.text).toContain('/two?session_token=***');
-    for (const text of [console, network, shot.text]) expect(text).not.toContain('s3cret');
+    for (const { text } of [info, shot]) expect(text).toContain('/two?session_token=***');
+    for (const text of [console, network, info.text, shot.text])
+      expect(text).not.toContain('s3cret');
   });
 
   it('are left in a link the agent asks for', async () => {
@@ -152,6 +155,23 @@ describe('an error', () => {
     // biome-ignore lint/suspicious/noControlCharactersInRegex: that is what must not be there
     expect(text).not.toMatch(/\u001b/);
   });
+
+  it('says where the page is when it never got to a URL', async () => {
+    const { call, sessions } = await open('/');
+    await sessions.run(undefined, async ({ page }) => page.setDefaultNavigationTimeout(300));
+    const { text, isError } = await call('human_waitForURL', { url: '**/dashboard' });
+    expect(isError).toBe(true);
+    expect(text).toContain(`The page is at ${site.url}/.`);
+  });
+});
+
+describe('navigation', () => {
+  it('says when there is nowhere to go', async () => {
+    const { call } = await open('/');
+    expect((await call('human_goForward')).text).toBe(
+      `there is nothing to go forward to; the page is still at ${site.url}/`,
+    );
+  });
 });
 
 describe('a screenshot', () => {
@@ -169,5 +189,27 @@ describe('a screenshot', () => {
     );
     const mismatch = await call('human_screenshot', { filename: 'a.png', format: 'jpeg' });
     expect(mismatch.isError).toBe(true);
+  });
+});
+
+describe('a seed', () => {
+  it('repeats the motion of a session', async () => {
+    const { call, sessions } = await open('/');
+    const path = async (id: string, seed: string): Promise<string> => {
+      await call('human_create_session', { id, seed, speed: 'fast' });
+      await call('human_goto', { url: `${site.url}/`, session: id });
+      const { value: page } = await sessions.run(id, async (session) => session.page);
+      await page.evaluate(() => {
+        const target = globalThis as unknown as { moves: string[] };
+        target.moves = [];
+        addEventListener('mousemove', (event) => target.moves.push(`${event.x},${event.y}`));
+      });
+      await call('human_move', { x: 500, y: 400, session: id });
+      return page.evaluate(() => (globalThis as unknown as { moves: string[] }).moves.join(' '));
+    };
+    const first = await path('a', 'one');
+    expect(first.split(' ').length).toBeGreaterThan(5);
+    expect(await path('b', 'one')).toBe(first);
+    expect(await path('c', 'two')).not.toBe(first);
   });
 });

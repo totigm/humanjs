@@ -30,6 +30,8 @@ import { defaultLabel } from './recording-export';
 export interface HumanSettings {
   readonly personality: PersonalityConfig;
   readonly speed: Speed;
+  /** Every `Human` built from it starts the same sequence over. */
+  readonly seed?: string | number;
 }
 
 /** Options accepted by {@link Session.startRecording}. */

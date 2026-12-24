@@ -9,6 +9,7 @@ import type { ToolContext } from './context';
 import { registerBrowserTools } from './tools/browser';
 import { registerConfigTools } from './tools/config';
 import { registerInspectionTools } from './tools/inspection';
+import { registerNavigationTools } from './tools/navigation';
 import { registerObservabilityTools } from './tools/observability';
 import { registerPrimitiveTools } from './tools/primitives';
 import { registerRecordingTools } from './tools/recording';
@@ -64,6 +65,7 @@ export function createServer(ctx: ToolContext): McpServer {
     { instructions: SERVER_INSTRUCTIONS },
   );
   registerPrimitiveTools(server, ctx);
+  registerNavigationTools(server, ctx);
   registerInspectionTools(server, ctx);
   registerObservabilityTools(server, ctx);
   registerRecordingTools(server, ctx);

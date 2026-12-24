@@ -46,6 +46,7 @@ export interface SessionInfo {
 export interface CreateSessionOptions {
   readonly personality?: PresetName;
   readonly speed?: Speed;
+  readonly seed?: string | number;
   readonly viewport?: { readonly width: number; readonly height: number };
 }
 
@@ -162,10 +163,11 @@ export class SessionManager {
     return slot;
   }
 
-  #settingsFrom({ personality, speed }: CreateSessionOptions): HumanSettings {
+  #settingsFrom({ personality, speed, seed }: CreateSessionOptions): HumanSettings {
     return {
       personality: personality ?? this.#env.personality,
       speed: speed ?? this.#env.speed,
+      seed,
     };
   }
 

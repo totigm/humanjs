@@ -11,13 +11,16 @@
  *
  * Buffers start filling when the session is created, so an agent can act
  * first and ask afterwards; there is no "start capturing" call to forget.
+ *
+ * Both are announced as read-only although `clear` empties a buffer: it is
+ * this server's own notebook, nothing on the page or the disk changes.
  */
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
 import { formatConsole, formatNetwork, queryConsole, queryNetwork } from '../observability';
-import { sessionTools } from './define';
+import { READS_PAGE, sessionTools } from './define';
 
 const patternArg = z
   .string()
@@ -75,6 +78,7 @@ export function registerObservabilityTools(server: McpServer, { sessions }: Tool
       title: 'Read the browser console',
       description:
         "Returns console output and uncaught page errors captured for this session, newest last. Capture starts when the session is created, so this covers everything since — including errors thrown during the first page load. The go-to tool when something looks wrong on the page but the screenshot doesn't explain why: CORS rejections, failed asset loads, and thrown exceptions all surface here and nowhere else.",
+      annotations: READS_PAGE,
       inputSchema: {
         pattern: patternArg,
         onlyErrors: z
@@ -108,6 +112,7 @@ export function registerObservabilityTools(server: McpServer, { sessions }: Tool
       title: 'Inspect network activity',
       description:
         'Returns network responses captured for this session, newest last, with method, URL, HTTP status and round-trip time. The values of URL parameters that look like credentials are masked. Requests that never got a response (DNS failure, blocked by CORS, aborted) are included with the browser\'s failure reason instead of a status. Use `onlyFailures` to answer "what broke?" in one call — it covers both 4xx/5xx responses and requests that never completed.',
+      annotations: READS_PAGE,
       inputSchema: {
         pattern: patternArg,
         onlyFailures: z

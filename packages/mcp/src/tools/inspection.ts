@@ -32,7 +32,7 @@ import {
   sweepSummary,
   TEXT_SWEEP_LIMIT,
 } from '../sweep';
-import { overwriteArg, sessionTools } from './define';
+import { overwriteArg, READS_PAGE, sessionTools, WRITES_FILE } from './define';
 
 /** Text stays sharp at this quality, at a fraction of a PNG's size. */
 const JPEG_QUALITY = 80;
@@ -74,6 +74,7 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       title: 'Screenshot the current page',
       description:
         'Captures the current page (or a specific element if `selector` is given) and returns it as image content the AI can view directly. Pass format: "jpeg" for a much smaller image when exact pixels do not matter, e.g. a photo-heavy or full page. Pass `filename` to also save it to disk (HUMANJS_OUTPUT_DIR), with inline: false to only save it.',
+      annotations: WRITES_FILE,
       inputSchema: {
         selector: z
           .string()
@@ -148,6 +149,7 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       title: 'Get visible page text',
       description:
         "Returns the page's visible text (document.body.innerText). The fastest way to understand what's on screen without parsing HTML — prefer this over human_get_html unless you need element structure or attributes.",
+      annotations: READS_PAGE,
       inputSchema: { offset: offsetArg },
     },
     async ({ human, page }, { offset }) => pageContent(page.url(), await human.pageText(), offset),
@@ -159,6 +161,7 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       title: 'Page outline (accessibility tree)',
       description:
         'Returns a compact accessibility-tree outline of the page (or a region) — every interactive element and landmark by its ARIA role + accessible name, as YAML (e.g. `- button "Sign in"`, `- textbox "Email"`). The most token-efficient way to see what is actionable and pick a selector: the names map directly to getByRole / accessible-name selectors. Prefer this over human_get_html for "what can I click or fill"; use human_screenshot when you need the visual layout.',
+      annotations: READS_PAGE,
       inputSchema: {
         selector: z
           .string()
@@ -177,6 +180,7 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       title: "Get an element's text",
       description:
         "Returns the innerText of the first element matching `selector` — a specific label, price, status, or message. Set `all` to read every match instead, e.g. every row's title in a table; a sweep reports each match in document order, including ones that are not currently visible.",
+      annotations: READS_PAGE,
       inputSchema: {
         selector: z.string().describe('Selector of the element to read.'),
         all: allArg,
@@ -204,6 +208,7 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       title: "Get an element's attribute",
       description:
         "Returns the value of an attribute on the first element matching `selector` (or reports it is absent). Handy for reading aria-label, data-*, href, value, disabled state, etc. — often how you confirm an icon-only button's purpose. Set `all` to collect the attribute across every match, which is the compact way to extract every image source or link target on a page.",
+      annotations: READS_PAGE,
       inputSchema: {
         selector: z.string().describe('Selector of the element.'),
         attribute: z.string().describe('Attribute name, e.g. "aria-label", "href", "data-state".'),
@@ -238,6 +243,7 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       title: "Get an element's HTML",
       description:
         'Returns the outerHTML of the first element matching `selector` — the element plus its children, including its own attributes (class, aria-label, etc.). The go-to tool for discovering the real selector of a control with no obvious text. Target a specific region; full-page HTML is large. Set `all` to dump every match, but prefer human_get_attribute with `all` when you only need one attribute from each — it returns the same information for a fraction of the tokens.',
+      annotations: READS_PAGE,
       inputSchema: {
         selector: z.string().describe('Selector of the region to dump. Target narrowly.'),
         all: allArg,

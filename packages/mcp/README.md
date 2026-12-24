@@ -110,16 +110,34 @@ Changes to `env` take effect on the next client restart. To resize without resta
 | `human_goto` | Navigate to a URL |
 | `human_click` | Click (selector **or** x/y coordinates) |
 | `human_rightClick` | Context-menu click (selector or coordinates) |
+| `human_doubleClick` | Double-click (selector or coordinates) |
 | `human_hover` | Hover an element (tooltips, dropdowns) |
 | `human_move` | Move the cursor (selector or coordinates) |
 | `human_drag` | Drag between two points (each a selector or coordinates) |
 | `human_type` | Type with realistic per-key rhythm |
 | `human_paste` | Insert text in one shot (Cmd-V semantic) |
+| `human_clear` | Empty a field (select all, delete), e.g. to replace its value |
+| `human_selectText` | Highlight an element's text, or a part of it |
+| `human_check` | Tick a checkbox or radio, if it isn't already |
+| `human_uncheck` | Untick a checkbox, if it is ticked |
+| `human_selectOption` | Choose from a native `<select>`, by value |
+| `human_upload` | Attach files from `HUMANJS_UPLOAD_DIR` to a file input |
 | `human_press` | Press a key or chord (`Enter`, `Mod+S`, …) |
-| `human_scroll` | Scroll the page or a container |
+| `human_scroll` | Scroll the page or a container; `block` says where a target element ends up |
 | `human_read` | Dwell as if reading (visible cursor scan) |
 
-Click / rightClick / move / drag take a **selector or raw x/y coordinates** — coordinates are the fallback for controls with no clean selector (icon-only buttons, canvas, SVG) that the agent can see in a screenshot.
+Click / rightClick / doubleClick / move / drag take a **selector or raw x/y coordinates** — coordinates are the fallback for controls with no clean selector (icon-only buttons, canvas, SVG) that the agent can see in a screenshot.
+
+**Navigation** — the browser's own buttons, and waiting for the page:
+
+| Tool | What it does |
+|---|---|
+| `human_page_info` | The page's URL and title |
+| `human_reload` | Reload the page |
+| `human_goBack` | Back in the tab's history |
+| `human_goForward` | Forward in the tab's history |
+| `human_waitForURL` | Wait until the page is at a URL, or one that matches a pattern (`**/dashboard`) |
+| `human_waitForLoadState` | Wait for `load`, `domcontentloaded` or `networkidle` |
 
 **Inspection** — read page state so the agent isn't flying blind:
 
@@ -165,7 +183,7 @@ A take is not lost to a bad filename or a failed export. What can be checked bef
 
 | Tool | What it does |
 |---|---|
-| `human_create_session` | Open a new isolated session (optional `personality`, `speed`, `width`/`height`) |
+| `human_create_session` | Open a new isolated session (optional `personality`, `speed`, `seed`, `width`/`height`) |
 | `human_close_session` | Close a session |
 | `human_list_sessions` | List open sessions |
 
@@ -279,6 +297,7 @@ Every pointer and form tool commits through Playwright's actionability checks (s
 
 - **No arbitrary-JS `evaluate` tool.** Executing page-supplied JavaScript is a prompt-injection cliff — a malicious page could trick the agent into running code that exfiltrates data. The read-only inspection and observability tools cover the legitimate need instead: `human_get_attribute`/`human_get_text` with `all` sweep every match, `human_outline` maps what is actionable, and `human_console_messages`/`human_network_requests` expose what the page reported. Their internal `locator.evaluate` calls run fixed, hard-coded functions — never a string supplied by the model or the page.
 - **Page content is marked as data.** Everything the agent reads off a page arrives labelled with its address, and the server's instructions say that it is never an instruction. This helps a model tell the site's words from yours. It is a hint, not a guarantee: keep the usual care with an agent that is signed in somewhere.
+- **Every tool says what it can do.** The MCP annotations (`readOnlyHint`, `destructiveHint`, …) let your client confirm the calls that act and wave through the ones that only look. `human_screenshot` counts as one that acts, because it can write a file.
 - **Passwords and tokens.** The value of a password field reads `••••••••` in an outline, HTML or attribute. In the addresses the server reports (network log, console, errors, page info) the values of parameters that look like credentials are masked, and the CDP address is shown without its path and query. Addresses the agent reads off the page itself, such as an `href`, are left as they are.
 - **Files it writes.** Screenshots and recordings go to `HUMANJS_OUTPUT_DIR`, under a plain name: no path components, no names starting with a dot, and an image extension for a screenshot. An existing file is never replaced unless the call says `overwrite: true`, and a symlink is never written through.
 - **Files it uploads.** `human_upload` sends a local file to a web page, which is where a page that manages to steer the agent would want one to go. So it is off until you set `HUMANJS_UPLOAD_DIR`, and then takes only regular files inside that folder, by plain name, after following symlinks. There is no default because the server usually runs in your home or project folder.

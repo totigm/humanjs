@@ -17,7 +17,7 @@ import type { BrowserConfig } from '../env';
 import { describeExport } from '../recording-export';
 import { hostOf } from '../redact';
 import type { SessionManager } from '../session-manager';
-import { serverTool } from './define';
+import { DISCARDS, READS_SERVER, serverTool } from './define';
 
 export function registerBrowserTools(server: McpServer, { sessions }: ToolContext): void {
   serverTool(
@@ -27,6 +27,7 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
       title: 'Browser configuration',
       description:
         'Reports how the browser is obtained (ephemeral fresh profile, persistent profile, or attached over CDP), the channel, and whether logins persist. Use it to explain to the user why they are or are not signed in, and how to change it.',
+      annotations: READS_SERVER,
       inputSchema: {},
     },
     async () => {
@@ -50,6 +51,7 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
       title: 'Enable a persistent profile',
       description:
         'Switches HumanJS to a persistent browser profile so logins/cookies survive across runs. Takes effect on the next browser start; pass restartNow:true to apply immediately (restarting discards the current page — re-navigate after). For a permanent default, set HUMANJS_PERSIST=true in the MCP config instead. Note: this does NOT use your real Chrome profile (that stays an env-only, opt-in setting).',
+      annotations: DISCARDS,
       inputSchema: {
         profile: z
           .string()
@@ -93,6 +95,7 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
       title: 'Restart the browser',
       description:
         'Closes the browser and all sessions; the next action launches a fresh one in the configured mode. Use to apply a persistence change, or to recover a wedged browser: it takes effect at once, without waiting for actions still running. Discards open pages/tabs — re-navigate afterward. A recording that is still open is stopped and saved. (Does not affect a CDP-attached browser beyond disconnecting.)',
+      annotations: DISCARDS,
       inputSchema: {},
     },
     async () => (await restart(sessions)).join('\n'),
