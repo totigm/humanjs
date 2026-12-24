@@ -256,6 +256,8 @@ await human.type('input[name="email"]', 'gonzalo@example.com');
 
 The text goes after whatever the field already holds, wherever the click landed. To replace that, `clear` the field first. The target can be the field's `<label>`, or part of a rich-text editor, like one paragraph: the text then goes after what that part holds. A page that selects a field's content when it is entered, or an input mask that places the caret itself, still has its way.
 
+Firefox is the exception for `email` and `number` fields: it has no way to place a caret in them, so there the text goes where the click landed. Through a `<label>`, it replaces what such a field holds, in WebKit too. `clear` first and it makes no difference.
+
 A line break in the text (`\n`, `\r\n`) is one press of Enter. A tab is the Tab key: it moves the focus, and the rest of the text goes to the next field. All of this holds at every speed, `'instant'` included.
 
 Like every other element-bound primitive, `type` clicks the field first to focus it — a real user moves the cursor to the input and clicks; they don't teleport-focus a field. That is so at every speed, so a field that is covered, disabled or read-only fails the action at every speed. The implicit click is a sub-step of the `'type'` action, not its own timeline event.

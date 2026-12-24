@@ -139,10 +139,11 @@ export function enterField(el: Element, when: 'press' | 'pressed'): EnteredField
         if (!caret.isSelected()) caret.toEnd();
       };
       if (!path.includes(text)) {
-        // On its label. The field gets the focus when the click is over, and
-        // the caret it had last.
-        if (hasFocus()) place();
-        else text.addEventListener('focus', place, { once: true });
+        // On its label. The field gets the focus when the click is over, with
+        // the caret it had last or with all of it selected: that depends on
+        // the browser. Nothing of the page has run by then.
+        if (hasFocus()) caret.toEnd();
+        else text.addEventListener('focus', caret.toEnd, { capture: true, once: true });
         return;
       }
       // The browser places the caret when the handlers of this event are done,
