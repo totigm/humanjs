@@ -142,12 +142,12 @@ export function installRecorder(): void {
     if (!editor || isInputOrArea(editor)) return;
     const { inputType } = event;
     const before = textOf(editor);
-    const lines = lineCount(editor);
     steps.later('editor', 0, () => {
       if (!event.defaultPrevented) return;
-      if (isLineBreak(inputType) && lineCount(editor) <= lines) {
+      const after = textOf(editor);
+      if (isLineBreak(inputType) && lineCount(after) <= lineCount(before)) {
         press(...(inputType === 'insertLineBreak' ? ['Shift'] : []), 'Enter');
-      } else if (textOf(editor) !== before) {
+      } else if (after !== before) {
         typing.input(editor, inputType);
       }
     });
@@ -259,9 +259,9 @@ export function installRecorder(): void {
       // Here Enter is a line of text, unless the page takes it for itself. An
       // editor does to start the line on its own, and a chat does to send.
       typing.enter(held.length === 0);
-      const lines = lineCount(field);
+      const lines = lineCount(textOf(field));
       ifTaken(() => {
-        if (lineCount(field) > lines) typing.line(field);
+        if (lineCount(textOf(field)) > lines) typing.line(field);
         else press(...held, key);
       });
       return;
@@ -293,4 +293,4 @@ export function installRecorder(): void {
   window.addEventListener('pagehide', leave, true);
 }
 
-const lineCount = (field: HTMLElement): number => textOf(field).split('\n').length;
+const lineCount = (text: string): number => text.split('\n').length;
