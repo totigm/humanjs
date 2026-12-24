@@ -96,8 +96,8 @@ await record(
                                  // browser that record() launches, not for myBrowser or cdpUrl)
     cursor: true,                // auto-install visible cursor overlay (default true)
     userDataDir: './.profile',   // persistent profile — stay logged in across runs
-    myBrowser: true,             // OR a window in the browser you have open (before userDataDir)
-    cdpUrl: 'http://localhost:9222', // OR in a browser you launched (before both)
+    myBrowser: true,             // OR a window in the browser you have open (wins over userDataDir)
+    cdpUrl: 'http://localhost:9222', // OR in a browser you launched (wins over both)
     channel: 'chrome',           // launch installed Chrome instead of bundled Chromium
     launch: { args: ['--no-sandbox'] },  // forwarded to chromium.launch()
     context: { locale: 'en-US' },         // forwarded to browser.newContext()

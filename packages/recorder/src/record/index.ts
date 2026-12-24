@@ -367,8 +367,9 @@ async function disposingOnFailure(
   open: () => Promise<Page>,
   close: () => Promise<void>,
 ): Promise<{ page: Page; dispose: () => Promise<void> }> {
-  // A browser that is already gone cannot be closed, and that is fine: gone
-  // is what was wanted, and the recording is not worth failing over it.
+  // The recording is not worth failing over how closing went. A browser that is
+  // already gone has nothing to close. One that was open before us and hangs is
+  // waited for some ten seconds, and our window may stay open in it.
   const dispose = (): Promise<void> => close().catch(() => undefined);
   try {
     return { page: await open(), dispose };

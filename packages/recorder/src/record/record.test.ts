@@ -219,8 +219,10 @@ describe('record — a browser that is already open (cdpUrl, myBrowser)', () => 
     expect(m.closeWindow).toHaveBeenCalledTimes(1);
   });
 
-  it('keeps the recording when the window cannot be closed', async () => {
-    m.closeWindow.mockRejectedValue(new Error('HumanJS could not close its window in Dia.'));
+  // The library's `close` gives up on a browser that hangs without rejecting. This
+  // is for whatever else could make it reject.
+  it('keeps the recording even if closing rejects', async () => {
+    m.closeWindow.mockRejectedValue(new Error('the connection broke'));
     await expect(record({ myBrowser: 'dia', output: 'demo.mp4' }, nothing)).resolves.toBe(
       m.fakeRecording,
     );

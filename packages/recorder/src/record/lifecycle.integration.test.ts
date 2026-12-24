@@ -149,7 +149,10 @@ describe('record in an open browser (integration)', { timeout: 60_000 }, () => {
       async (human, page) => {
         await page.setContent('<button id="b">Ours</button>');
         await human.click('#b');
-        size = await page.evaluate(() => [innerWidth, innerHeight]);
+        // In screen pixels, which is what the picture is made of.
+        size = await page.evaluate(() =>
+          [innerWidth, innerHeight].map((side) => side * devicePixelRatio),
+        );
         expect(page.context().pages()).toEqual([page]);
         expect(await page.evaluate(CURSORS)).toBe(2);
         expect(await theirs.evaluate(CURSORS)).toBe(0);
@@ -157,7 +160,10 @@ describe('record in an open browser (integration)', { timeout: 60_000 }, () => {
       },
     );
     const gif = await readFile(output);
-    expect([gif.readUInt16LE(6), gif.readUInt16LE(8)]).toEqual(size);
+    const [width = 0, height = 0] = size;
+    // Within a pixel, for rounding.
+    expect(Math.abs(gif.readUInt16LE(6) - width)).toBeLessThanOrEqual(1);
+    expect(Math.abs(gif.readUInt16LE(8) - height)).toBeLessThanOrEqual(1);
   });
 
   it('closes its window also when the callback throws', async () => {
@@ -188,17 +194,20 @@ describe('record in an open browser (integration)', { timeout: 60_000 }, () => {
         stdio: ['ignore', 'pipe', 'pipe'],
       },
     );
-    let said = '';
-    const collect = (chunk: Buffer) => {
-      said += chunk.toString();
-    };
-    child.stdout.on('data', collect);
-    child.stderr.on('data', collect);
+    let printed = '';
+    child.stdout.on('data', (chunk: Buffer) => {
+      printed += chunk.toString();
+    });
+    // A slow machine has warnings there, so it only explains a failure.
+    let warned = '';
+    child.stderr.on('data', (chunk: Buffer) => {
+      warned += chunk.toString();
+    });
     // Ends one that hangs, so that it fails here rather than by the clock.
     const deadline = setTimeout(() => child.kill('SIGKILL'), 45_000);
     const [code] = await once(child, 'close');
     clearTimeout(deadline);
-    expect({ code, said }).toEqual({ code: 0, said: 'ThePersons\n' });
+    expect({ code, printed }, warned).toEqual({ code: 0, printed: 'ThePersons\n' });
     expect((await readFile(output)).subarray(0, 3).toString()).toBe('GIF');
   });
 });
