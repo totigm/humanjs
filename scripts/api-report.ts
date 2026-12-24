@@ -9,6 +9,9 @@
  * in a diff: a removed export or a narrowed option is easy to miss in the
  * source, and hard to miss there.
  *
+ * A package can be imported or required, and each way has declarations of its
+ * own. Both have to say the same.
+ *
  * tsup already bundles each entry's declarations into one file that holds only
  * what its exports reach. The report is that file without comments, one name
  * per line and in alphabetical order, so that rewording a comment or moving
@@ -83,16 +86,31 @@ function describe(title: string, declarations: string): string {
     .concat('\n```\n');
 }
 
-/** The declaration file behind each entry point: `.` is `index`, `./test` is `test`. */
-function entryPoints({ exports = {} }: Manifest): { entry: string; types: string }[] {
+interface EntryPoint {
+  /** `.` is `index`, `./test` is `test`. */
+  entry: string;
+  /** The declarations somebody who imports the package gets. */
+  types: string;
+  /** The ones somebody who requires it gets. */
+  requireTypes: string | undefined;
+}
+
+function entryPoints({ exports = {} }: Manifest): EntryPoint[] {
+  type Conditions = Partial<Record<'import' | 'require', { types?: string }>>;
   return Object.entries(exports).flatMap(([subpath, target]) => {
-    const types = (target as { import?: { types?: string } }).import?.types;
-    return types ? [{ entry: subpath === '.' ? 'index' : subpath.slice(2), types }] : [];
+    const { import: esm, require: cjs } = target as Conditions;
+    const entry = subpath === '.' ? 'index' : subpath.slice(2);
+    return esm?.types ? [{ entry, types: esm.types, requireTypes: cjs?.types }] : [];
   });
 }
 
-/** The first lines that differ, with enough around them to find the place. */
+/** `./index.cjs` and `./index.js` are the same module, each in its own format. */
+const asEsm = (declarations: string) =>
+  declarations.replace(/(['"]\.\.?\/[^'"\n]*)\.cjs(?=['"])/g, '$1.js');
+
+/** The first lines that differ, with enough around them to find the place. Empty if none do. */
 function firstDifference(before: string, after: string): string {
+  if (before === after) return '';
   const [old, current] = [before.split('\n'), after.split('\n')];
   const at = current.findIndex((line, index) => line !== old[index]);
   const start = at === -1 ? current.length : at;
@@ -104,11 +122,22 @@ function firstDifference(before: string, after: string): string {
 
 const update = process.argv.includes('--update');
 const changed: string[] = [];
+const uneven: string[] = [];
 for (const { folder, manifest } of await publicPackages(root)) {
-  for (const { entry, types } of entryPoints(manifest)) {
+  for (const { entry, types, requireTypes } of entryPoints(manifest)) {
     const file = join(folder, 'api', `${entry}.api.md`);
     const title = entry === 'index' ? manifest.name : `${manifest.name}/${entry}`;
     const current = describe(title, await readFile(join(folder, types), 'utf8'));
+
+    // One report speaks for both formats. A `require` consumer whose types are
+    // a copy of the others, and not the same ones, cannot pass a class of one
+    // entry to a function of another.
+    if (requireTypes) {
+      const required = asEsm(await readFile(join(folder, requireTypes), 'utf8'));
+      const difference = firstDifference(current, describe(title, required));
+      if (difference) uneven.push(`  ${title}\n${difference}`);
+    }
+
     const written = existsSync(file) ? await readFile(file, 'utf8') : '';
     if (current === written) continue;
 
@@ -127,6 +156,13 @@ if (changed.length === 0) {
 } else {
   console.error(
     `The public API no longer matches its report:\n${changed.join('\n')}\n\nIf that is intended, run \`pnpm api:update\` and commit the result.`,
+  );
+  process.exitCode = 1;
+}
+
+if (uneven.length > 0) {
+  console.error(
+    `Requiring gives other types than importing:\n${uneven.join('\n')}\n\nThe build has to emit the same declarations for both.`,
   );
   process.exitCode = 1;
 }
