@@ -53,9 +53,11 @@ export class Session {
     options.server.wss.on('connection', (socket) => this.#connect(socket));
   }
 
-  /** What a replay or a video export works on, unaffected by later edits. */
-  snapshot(): { readonly steps: readonly Step[]; readonly personality: PresetName } {
-    return { steps: this.#store.list(), personality: this.#personality };
+  /** The steps a replay or a video export runs, as they are when it asks. */
+  readonly runnable = { list: (): readonly Step[] => this.#store.list() };
+
+  get personality(): PresetName {
+    return this.#personality;
   }
 
   /** Add an action captured in the recording window. */

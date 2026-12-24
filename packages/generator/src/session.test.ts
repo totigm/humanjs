@@ -184,7 +184,7 @@ describe('Session', () => {
     await open();
     session.capture(click('#a'));
     session.capture(click('#b'));
-    const { steps } = session.snapshot();
+    const steps = session.runnable.list();
     const [first] = steps;
 
     dashboard.send({ type: 'move', id: first?.id ?? '', toIndex: 1 });

@@ -53,6 +53,7 @@ export async function openSession(
     cancelReplay: () => replayController?.abort(),
     exportVideo: (format) => void exportVideo(format),
   });
+  const store = session.runnable;
 
   // Signals are ours: Playwright's own handlers would close the browser and
   // exit before the session is done closing.
@@ -75,7 +76,7 @@ export async function openSession(
   // the first failure; cancellable; the window is always closed afterwards.
   const runReplay = async (): Promise<void> => {
     if (busy) return; // a replay or export is already in flight
-    const { steps, personality } = session.snapshot();
+    const steps = store.list();
     if (steps.length === 0) return;
     busy = true;
     const stepId = (index: number): string | undefined => steps[index]?.id;
@@ -92,7 +93,7 @@ export async function openSession(
       context = await browser.newContext({ viewport: null });
       const page = await context.newPage();
       const result = await replayTimeline(page, steps, {
-        personality,
+        personality: session.personality,
         signal: controller.signal,
         onStep: ({ index, status, error }) => {
           const id = stepId(index);
@@ -128,7 +129,7 @@ export async function openSession(
   // user watches the clean replay happen; the window/frames are always released.
   const exportVideo = async (format: 'mp4' | 'gif'): Promise<void> => {
     if (busy) return;
-    const { steps, personality } = session.snapshot();
+    const steps = store.list();
     if (steps.length === 0) return;
     busy = true;
     const path = resolve(outputDir, `humanjs-recording.${format}`);
@@ -142,7 +143,7 @@ export async function openSession(
       context = await browser.newContext({ viewport: null });
       const page = await context.newPage();
       recording = await recordReplay(page, steps, {
-        personality,
+        personality: session.personality,
         onStep: ({ index, type, status, error }) => {
           if (status === 'fail' && !firstFailure) {
             firstFailure = { index, type, ...(error ? { error } : {}) };
