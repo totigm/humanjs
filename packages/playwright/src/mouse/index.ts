@@ -506,6 +506,10 @@ export async function locateDragEnds(
 
   // Measured, not scrolled to: that could take `from` off screen again.
   const drop = await aimAt(to, ctx, 'drag');
+  // Where it would be on the page says nothing while a panel hides it. The panel
+  // is scrolled once the source is in hand.
+  if (await findHidingPanel(toLocator(to, ctx))) return { from: source, to: drop };
+
   const viewport = await readViewport(ctx);
   const scrollDelta = viewport ? computeDragScrollDelta(source, drop, viewport, curvature) : 0;
   if (scrollDelta === 0) return { from: source, to: drop };

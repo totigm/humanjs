@@ -166,6 +166,16 @@ describe('targets inside a panel (integration)', () => {
       expect(await read('pageScrolls')).toBe(0);
     });
 
+    it(`does not scroll the page to a row the list hides just below the fold (speed: ${speed})`, async () => {
+      const human = await open(`${list('margin:100px')}<div style="height:4000px"></div>`, {
+        speed,
+      });
+      await human.drag('[data-id="1"]', '[data-id="14"]');
+      expect(await read('grabbed')).toBe('1');
+      expect(await read('dropped')).toBe('14');
+      expect(await read('pageScrolls')).toBe(0);
+    });
+
     it(`drags into a panel with a finger (speed: ${speed})`, async () => {
       const human = await open(
         `<div data-id="card" style="width:100px;height:60px;background:#ccc;touch-action:none">card</div>
