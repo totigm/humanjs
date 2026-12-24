@@ -320,14 +320,14 @@ describe('startCapture around a navigation, and at both ends', () => {
   );
 
   it('still reports a real failure on a page that navigated', async () => {
-    const { page, navigate } = makePage({
+    const { page, calls, navigate } = makePage({
       screenshot: async (n) => {
         if (n === 1) navigate();
         return n === 1 || n === 4 ? boom() : frame();
       },
     });
     const session = await startCapture(page, { fps: 40 });
-    await tick(300);
+    await vi.waitFor(() => expect(calls()).toBeGreaterThan(6));
     const result = await session.stop();
 
     expect(result.droppedFrames).toBe(1);
@@ -353,19 +353,24 @@ describe('startCapture around a navigation, and at both ends', () => {
 
   it('takes the last picture again when the one in flight never came back', async () => {
     // A `goto` and a click at `speed: 'instant'` are over before a stuck shot is.
+    let giveUp = (): void => undefined;
     const { page, calls, navigate } = makePage({
       screenshot: async (n) => {
         if (n === 0) return Buffer.from('blank');
         if (n > 1) return Buffer.from('the page');
         navigate();
-        await tick(80);
+        await new Promise<void>((resolve) => {
+          giveUp = resolve;
+        });
         return boom();
       },
     });
     const session = await startCapture(page, { fps: 60 });
     await vi.waitFor(() => expect(calls()).toBe(2));
     await tick(30);
-    const result = await session.stop();
+    const stopping = session.stop();
+    giveUp();
+    const result = await stopping;
 
     expect(await picturesOf(result)).toEqual(['blank', 'the page']);
     // On screen since the shot that failed, not for the last instant only.
