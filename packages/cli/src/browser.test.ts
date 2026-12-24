@@ -1,3 +1,7 @@
+import { mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it, vi } from 'vitest';
 import {
   autoInstallAllowed,
@@ -5,6 +9,7 @@ import {
   type Host,
   headlessCommand,
   lacksDisplay,
+  launchingPlaywright,
   noDisplayMessage,
   opening,
   SetupError,
@@ -387,5 +392,33 @@ describe('opening', () => {
         original,
       );
     });
+  });
+});
+
+describe('launchingPlaywright', () => {
+  it('is the one the library opens the browser with, when this package has another', async () => {
+    // What npm makes of a project with an older Playwright: the library, which
+    // takes any, shares it, and this package gets a newer one of its own.
+    const root = await realpath(await mkdtemp(join(tmpdir(), 'humanjs-two-playwrights-')));
+    const install = async (path: string, manifest: object): Promise<void> => {
+      await mkdir(join(root, 'node_modules', path), { recursive: true });
+      await writeFile(join(root, 'node_modules', path, 'package.json'), JSON.stringify(manifest));
+      await writeFile(join(root, 'node_modules', path, 'index.js'), '');
+    };
+    const playwright = (version: string) => ({ version, bin: { playwright: 'cli.js' } });
+    try {
+      await install('playwright', playwright('1.55.0'));
+      await install('@humanjs/playwright', { main: 'index.js' });
+      await install('@humanjs/cli', { main: 'index.js' });
+      await install('@humanjs/cli/node_modules/playwright', playwright('1.66.1'));
+
+      const from = join(root, 'node_modules', '@humanjs', 'cli', 'index.js');
+      expect(launchingPlaywright(pathToFileURL(from).href)).toEqual({
+        version: '1.55.0',
+        cli: join(root, 'node_modules', 'playwright', 'cli.js'),
+      });
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
   });
 });

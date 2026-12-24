@@ -14,7 +14,7 @@ import {
   type Recording,
   resolveFfmpeg,
 } from '@humanjs/playwright';
-import type { BrowserContext, Page } from 'playwright';
+import type { Browser, BrowserContext, Page } from 'playwright';
 import { type CliOptions, DEFAULT_PERSONALITY, DEFAULT_SPEED } from './args';
 import { launchBrowser, SetupError } from './browser';
 import { assertRecordFormat, exportRecording, recordNeedsFrames } from './export';
@@ -24,23 +24,33 @@ import { buildMediaSettings, type MediaSettings } from './media';
 export type SessionFlow = (human: Human, page: Page) => Promise<void> | void;
 
 /**
- * Opens a browser with a context set up the way the flags ask, runs `use`, and
- * closes the browser whatever happens.
+ * Opens a context set up the way the flags ask.
  *
- * `media` is for a command that decides on the emulation itself, as `check`
- * does. It is set on the context rather than on a page, so that a page which
- * reads a preference once, at boot, or opens a second one, sees it too.
+ * The media settings are on the context rather than on a page, so that a page
+ * which reads a preference once, at boot, or opens a second one, sees it too.
  */
-export async function withContext<T>(
+export async function openContext(
+  browser: Browser,
+  options: CliOptions,
+  media: MediaSettings | null,
+): Promise<BrowserContext> {
+  const context = await browser.newContext({ viewport: options.viewport, ...media });
+  if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
+  return context;
+}
+
+/**
+ * Runs `use` in a context of a browser of its own, and closes the browser
+ * whatever happens.
+ */
+async function withContext<T>(
   options: CliOptions,
   use: (context: BrowserContext) => Promise<T>,
-  media: MediaSettings | null = buildMediaSettings(options),
 ): Promise<T> {
-  const browser = await launchBrowser({ headless: options.headless });
+  const { headless, forcedColors } = options;
+  const browser = await launchBrowser({ headless, highContrast: forcedColors });
   try {
-    const context = await browser.newContext({ viewport: options.viewport, ...media });
-    if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
-    return await use(context);
+    return await use(await openContext(browser, options, buildMediaSettings(options)));
   } finally {
     await browser.close();
   }

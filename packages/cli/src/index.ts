@@ -16,6 +16,7 @@
  * yours. The help text below says so, because someone will try.
  */
 
+import { inspect, stripVTControlCharacters } from 'node:util';
 import { type CliOptions, normalizeUrl, parseArgs, UsageError } from './args';
 import { SetupError } from './browser';
 import { runCheck } from './commands/check';
@@ -23,7 +24,9 @@ import { DEFAULT_OUTPUT, runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
 import { runReplay } from './commands/replay';
 import { runScript } from './commands/run';
+import { exitOnSignals } from './exit';
 import { assertRecordFormat, recordNeedsFrames, viewportSuffix } from './export';
+import { explainPageError, PageError } from './page-error';
 import { requireFfmpeg } from './session';
 import { sweep } from './sweep';
 
@@ -130,11 +133,21 @@ const MISSING_TARGET = {
 
 type RunnableCommand = keyof typeof MISSING_TARGET;
 
+/** Runs a command that starts by opening a page, and says it in a line when that fails. */
+async function onPage<T>(target: string, run: (url: string) => Promise<T>): Promise<T> {
+  const url = normalizeUrl(target);
+  try {
+    return await run(url);
+  } catch (error) {
+    throw explainPageError(error, url) ?? error;
+  }
+}
+
 /**
  * Runs one command once, for one viewport.
  *
- * Returns false only when a `replay` failed, which is the sole outcome
- * the exit code depends on.
+ * Returns false when it ran and the answer is no: a `replay` with a failed
+ * step, a `check` of an error page. The exit code depends on it.
  */
 async function runOnce(
   command: RunnableCommand,
@@ -143,14 +156,13 @@ async function runOnce(
 ): Promise<boolean> {
   switch (command) {
     case 'demo':
-      await runDemo(normalizeUrl(target), options);
+      await onPage(target, (url) => runDemo(url, options));
       return true;
     case 'compare':
-      await runCompare(normalizeUrl(target), options);
+      await onPage(target, (url) => runCompare(url, options));
       return true;
     case 'check':
-      await runCheck(normalizeUrl(target), options);
-      return true;
+      return onPage(target, (url) => runCheck(url, options));
     case 'run':
       await runScript(target, options);
       return true;
@@ -160,6 +172,7 @@ async function runOnce(
 }
 
 async function main(): Promise<void> {
+  exitOnSignals();
   const { command, target, options, viewports } = parseArgs(process.argv.slice(2));
 
   if (command === 'help') {
@@ -204,6 +217,11 @@ main().catch((error: unknown) => {
     console.error(`\n${error.message}`);
     process.exit(1);
   }
-  console.error(error);
+  if (error instanceof PageError) {
+    console.error(error.message);
+    process.exit(1);
+  }
+  // Playwright colours its messages, and quotes the page in them.
+  console.error(stripVTControlCharacters(typeof error === 'string' ? error : inspect(error)));
   process.exit(1);
 });

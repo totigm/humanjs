@@ -13,8 +13,8 @@
  * "different" and the report says nothing. So each condition is captured
  * with time held still (CSS animations finished, timers and
  * requestAnimationFrame on a paused clock, caret hidden), the baseline is
- * captured twice to measure whatever still moves, and a condition counts as
- * different only by more than that.
+ * captured twice to find whatever still moves, and only the rest of the page
+ * is compared.
  *
  * The honest exception is reduced motion, which is about motion. A still
  * frame cannot prove that path either way, so this says so instead of
@@ -23,10 +23,11 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { BrowserContext, Page } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import type { CliOptions } from '../args';
+import { launchBrowser } from '../browser';
 import type { MediaSettings } from '../media';
-import { withContext } from '../session';
+import { openContext } from '../session';
 
 /** Where the screenshots land when `--out` is not given. */
 export const DEFAULT_OUT_DIR = 'humanjs-check';
@@ -79,37 +80,54 @@ const FROZEN_AT = Date.UTC(2026, 0, 1);
 const SETTLE_MS = 3000;
 
 /**
- * Pixels that may differ before a condition counts as rendering
- * differently, on a page that holds perfectly still. Anti-aliasing can
- * shift a handful of edge pixels between two loads of anything.
+ * Pixels that may differ between two loads of a page that holds perfectly
+ * still. Anti-aliasing can shift a handful of edge pixels between two loads of
+ * anything.
  */
 const STILL_PAGE_TOLERANCE_PX = 16;
 
-/** How two renders compare. `null` pixels: the pages are not the same size. */
-export interface Difference {
-  readonly differingPixels: number | null;
+/** What a page does on its own, found by loading the baseline more than once. */
+export interface Movement {
+  /**
+   * Pixels that differ between two loads of the baseline. They say nothing
+   * about a condition, so they are left out of every comparison. `null` when
+   * the two were not even the same size.
+   */
+  readonly movingPixels: number | null;
+  /**
+   * Pixels that a third load changed outside of those: something that is in
+   * another place every time, like the particles of a background. A condition
+   * will change about as many without meaning anything.
+   */
+  readonly strayPixels: number;
   readonly totalPixels: number;
 }
 
+/** What comparing a condition with the baseline says. */
+export type Verdict = 'different' | 'same' | 'unknown';
+
 /**
- * Whether a condition renders differently from the baseline, given how
- * much the baseline differs from itself across two loads (`noise`).
- *
- * A different page size is always a difference — something reflowed. A
- * difference has to clear twice the page's own movement, so the animated
- * corner that shifted between two baseline loads cannot carry a verdict
- * by itself.
+ * What a condition does to the page, given how many of the pixels that hold
+ * still it changed. `null` is another page size: something reflowed.
  */
-export function isDifferent(condition: Difference, noise: Difference): boolean {
-  if (condition.differingPixels === null) return true;
-  const ownMovement = noise.differingPixels ?? 0;
-  return condition.differingPixels > 2 * ownMovement + STILL_PAGE_TOLERANCE_PX;
+export function judge(changedPixels: number | null, movement: Movement): Verdict {
+  const { movingPixels, strayPixels, totalPixels } = movement;
+  // Nothing holds still to compare: the layout changes on every load, or the
+  // whole page is one animation.
+  if (movingPixels === null || movingPixels > 0.99 * totalPixels) return 'unknown';
+  if (changedPixels === null) return 'different';
+  return changedPixels > 2 * strayPixels + STILL_PAGE_TOLERANCE_PX ? 'different' : 'same';
+}
+
+/** Whether a page holds still, give or take an edge pixel. */
+function holdsStill({ movingPixels }: Movement): boolean {
+  return movingPixels !== null && movingPixels <= STILL_PAGE_TOLERANCE_PX;
 }
 
 export interface ConditionResult {
   readonly name: string;
   readonly file: string;
-  readonly changed: boolean;
+  readonly verdict: Verdict;
   readonly visibleInStill: boolean;
 }
 
@@ -120,7 +138,7 @@ export interface ConditionResult {
  * on, and the reduced-motion caveat is the line most likely to be
  * misread if it drifts.
  */
-export function describeResult(result: ConditionResult): string {
+export function describeResult(result: ConditionResult, movement: Movement): string {
   if (result.name === 'baseline') return `  ${result.name.padEnd(14)} ${result.file}`;
   if (!result.visibleInStill) {
     return (
@@ -129,27 +147,38 @@ export function describeResult(result: ConditionResult): string {
       '                 humanjs demo <url> --reduced-motion --record motion.mp4'
     );
   }
-  const verdict = result.changed
-    ? 'renders differently from baseline'
-    : 'identical to baseline — the page may have no branch for it';
+  const verdict = {
+    different: 'renders differently from baseline',
+    // Only what was compared can be called the same.
+    same: holdsStill(movement)
+      ? 'identical to baseline — the page may have no branch for it'
+      : 'no change in the part that holds still — the page may have no branch for it',
+    unknown: 'cannot tell, for the reason above — compare the screenshots by eye',
+  }[result.verdict];
   return `  ${result.name.padEnd(14)} ${result.file}\n                 ${verdict}`;
 }
 
+interface Capture {
+  readonly image: Buffer;
+  /** What the site answered with, when it answered over HTTP. */
+  readonly status: number | undefined;
+}
+
 /**
- * Loads the page in a fresh tab under `media` and captures it with time
- * held still. A fresh tab each time, so no state from the previous
- * condition — a scroll position, a dismissed banner — leaks into this one.
+ * Loads the page under `media` and captures it with time held still. In a
+ * profile of its own each time: a page that remembers its first visit (the
+ * theme it picked, a banner it already showed) would otherwise answer every
+ * later condition from memory.
  */
 async function capture(
-  context: BrowserContext,
+  browser: Browser,
   url: string,
   media: MediaSettings | null,
-): Promise<Buffer> {
-  const page = await context.newPage();
+  options: CliOptions,
+): Promise<Capture> {
+  const context = await openContext(browser, options, { ...BASELINE_MEDIA, ...media });
   try {
-    // Before navigating, so a page that reads the preference once at boot
-    // still sees it. The baseline needs nothing: the context carries it.
-    if (media) await page.emulateMedia(media);
+    const page = await context.newPage();
     // Paused before the first script runs, not after load: a clock that
     // runs in real time until the capture puts every timer-driven element
     // somewhere different on each load.
@@ -158,15 +187,18 @@ async function capture(
     // pause it has already passed is an error.
     await page.clock.install({ time: FROZEN_AT });
     await page.clock.pauseAt(FROZEN_AT + 1000);
-    await page.goto(url, { waitUntil: 'load' });
+    const response = await page.goto(url, { waitUntil: 'load' });
     await page.clock.runFor(SETTLE_MS);
-    return await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
+    return {
+      image: await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' }),
+      status: response?.status(),
+    };
   } finally {
-    await page.close();
+    await context.close();
   }
 }
 
-/** The slice of the browser's imaging API {@link compare} uses. */
+/** The slice of the browser's imaging API {@link countChangedPixels} uses. */
 interface BrowserImaging {
   createImageBitmap(blob: Blob): Promise<{ readonly width: number; readonly height: number }>;
   OffscreenCanvas: new (
@@ -186,12 +218,21 @@ interface BrowserImaging {
 }
 
 /**
- * Counts the pixels two PNGs disagree on, decoded by the browser already
- * open rather than by an image library this CLI would otherwise not need.
+ * Counts the pixels two screenshots disagree on, or returns `null` when they
+ * are not the same size. The pixels where `reference` and `alsoReference`, two
+ * loads of the same thing, already disagree are not counted.
+ *
+ * Decoded by the browser already open rather than by an image library this CLI
+ * would otherwise not need.
  */
-async function compare(page: Page, a: Buffer, b: Buffer): Promise<Difference> {
+export async function countChangedPixels(
+  page: Pick<Page, 'evaluate'>,
+  reference: Buffer,
+  screenshot: Buffer,
+  alsoReference: Buffer = reference,
+): Promise<number | null> {
   return page.evaluate(
-    async ([first, second]) => {
+    async (images) => {
       // Runs in the browser. This package compiles without the DOM library,
       // so the two browser globals it needs are named here.
       const browser = globalThis as unknown as BrowserImaging;
@@ -202,87 +243,124 @@ async function compare(page: Page, a: Buffer, b: Buffer): Promise<Difference> {
         const context = canvas.getContext('2d');
         if (!context) throw new Error('no 2d context to compare screenshots in');
         context.drawImage(bitmap, 0, 0);
-        return context.getImageData(0, 0, bitmap.width, bitmap.height);
+        const { width, height, data } = context.getImageData(0, 0, bitmap.width, bitmap.height);
+        // One number per pixel, instead of four per pixel to compare.
+        return { width, height, pixels: new Uint32Array(data.buffer) };
       };
-      const [x, y] = await Promise.all([decode(first), decode(second)]);
-      const totalPixels = x.width * x.height;
-      if (x.width !== y.width || x.height !== y.height) {
-        return { differingPixels: null, totalPixels };
+      const [a, b, again] = await Promise.all([
+        decode(images.reference),
+        decode(images.screenshot),
+        decode(images.alsoReference),
+      ]);
+      if (a.width !== b.width || a.height !== b.height) return null;
+      let changed = 0;
+      for (let i = 0; i < a.pixels.length; i += 1) {
+        if (a.pixels[i] !== b.pixels[i] && a.pixels[i] === again.pixels[i]) changed += 1;
       }
-      let differingPixels = 0;
-      for (let i = 0; i < x.data.length; i += 4) {
-        if (
-          x.data[i] !== y.data[i] ||
-          x.data[i + 1] !== y.data[i + 1] ||
-          x.data[i + 2] !== y.data[i + 2] ||
-          x.data[i + 3] !== y.data[i + 3]
-        ) {
-          differingPixels += 1;
-        }
-      }
-      return { differingPixels, totalPixels };
+      return changed;
     },
-    [a.toString('base64'), b.toString('base64')] as const,
+    {
+      reference: reference.toString('base64'),
+      screenshot: screenshot.toString('base64'),
+      alsoReference: alsoReference.toString('base64'),
+    },
   );
 }
 
 /** The line that says the page moves on its own, or null when it does not. */
-export function describeNoise(noise: Difference): string | null {
-  if (noise.differingPixels === null) {
-    return (
-      'The page lays itself out differently on every load, so the verdicts below\n' +
-      'only count changes beyond that — treat them with care.'
-    );
+export function describeMovement(movement: Movement): string | null {
+  const { movingPixels, totalPixels } = movement;
+  if (movingPixels === null) {
+    return 'The page comes out in a different size on every load, so nothing can be told from comparing.';
   }
-  if (noise.differingPixels <= STILL_PAGE_TOLERANCE_PX) return null;
+  if (holdsStill(movement)) return null;
+  const share = (100 * movingPixels) / totalPixels;
+  const percent = share < 1 ? 'less than 1%' : `${Math.round(share)}%`;
   return (
-    `Part of the page moves on its own (${noise.differingPixels} px differ between two loads ` +
-    'with time held still);\na condition counts as different only by clearly more than that.'
+    `Part of the page changes on every load, even with time held still (${percent} of it).\n` +
+    'That part is left out of the comparison.'
   );
 }
 
-export async function runCheck(url: string, options: CliOptions): Promise<void> {
+/** Width and height of a PNG, from its header. */
+function pixelsIn(png: Buffer): number {
+  return png.readUInt32BE(16) * png.readUInt32BE(20);
+}
+
+/** Finds out what a page does on its own, given one load of it and a way to get more. */
+export async function measureMovement(
+  page: Pick<Page, 'evaluate'>,
+  baseline: Buffer,
+  load: () => Promise<Buffer>,
+): Promise<Movement & { readonly again: Buffer }> {
+  const totalPixels = pixelsIn(baseline);
+  const again = await load();
+  const movingPixels = await countChangedPixels(page, baseline, again);
+  if (movingPixels === null || movingPixels <= STILL_PAGE_TOLERANCE_PX) {
+    return { movingPixels, strayPixels: 0, totalPixels, again };
+  }
+  const strayPixels = await countChangedPixels(page, baseline, await load(), again);
+  return strayPixels === null
+    ? { movingPixels: null, strayPixels: 0, totalPixels, again }
+    : { movingPixels, strayPixels, totalPixels, again };
+}
+
+/** Returns false when what answered was an error page. */
+export async function runCheck(url: string, options: CliOptions): Promise<boolean> {
   const outDir = options.outDir ?? DEFAULT_OUT_DIR;
   await mkdir(outDir, { recursive: true });
 
+  const { headless } = options;
+  const browser = await launchBrowser({ headless });
+  const load = async (media: MediaSettings | null): Promise<Capture> => {
+    if (media?.forcedColors !== 'active') return capture(browser, url, media, options);
+    const highContrast = await launchBrowser({ headless, highContrast: true });
+    try {
+      return await capture(highContrast, url, media, options);
+    } finally {
+      await highContrast.close();
+    }
+  };
+
   const results: ConditionResult[] = [];
-  let noise: Difference = { differingPixels: 0, totalPixels: 0 };
-  await withContext(
-    options,
-    async (context) => {
-      // A blank tab to compare screenshots in, kept apart from the page.
-      const workbench = await context.newPage();
+  let movement: Movement = { movingPixels: 0, strayPixels: 0, totalPixels: 0 };
+  let failedWith: number | null = null;
+  try {
+    // A blank tab to compare screenshots in, kept apart from the page.
+    const workbench = await browser.newPage();
 
-      let baseline: Buffer | null = null;
-      for (const condition of CONDITIONS) {
-        const buffer = await capture(context, url, condition.media);
-        const file = join(outDir, `${condition.name}.png`);
-        await writeFile(file, buffer);
+    let baseline: { readonly image: Buffer; readonly again: Buffer } | null = null;
+    for (const { name, media, visibleInStill } of CONDITIONS) {
+      const { image, status } = await load(media);
+      if (status !== undefined && status >= 400) failedWith ??= status;
+      const file = join(outDir, `${name}.png`);
+      await writeFile(file, image);
 
-        if (baseline === null) {
-          baseline = buffer;
-          // The page against itself: whatever still differs is movement the
-          // page makes on its own, not a response to any condition.
-          noise = await compare(workbench, baseline, await capture(context, url, condition.media));
-          results.push({ name: condition.name, file, changed: false, visibleInStill: true });
-          continue;
-        }
-
-        const difference = await compare(workbench, baseline, buffer);
-        results.push({
-          name: condition.name,
-          file,
-          changed: isDifferent(difference, noise),
-          visibleInStill: condition.visibleInStill,
-        });
+      if (baseline === null) {
+        const measured = await measureMovement(
+          workbench,
+          image,
+          async () => (await load(media)).image,
+        );
+        movement = measured;
+        baseline = { image, again: measured.again };
+        results.push({ name, file, verdict: 'same', visibleInStill });
+        continue;
       }
-    },
-    // The conditions are what this command goes through itself, from here.
-    BASELINE_MEDIA,
-  );
+
+      const changed = await countChangedPixels(workbench, baseline.image, image, baseline.again);
+      results.push({ name, file, verdict: judge(changed, movement), visibleInStill });
+    }
+  } finally {
+    await browser.close();
+  }
 
   console.log(`\nchecked ${url} at ${options.viewport.width}×${options.viewport.height}\n`);
-  const noiseLine = describeNoise(noise);
-  if (noiseLine) console.log(`${noiseLine}\n`);
-  for (const result of results) console.log(describeResult(result));
+  if (failedWith !== null) {
+    console.log(`The site answered ${failedWith}, so this is its error page.\n`);
+  }
+  const movementLine = describeMovement(movement);
+  if (movementLine) console.log(`${movementLine}\n`);
+  for (const result of results) console.log(describeResult(result, movement));
+  return failedWith === null;
 }
