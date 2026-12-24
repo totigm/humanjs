@@ -183,6 +183,14 @@ export interface TimelineEvent {
   /** Error message, present only if the action threw. */
   readonly error?: string;
   /**
+   * For `type` / `paste` into an empty field: what it held once the action was
+   * done, which is not always the text that went in — a page may reformat it.
+   * Exported tests assert it. Kept under the same rules as `inputValue`, and
+   * absent when the element has no value (contenteditable) or already had one,
+   * because where the new text lands then varies between runs.
+   */
+  readonly fieldValue?: string;
+  /**
    * For `type` / `paste`: the actual text written, captured when
    * `captureInputs` is on (the default). Omitted when capture is off or the
    * target is a password field (always masked). Flows into exported code.
@@ -195,8 +203,11 @@ export interface Timeline {
   readonly version: 1;
   /** Optional label for the recording (used as the generated test's title). */
   readonly name?: string;
+  /** The personality's name. On its own, it only identifies a built-in preset. */
   readonly personality: string;
-  readonly seed: string | null;
+  /** The whole personality, present when it is anything but an unmodified preset. */
+  readonly personalityProfile?: import('@humanjs/core').Personality;
+  readonly seed: number | string | null;
   readonly speed: string;
   readonly durationMs: number;
   readonly events: readonly TimelineEvent[];
@@ -206,7 +217,8 @@ export interface Timeline {
 export interface RecordingTimelineSource {
   readonly name?: string;
   readonly personality: string;
-  readonly seed: string | null;
+  readonly personalityProfile?: Timeline['personalityProfile'];
+  readonly seed: number | string | null;
   readonly speed: string;
   readonly events: readonly TimelineEvent[];
 }
@@ -274,6 +286,9 @@ export class Recording {
       version: 1,
       ...(this.#timelineSource.name !== undefined ? { name: this.#timelineSource.name } : {}),
       personality: this.#timelineSource.personality,
+      ...(this.#timelineSource.personalityProfile
+        ? { personalityProfile: this.#timelineSource.personalityProfile }
+        : {}),
       seed: this.#timelineSource.seed,
       speed: this.#timelineSource.speed,
       durationMs: this.durationMs,
