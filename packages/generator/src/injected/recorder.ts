@@ -10,6 +10,7 @@ import {
   textFieldOf,
 } from './dom';
 import { Drags } from './pointer';
+import { pressOf } from './press';
 import { Scrolling } from './scrolling';
 import { watchSelection } from './selection';
 import { SensitiveFields } from './sensitive';
@@ -18,8 +19,12 @@ import { Typing } from './typing';
 
 declare global {
   interface Window {
-    /** Guard so a re-injected script doesn't double-bind listeners. */
-    __humanjsRecording?: boolean;
+    /**
+     * The document being recorded, so that a re-injected script does not bind
+     * its listeners twice. A window can go on to another document: a tab the
+     * page opens starts out blank, and keeps its window for what it loads.
+     */
+    __humanjsRecording?: Document;
   }
 }
 
@@ -69,8 +74,8 @@ const USES_SPACE = 'button,summary,input,select,textarea';
 const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 
 export function installRecorder(): void {
-  if (window.__humanjsRecording) return;
-  window.__humanjsRecording = true;
+  if (window.__humanjsRecording === document) return;
+  window.__humanjsRecording = document;
 
   const steps = new Steps();
   const typing = new Typing(steps, new SensitiveFields(document));
@@ -79,10 +84,19 @@ export function installRecorder(): void {
   const scrolling = new Scrolling(steps);
   steps.onBefore = () => typing.close();
 
-  const on = <K extends keyof DocumentEventMap>(
+  // On the window, before anything of the page's is there to stop the event.
+  // One the page made up is not the person's: what made it is, and is recorded.
+  const onAny = <K extends keyof WindowEventMap>(
     type: K,
-    listener: (event: DocumentEventMap[K]) => void,
-  ): void => document.addEventListener(type, listener, { capture: true, passive: true });
+    listener: (event: WindowEventMap[K]) => void,
+  ): void => window.addEventListener(type, listener, { capture: true, passive: true });
+  const on = <K extends keyof WindowEventMap>(
+    type: K,
+    listener: (event: WindowEventMap[K]) => void,
+  ): void =>
+    onAny(type, (event) => {
+      if (event.isTrusted) listener(event);
+    });
 
   // Throttled "a gesture happened" ping. Lets the CLI tell a navigation caused
   // by interaction (clicked link, form submit, search-as-you-type) from a
@@ -102,7 +116,7 @@ export function installRecorder(): void {
     steps.flush('enter');
     typing.before(eventElement(event));
   });
-  on('input', (event) => {
+  onAny('input', (event) => {
     const el = eventElement(event);
     if (clicks.input(el, event)) return;
     // A page that fills in a field does it again when the flow is replayed.
@@ -114,26 +128,32 @@ export function installRecorder(): void {
     scrolling.keyboard();
     typing.input(el, (event as InputEvent).inputType ?? '');
   });
-  on('paste', (event) => {
-    if (event.isTrusted) typing.paste(eventElement(event));
-  });
+  on('paste', (event) => typing.paste(eventElement(event)));
   // Leaving a field sends its value without waiting for a pause.
   on('focusout', () => typing.send());
 
   // --- Pointer.
   on('pointerdown', (event) => {
+    steps.flush('press');
     typing.settle();
     gesture();
-    clicks.pointerDown();
-    drags.pointerDown(event);
+    const pressed = pressOf(event);
+    clicks.pointerDown(pressed);
+    drags.pointerDown(pressed);
   });
   on('pointermove', (event) => drags.pointerMove(event));
-  on('pointerup', (event) => drags.pointerUp(event));
-  on('pointercancel', () => drags.pointerCancel());
+  on('pointerup', (event) => {
+    if (drags.pointerUp(event)) clicks.notClicked();
+    else clicks.released(event);
+  });
+  on('pointercancel', () => {
+    drags.pointerCancel();
+    clicks.notClicked();
+  });
   on('dragstart', (event) => drags.dragStart(event));
   on('drop', (event) => drags.drop(event));
   on('dragend', () => drags.dragEnd());
-  on('click', (event) => {
+  onAny('click', (event) => {
     if (!drags.justDragged) clicks.click(event);
   });
   on('contextmenu', (event) => {

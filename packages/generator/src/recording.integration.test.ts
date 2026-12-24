@@ -309,7 +309,7 @@ const scenarios: Scenario[] = [
     act: async (page) => {
       await page.locator('#plus').click({ clickCount: 3 });
     },
-    steps: Array(3).fill('click role=button[name="+"]'),
+    steps: ['doubleClick role=button[name="+"]', 'click role=button[name="+"]'],
   },
   {
     name: 'Enter and Space press a button once',

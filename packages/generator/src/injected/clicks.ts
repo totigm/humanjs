@@ -7,15 +7,18 @@ import {
   isRange,
   isRendered,
   isToggle,
+  textFieldOf,
 } from './dom';
+import { isOutOfReach, isOver, type Press, selectedText } from './press';
 import { type Steps, targetParams } from './steps';
-
-/** The text selected in the page, outside of any field. */
-export const selectedText = (): string => window.getSelection()?.toString() ?? '';
 
 /**
  * Records clicks, and what a click changes: a checkbox, a radio, a list, a
  * file.
+ *
+ * A click is on what was pressed. The browser says otherwise when the page
+ * reacts to the press: with a list open over the button, the click lands on the
+ * page behind it, and with the pressed option gone there is no click at all.
  *
  * The browser also makes clicks of its own. Enter on a button, or in a form,
  * clicks it; a label clicks its control; a page's code can click anything.
@@ -34,20 +37,46 @@ export class Clicks {
     readonly toggle: HTMLInputElement;
     readonly params: Record<string, unknown>;
   } | null = null;
+  /** The press a click has not come of yet. */
+  #press: Press | null = null;
   #selectedBefore = '';
-  #lastClick: string | null = null;
+  #lastClick: {
+    readonly key: string;
+    readonly el: Element;
+    readonly params: Record<string, unknown>;
+  } | null = null;
 
   constructor(steps: Steps) {
     this.#steps = steps;
   }
 
-  pointerDown(): void {
+  pointerDown(press: Press | null): void {
     this.#enterDown = false;
-    this.#selectedBefore = selectedText();
+    this.#press = press;
+    this.#selectedBefore = press?.selected ?? selectedText();
+  }
+
+  /** The pointer went up where it went down. The click, if there is one, comes with that. */
+  released(event: PointerEvent): void {
+    // The click of a finger comes later, once it is clear that it was a tap.
+    if (event.pointerType === 'touch') return;
+    const press = this.#press;
+    if (!press || isOwnStep(press.el) || !isOver(press, event)) return;
+    this.#steps.later('press', 0, () => {
+      if (this.#press === press && isOutOfReach(press)) {
+        this.#clicked(press.el, press.params, event);
+      }
+    });
+  }
+
+  /** What was pressed is not going to be clicked. */
+  notClicked(): void {
+    this.#press = null;
   }
 
   keyDown(key: string): void {
     this.#enterDown = key === 'Enter';
+    this.#press = null;
   }
 
   keyUp(): void {
@@ -62,7 +91,7 @@ export class Clicks {
     if (isFileInput(el)) {
       // Clicking a file input only opens the system's dialog, which nothing can
       // replay. When the page does it, so did the click on its styled button.
-      if (!event.isTrusted) this.#steps.retractIfLast(this.#lastClick);
+      if (!event.isTrusted) this.#steps.retractIfLast(this.#lastClick?.key);
       return;
     }
     if (!event.isTrusted) return;
@@ -74,6 +103,14 @@ export class Clicks {
       return;
     }
 
+    const press = event.detail === 0 ? null : this.#press;
+    this.#press = null;
+    if (press && !path.includes(press.el) && isOver(press, event)) {
+      if (!isOwnStep(press.el)) this.#clicked(press.el, press.params, event);
+      return;
+    }
+    const found = press?.el === el ? press.params : null;
+
     const label = path.find((node): node is HTMLLabelElement => node instanceof HTMLLabelElement);
     const control = el === label ? label.control : null;
     this.#labelled = control;
@@ -84,23 +121,38 @@ export class Clicks {
       }, 0);
     }
     const subject = control ?? el;
-    if (isFileInput(subject) || isPicker(subject) || isRange(subject)) return;
-    if (el instanceof HTMLSelectElement || el instanceof HTMLOptionElement) return;
     if (isToggle(subject)) {
       // Styled checkboxes hide the real one. Its label is what can be pointed
       // at, and checking a label checks its control.
-      const params = targetParams(isRendered(subject) ? subject : el);
-      this.#toggling = { toggle: subject, params };
+      const target = isRendered(subject) ? subject : el;
+      const params = (target === el && found) || targetParams(target);
+      this.#toggling = { toggle: subject, params: { ...params, ...heldKeys(event) } };
       this.#steps.later('toggle', 0, () => this.#clickedInstead());
       return;
     }
 
-    if (!isInteractive(el) && this.#isSelecting()) {
-      // The first click of a double click went out as a click. It was not one.
-      if (event.detail >= 2) this.#steps.retractIfLast(this.#lastClick);
+    if (isOwnStep(subject) || isOwnStep(el)) return;
+
+    // A double click on text selects a word of it, and may be for the page as
+    // well. The first and the third click of three are only about the selection.
+    if (!isInteractive(el) && event.detail !== 2 && this.#isSelecting()) {
+      if (event.detail > 2) this.#steps.retractIfLast(this.#lastClick?.key);
       return;
     }
-    this.#lastClick = this.#steps.add({ type: 'click', params: targetParams(el) });
+    this.#clicked(el, found ?? targetParams(el), event);
+  }
+
+  /** Record a click, or make the last one a double click when this is the other half of it. */
+  #clicked(el: Element, target: Record<string, unknown>, event: MouseEvent): void {
+    this.#press = null;
+    // In a text, holding Shift selects up to the click, which the text will show.
+    const params = textFieldOf(el) ? target : { ...target, ...heldKeys(event) };
+    const first = this.#lastClick;
+    if (event.detail === 2 && first?.el === el && this.#steps.isLast(first.key)) {
+      this.#steps.put(first.key, { type: 'doubleClick', params: first.params });
+      return;
+    }
+    this.#lastClick = { key: this.#steps.add({ type: 'click', params }), el, params };
   }
 
   /**
@@ -156,4 +208,23 @@ export class Clicks {
       params: clicked ?? targetParams(toggle),
     });
   }
+}
+
+/** Controls that a click changes, or opens something of the browser's own on: the change is the step. */
+const isOwnStep = (el: Element): boolean =>
+  isFileInput(el) ||
+  isPicker(el) ||
+  isRange(el) ||
+  isToggle(el) ||
+  el instanceof HTMLSelectElement ||
+  el instanceof HTMLOptionElement;
+
+/** The keys held during a click, as a param of its step. */
+function heldKeys(event: MouseEvent): { readonly modifiers?: readonly string[] } {
+  const modifiers = [
+    ...(event.metaKey || event.ctrlKey ? ['Mod'] : []),
+    ...(event.shiftKey ? ['Shift'] : []),
+    ...(event.altKey ? ['Alt'] : []),
+  ];
+  return modifiers.length > 0 ? { modifiers } : {};
 }

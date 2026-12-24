@@ -24,14 +24,14 @@ export function parentOf(el: Element): Element | null {
   return root instanceof ShadowRoot ? root.host : null;
 }
 
-/** Whether one of the two is inside the other, or both are the same element. */
-export function related(a: Element, b: Element): boolean {
-  const contains = (outer: Element, inner: Element): boolean => {
-    for (let el: Element | null = inner; el; el = parentOf(el)) if (el === outer) return true;
-    return false;
-  };
-  return contains(a, b) || contains(b, a);
+/** Whether `inner` is `outer`, or inside it. */
+export function contains(outer: Element, inner: Element): boolean {
+  for (let el: Element | null = inner; el; el = parentOf(el)) if (el === outer) return true;
+  return false;
 }
+
+/** Whether one of the two is inside the other, or both are the same element. */
+export const related = (a: Element, b: Element): boolean => contains(a, b) || contains(b, a);
 
 /** `scope` and every open shadow root below it, in the order Playwright visits them. */
 export function searchRoots(scope: ParentNode): ParentNode[] {

@@ -73,9 +73,14 @@ export class Steps {
     return this.#last?.el === el ? this.#last.key : null;
   }
 
+  /** Whether nothing followed the step sent under `key`. */
+  isLast(key: string): boolean {
+    return this.#last?.key === key;
+  }
+
   /** Take back the last step, when it is `key` and nothing followed it. */
-  retractIfLast(key: string | null): void {
-    if (key === null || this.#last?.key !== key) return;
+  retractIfLast(key: string | undefined): void {
+    if (key === undefined || !this.isLast(key)) return;
     this.#last = null;
     this.retract(key);
   }
