@@ -6,7 +6,7 @@
   <a href="https://github.com/totigm/humanjs"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-totigm%2Fhumanjs-181717?logo=github"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/totigm/humanjs/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/generator"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
 </p>
 
 Visual recorder for [HumanJS](https://humanjs.dev) — record your clicks in a real browser and export a clean, **humanized** Playwright test.
@@ -75,7 +75,7 @@ Export as `.spec.ts` / `.test.ts` for the spec above, or `.ts` for a standalone 
 - The local dashboard binds to `127.0.0.1` only.
 - Captured passwords are always masked; use the secret-field toggle to wire other sensitive values to environment variables.
 
-See [`ROADMAP.md`](./ROADMAP.md) for what's next (in-app replay, video/GIF export, mid-timeline re-record).
+See [`ROADMAP.md`](./ROADMAP.md) for what's next (inserting and re-recording steps mid-timeline).
 
 ## License
 
