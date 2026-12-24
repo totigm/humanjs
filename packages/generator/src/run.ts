@@ -1,61 +1,73 @@
-import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
-import { type PresetName, recordReplay, replayTimeline } from '@humanjs/playwright';
-import { chromium } from 'playwright';
+import { recordReplay, replayTimeline } from '@humanjs/playwright';
+import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { attachCapture } from './capture/attach';
-import { type ExportFormat, generateCode } from './export';
 import { openInBrowser } from './open-browser';
-import type { ClientMessage, ServerMessage } from './protocol';
 import { createDashboardServer } from './server';
-import { TimelineStore } from './timeline-store';
+import { Session } from './session';
 
-/** Built-in personalities the dashboard switcher offers. */
-const PERSONALITIES = ['careful', 'fast', 'distracted', 'precise'] as const;
+export interface OpenOptions {
+  /** Runs the browser without a window. For tests; recording needs one. */
+  readonly headless?: boolean;
+  /** Where exports are written. Defaults to the working directory. */
+  readonly outputDir?: string;
+  /** The bundled in-page recorder, when it is not the one next to this file. */
+  readonly recorderPath?: string;
+  /** Called once, when the last recorded page is gone. */
+  readonly onRecordingClosed?: () => void;
+}
 
-/** Default output filenames per format, written to the CLI's working directory. */
-const OUTPUT_FILE: Record<ExportFormat, string> = {
-  spec: 'humanjs-recording.spec.ts',
-  script: 'humanjs-recording.ts',
-};
+export interface OpenSession {
+  /** The dashboard link, token included. */
+  readonly url: string;
+  /** The page being recorded. */
+  readonly page: Page;
+  close(): Promise<void>;
+}
 
 /**
- * Launch a recording session: start the local dashboard, open a real Chromium
- * window at `targetUrl`, capture interactions into an editable timeline, and let
- * the dashboard curate it (delete / reorder / relabel / edit / pick selectors /
- * add assertions / mark secrets / switch personality) with a live code preview,
- * then export a `.spec.ts` / `.ts`. Runs until the browser closes or the
- * process is interrupted.
+ * Open a recording session: the local dashboard server, and a browser whose
+ * interactions are captured into an editable timeline. The dashboard curates it
+ * (delete / reorder / relabel / edit / pick selectors / add assertions / mark
+ * secrets / switch personality) with a live code preview, replays it, and
+ * exports it.
+ *
+ * The session outlives the recording window. Closing the window is how people
+ * say "done recording", and what they recorded exists only here until they
+ * export it.
  */
-export async function start(targetUrl: string): Promise<void> {
+export async function openSession(
+  targetUrl: string,
+  options: OpenOptions = {},
+): Promise<OpenSession> {
+  const outputDir = options.outputDir ?? process.cwd();
   const server = await createDashboardServer();
-  const store = new TimelineStore();
-  let personality: PresetName = 'careful';
-  // Assigned once the browser launches (below); the replay handler — only
-  // reachable via a dashboard command, which can't arrive before launch —
-  // closes over it.
-  let browser: Awaited<ReturnType<typeof chromium.launch>>;
   let replayController: AbortController | null = null;
   // One in-flight replay/export at a time (both pop a fresh window and replay).
   let busy = false;
-
-  const previewCode = (): string => generateCode(store.list(), { format: 'spec', personality });
-
-  const stateMessage = (): ServerMessage => ({
-    type: 'state',
+  const session = new Session({
     targetUrl,
-    steps: store.list(),
-    personality,
-    personalities: [...PERSONALITIES],
-    code: previewCode(),
+    server,
+    outputDir,
+    replay: () => void runReplay(),
+    cancelReplay: () => replayController?.abort(),
+    exportVideo: (format) => void exportVideo(format),
   });
 
-  const broadcastState = (): void => server.broadcast(stateMessage());
-
-  const exportTimeline = async (format: ExportFormat): Promise<void> => {
-    const path = resolve(process.cwd(), OUTPUT_FILE[format]);
-    await writeFile(path, generateCode(store.list(), { format, personality }), 'utf8');
-    server.broadcast({ type: 'exported', path });
-    console.log(`  Exported ${format === 'spec' ? 'test' : 'script'} → ${path}`);
+  // Signals are ours: Playwright's own handlers would close the browser and
+  // exit before the session is done closing.
+  const launch = (): Promise<Browser> =>
+    chromium.launch({
+      headless: options.headless ?? false,
+      handleSIGINT: false,
+      handleSIGTERM: false,
+      handleSIGHUP: false,
+    });
+  let currentBrowser: Browser | undefined;
+  // Where closing the last window ends the browser, replaying needs a new one.
+  const liveBrowser = async (): Promise<Browser> => {
+    if (!currentBrowser?.isConnected()) currentBrowser = await launch();
+    return currentBrowser;
   };
 
   // Replay the curated timeline in a fresh, capture-free window (so it can't
@@ -63,7 +75,7 @@ export async function start(targetUrl: string): Promise<void> {
   // the first failure; cancellable; the window is always closed afterwards.
   const runReplay = async (): Promise<void> => {
     if (busy) return; // a replay or export is already in flight
-    const steps = store.list();
+    const { steps, personality } = session.snapshot();
     if (steps.length === 0) return;
     busy = true;
     const stepId = (index: number): string | undefined => steps[index]?.id;
@@ -74,8 +86,9 @@ export async function start(targetUrl: string): Promise<void> {
     // Created inside the try so a newContext/newPage failure still resets state
     // and broadcasts a `replayDone` — otherwise Run would stay disabled and the
     // dashboard would be stuck "running".
-    let context: Awaited<ReturnType<typeof browser.newContext>> | undefined;
+    let context: BrowserContext | undefined;
     try {
+      const browser = await liveBrowser();
       context = await browser.newContext({ viewport: null });
       const page = await context.newPage();
       const result = await replayTimeline(page, steps, {
@@ -115,16 +128,17 @@ export async function start(targetUrl: string): Promise<void> {
   // user watches the clean replay happen; the window/frames are always released.
   const exportVideo = async (format: 'mp4' | 'gif'): Promise<void> => {
     if (busy) return;
-    const steps = store.list();
+    const { steps, personality } = session.snapshot();
     if (steps.length === 0) return;
     busy = true;
-    const path = resolve(process.cwd(), `humanjs-recording.${format}`);
-    let context: Awaited<ReturnType<typeof browser.newContext>> | undefined;
+    const path = resolve(outputDir, `humanjs-recording.${format}`);
+    let context: BrowserContext | undefined;
     let recording: Awaited<ReturnType<typeof recordReplay>> | undefined;
     // A failing step doesn't throw (recordReplay returns a partial Recording) —
     // capture the first failure so we can flag the video as truncated.
     let firstFailure: { index: number; type: string; error?: string } | undefined;
     try {
+      const browser = await liveBrowser();
       context = await browser.newContext({ viewport: null });
       const page = await context.newPage();
       recording = await recordReplay(page, steps, {
@@ -153,86 +167,71 @@ export async function start(targetUrl: string): Promise<void> {
     }
   };
 
-  const handleCommand = (message: ClientMessage): void => {
-    switch (message.type) {
-      case 'delete':
-        store.delete(message.id);
-        break;
-      case 'move':
-        store.move(message.id, message.toIndex);
-        break;
-      case 'reorder':
-        store.reorder(message.ids);
-        break;
-      case 'update':
-        store.update(message.id, message.patch);
-        break;
-      case 'addAssert':
-        store.addAssert(message.afterId, message.kind, message.target, message.value);
-        break;
-      case 'setPersonality':
-        if ((PERSONALITIES as readonly string[]).includes(message.personality)) {
-          // Guarded by the includes() check above — it's one of PERSONALITIES.
-          personality = message.personality as PresetName;
-        }
-        break;
-      case 'export':
-        if (message.format === 'mp4' || message.format === 'gif') void exportVideo(message.format);
-        else void exportTimeline(message.format);
-        return; // export replies with `exported` / `exportFailed`, not a state refresh
-      case 'replay':
-        void runReplay();
-        return; // replay streams its own `replay*` messages
-      case 'cancelReplay':
-        replayController?.abort();
-        return;
-    }
-    broadcastState();
-  };
-
-  server.wss.on('connection', (socket) => {
-    socket.send(JSON.stringify(stateMessage()));
-    socket.on('message', (data) => {
-      try {
-        handleCommand(JSON.parse(data.toString()) as ClientMessage);
-      } catch {
-        // Ignore malformed frames.
-      }
-    });
-  });
-
-  browser = await chromium.launch({ headless: false });
+  const browser = await liveBrowser();
   // `viewport: null` lets the page fill the real window — a person drives this.
   const context = await browser.newContext({ viewport: null });
   // Attach capture before the first page exists so the init script applies.
-  await attachCapture(context, (action) => {
-    store.append({
-      type: action.type,
-      params: action.params,
-      tMs: 0,
-      durationMs: 0,
-      ...(action.inputValue === undefined ? {} : { inputValue: action.inputValue }),
+  await attachCapture(context, (action) => session.capture(action), options.recorderPath);
+
+  let recordingClosed = false;
+  const onRecordingClosed = (): void => {
+    if (recordingClosed) return;
+    recordingClosed = true;
+    session.recordingClosed();
+    options.onRecordingClosed?.();
+  };
+  context.on('page', (opened) => {
+    opened.on('close', () => {
+      if (context.pages().length === 0) onRecordingClosed();
     });
-    broadcastState();
   });
+  // A crash, or a platform where the browser goes with its last window.
+  browser.on('disconnected', onRecordingClosed);
+
   const page = await context.newPage();
+
+  return {
+    url: server.url,
+    page,
+    async close() {
+      recordingClosed = true; // closing the session is not the person closing the window
+      session.close();
+      await currentBrowser?.close().catch(() => {});
+      await server.close();
+    },
+  };
+}
+
+/**
+ * The command line: open a session on `targetUrl`, show its dashboard, and keep
+ * it running until the process is interrupted.
+ */
+export async function start(targetUrl: string): Promise<void> {
+  const session = await openSession(targetUrl, {
+    onRecordingClosed: () => {
+      console.log('');
+      console.log('  The recording window was closed. Your steps are still in the dashboard:');
+      console.log(`  ${session.url}`);
+      console.log('  Export them from there. Press Ctrl+C to end the session.');
+      console.log('');
+    },
+  });
 
   let closing = false;
   const shutdown = async (): Promise<void> => {
     if (closing) return;
     closing = true;
-    await browser.close().catch(() => {});
-    await server.close();
+    await session.close();
     process.exit(0);
   };
-  process.on('SIGINT', () => void shutdown());
-  process.on('SIGTERM', () => void shutdown());
-  browser.on('disconnected', () => void shutdown());
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) {
+    process.on(signal, () => void shutdown());
+  }
 
-  openInBrowser(server.url);
+  openInBrowser(session.url);
 
   try {
-    await page.goto(targetUrl);
+    await session.page.goto(targetUrl);
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
     console.warn(`  Couldn't load ${targetUrl}: ${reason}`);
@@ -241,9 +240,10 @@ export async function start(targetUrl: string): Promise<void> {
 
   console.log('');
   console.log('  HumanJS Generator');
-  console.log(`  Dashboard:  ${server.url}`);
+  console.log(`  Dashboard:  ${session.url}`);
   console.log(`  Recording:  ${targetUrl}`);
   console.log('');
-  console.log('  Interact with the Chromium window. Close it or press Ctrl+C to stop.');
+  console.log('  Interact with the Chromium window, then export from the dashboard.');
+  console.log('  The dashboard only opens with the link above. Press Ctrl+C to end the session.');
   console.log('');
 }

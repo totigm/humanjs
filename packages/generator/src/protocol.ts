@@ -30,11 +30,19 @@ export interface StepPatch {
 /** Per-step replay status, shown as a badge in the editor. */
 export type ReplayStatus = 'running' | 'pass' | 'fail';
 
+/**
+ * Whether new actions still become steps: `live` while the recording window is
+ * open, `full` when the recording holds as many steps as it can, `closed` once
+ * the window is gone. Editing, replaying and exporting work in all three.
+ */
+export type RecordingStatus = 'live' | 'full' | 'closed';
+
 /** CLI → dashboard. */
 export type ServerMessage =
   | {
       readonly type: 'state';
       readonly targetUrl: string;
+      readonly recording: RecordingStatus;
       readonly steps: readonly Step[];
       readonly personality: string;
       readonly personalities: readonly string[];

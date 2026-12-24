@@ -1,6 +1,6 @@
 import type { TimelineEvent } from '@humanjs/playwright';
 import { describe, expect, it } from 'vitest';
-import { TimelineStore } from './timeline-store';
+import { MAX_STEPS, TimelineStore } from './timeline-store';
 
 function ev(
   type: string,
@@ -102,5 +102,35 @@ describe('TimelineStore', () => {
     const last = store.list().at(-1);
     expect(last?.type).toBe('assert');
     expect(last?.params).toEqual({ kind: 'url', value: '/done' });
+  });
+
+  it('appends an assertion whose step was deleted meanwhile', () => {
+    const store = seed('click', 'press');
+    const firstId = store.list()[0]?.id ?? '';
+    store.delete(firstId);
+    store.addAssert(firstId, 'visible', '.banner');
+    expect(store.list().map((s) => s.type)).toEqual(['press', 'assert']);
+  });
+
+  it('never changes a list it has handed out', () => {
+    const store = seed('a', 'b', 'c');
+    const before = store.list();
+    const ids = before.map((s) => s.id);
+    store.append(ev('d'));
+    store.move(ids[2] ?? '', 0);
+    store.addAssert(ids[0] ?? '', 'visible', '.banner');
+    store.update(ids[1] ?? '', { label: 'changed' });
+    store.reorder([...ids].reverse());
+    store.delete(ids[0] ?? '');
+    expect(before.map((s) => s.type)).toEqual(['a', 'b', 'c']);
+    expect(before.map((s) => s.params.label)).toEqual([undefined, undefined, undefined]);
+  });
+
+  it('takes no more captures once it is full', () => {
+    const store = new TimelineStore();
+    for (let i = 0; i < MAX_STEPS; i += 1) expect(store.append(ev('click'))).toBe(true);
+    expect(store.full).toBe(true);
+    expect(store.append(ev('click'))).toBe(false);
+    expect(store.list()).toHaveLength(MAX_STEPS);
   });
 });

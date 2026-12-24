@@ -1,6 +1,12 @@
 import { Reorder, useDragControls } from 'framer-motion';
 import { useEffect, useRef, useState } from 'react';
-import type { AssertKind, ClientMessage, ReplayStatus, Step } from '../../src/protocol';
+import type {
+  AssertKind,
+  ClientMessage,
+  RecordingStatus,
+  ReplayStatus,
+  Step,
+} from '../../src/protocol';
 import { type Generator, type ReplayResultState, useGenerator } from './api';
 import { CodePreview } from './components/CodePreview';
 import { Select } from './components/Select';
@@ -214,6 +220,12 @@ function StepRow({
   );
 }
 
+const RECORDING_NOTE: Record<Exclude<RecordingStatus, 'live'>, string> = {
+  full: 'The recording is full, so new actions are not added. Delete steps to go on, or export what you have.',
+  closed:
+    'The recording window is closed. You can still edit, run and export; press Ctrl+C in the terminal when you are done.',
+};
+
 function ReplayBanner({ result, error }: { result: ReplayResultState; error?: string }) {
   const secs = `${(result.durationMs / 1000).toFixed(1)}s`;
   if (result.aborted) return <p className="replay-result aborted">Replay cancelled · {secs}</p>;
@@ -285,6 +297,13 @@ export function App() {
             <span className="accent">HumanJS</span> Generator
           </h1>
           <p className="muted target">Recording: {state.targetUrl}</p>
+          {connected ? (
+            state.recording !== 'live' && (
+              <p className="recording-note">{RECORDING_NOTE[state.recording]}</p>
+            )
+          ) : (
+            <p className="recording-note">The session has ended. Changes here are not saved.</p>
+          )}
           <div className="controls">
             <div className="field">
               <span>Personality</span>

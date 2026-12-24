@@ -2,25 +2,42 @@ import type { TimelineEvent } from '@humanjs/playwright';
 import type { AssertKind, Step, StepPatch } from './protocol';
 
 /**
+ * How many steps a recording holds. Hours of clicking stay well under it; a
+ * page that sends actions in a loop does not, and every step costs memory and
+ * makes each update of the dashboard slower.
+ */
+export const MAX_STEPS = 2_000;
+
+/**
  * The canonical, editable timeline held by the CLI. Capture appends events;
  * the dashboard issues edit commands (delete / move / update / addAssert) that
- * mutate this list. Every step carries a stable id so edits can target it.
+ * change this list. Every step carries a stable id so edits can target it.
  *
  * Steps are valid `TimelineEvent`s (plus the id, which the codegen ignores), so
  * the list can be passed straight to `generateCode`.
+ *
+ * Every change builds a new array. A list someone already holds never moves
+ * under them, which is what lets a replay run while the person keeps editing.
  */
 export class TimelineStore {
-  #steps: Step[] = [];
+  #steps: readonly Step[] = [];
   #counter = 0;
 
-  /** The current steps, in order. */
+  /** The current steps, in order. Later changes do not reach the returned list. */
   list(): readonly Step[] {
     return this.#steps;
   }
 
-  /** Append a freshly captured event, assigning it an id. */
-  append(event: TimelineEvent): void {
-    this.#steps.push({ ...event, id: this.#nextId() });
+  /** Whether the recording reached {@link MAX_STEPS} and takes no more captures. */
+  get full(): boolean {
+    return this.#steps.length >= MAX_STEPS;
+  }
+
+  /** Append a freshly captured event, assigning it an id. Returns false when full. */
+  append(event: TimelineEvent): boolean {
+    if (this.full) return false;
+    this.#steps = [...this.#steps, { ...event, id: this.#nextId() }];
+    return true;
   }
 
   delete(id: string): void {
@@ -29,12 +46,11 @@ export class TimelineStore {
 
   /** Move a step to a new index (clamped to the list bounds). */
   move(id: string, toIndex: number): void {
-    const from = this.#steps.findIndex((step) => step.id === id);
-    if (from === -1) return;
-    const [step] = this.#steps.splice(from, 1);
+    const step = this.#steps.find((candidate) => candidate.id === id);
     if (!step) return;
-    const clamped = Math.max(0, Math.min(toIndex, this.#steps.length));
-    this.#steps.splice(clamped, 0, step);
+    const rest = this.#steps.filter((candidate) => candidate !== step);
+    const clamped = Math.max(0, Math.min(toIndex, rest.length));
+    this.#steps = [...rest.slice(0, clamped), step, ...rest.slice(clamped)];
   }
 
   /** Reorder the timeline to match the given id order (a full-order set from a drag). */
@@ -57,19 +73,19 @@ export class TimelineStore {
     this.#steps = this.#steps.map((step) => (step.id === id ? applyPatch(step, patch) : step));
   }
 
-  /** Insert an assertion step after `afterId` (or at the end when null). */
+  /**
+   * Insert an assertion step after `afterId`, or at the end when it is null or
+   * names a step that has been deleted since.
+   */
   addAssert(afterId: string | null, kind: AssertKind, target?: string, value?: string): void {
     const params: Record<string, unknown> = { kind };
     if (target !== undefined) params.target = target;
     if (value !== undefined) params.value = value;
     const step: Step = { id: this.#nextId(), type: 'assert', params, tMs: 0, durationMs: 0 };
 
-    const index = afterId === null ? this.#steps.length - 1 : this.#findIndex(afterId);
-    this.#steps.splice(index + 1, 0, step);
-  }
-
-  #findIndex(id: string): number {
-    return this.#steps.findIndex((step) => step.id === id);
+    const found = this.#steps.findIndex((candidate) => candidate.id === afterId);
+    const at = found === -1 ? this.#steps.length : found + 1;
+    this.#steps = [...this.#steps.slice(0, at), step, ...this.#steps.slice(at)];
   }
 
   #nextId(): string {
