@@ -128,10 +128,7 @@ describe('installMouseHelper (integration)', () => {
       await page.mouse.click(20, 10);
       return page.evaluate(
         () =>
-          document
-            .getAnimations()
-            .filter((animation) => (animation as CSSAnimation).animationName === 'humanjs-ripple')
-            .length,
+          document.getAnimations().filter((animation) => animation.id === 'humanjs-ripple').length,
       );
     };
 
@@ -185,6 +182,57 @@ describe('installMouseHelper (integration)', () => {
         await context.close();
       }
     });
+  });
+
+  describe('on a page with a strict content security policy', () => {
+    for (const [forbids, policy] of [
+      ['inline styles', "default-src 'self'; style-src 'self'"],
+      ['markup from strings', "require-trusted-types-for 'script'; trusted-types 'none'"],
+    ] as const) {
+      it(`draws the same cursor and ripple when it forbids ${forbids}`, async () => {
+        const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+        try {
+          await context.route('**/*', (route) =>
+            route.fulfill({
+              contentType: 'text/html',
+              headers: { 'content-security-policy': policy },
+              body: '<!doctype html><body><p>Strict</p></body>',
+            }),
+          );
+          await installMouseHelper(context);
+          const page = await context.newPage();
+          const complaints: string[] = [];
+          page.on('pageerror', (error) => complaints.push(error.message));
+          page.on('console', (message) => {
+            if (message.type() === 'error') complaints.push(message.text());
+          });
+          await page.goto('http://strict.test/');
+
+          const arrow = page.locator(`${CURSOR_SELECTOR} svg`);
+          expect(await arrow.locator('path').count()).toBe(1);
+          // The halo reaches past the box of the drawing.
+          expect(await arrow.evaluate((svg) => getComputedStyle(svg).overflow)).toBe('visible');
+
+          await page.mouse.move(200, 150);
+          await page.mouse.down();
+          const ripple = await page.evaluate(() => {
+            const animation = document
+              .getAnimations()
+              .find((candidate) => candidate.id === 'humanjs-ripple');
+            const target = (animation?.effect as KeyframeEffect | null)?.target;
+            if (!target) return null;
+            const box = target.getBoundingClientRect();
+            return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+          });
+          await page.mouse.up();
+          expect(ripple?.x).toBeCloseTo(200, 0);
+          expect(ripple?.y).toBeCloseTo(150, 0);
+          expect(complaints).toEqual([]);
+        } finally {
+          await context.close();
+        }
+      });
+    }
   });
 
   describe('pages with frames', () => {
