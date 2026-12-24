@@ -1,5 +1,4 @@
 import { spawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
 import type { TargetShift } from '@humanjs/core';
@@ -17,35 +16,6 @@ export type {
   ReplayStepUpdate,
 } from './replay';
 export { recordReplay, replayTimeline } from './replay';
-
-// Safety net for captured-frame temp dirs: every live Recording registers
-// its dir here, and a single lazy `process.on('exit')` handler sweeps
-// whatever's left when the process ends. The OS would eventually reap
-// `os.tmpdir()` anyway, but cleaning on exit avoids the "100 demo runs and
-// now /tmp has 20GB of frames" failure mode. Explicit `dispose()` removes
-// from this set so we don't double-clean.
-const pendingFrameCleanups = new Set<string>();
-let exitHandlerInstalled = false;
-
-function ensureExitHandler(): void {
-  if (exitHandlerInstalled) return;
-  exitHandlerInstalled = true;
-  process.on('exit', () => {
-    for (const dir of pendingFrameCleanups) {
-      try {
-        // Sync rm — `process.on('exit')` can't await Promises. The dirs are
-        // small (frames already encoded into the user's output by now in
-        // most cases), so the blocking shutdown cost is negligible.
-        rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // Swallow — exit-phase cleanup can race the OS or hit a perms
-        // issue we can't recover from anyway. Worst case: the OS reaps
-        // tmpdir on its own schedule.
-      }
-    }
-    pendingFrameCleanups.clear();
-  });
-}
 
 // `ffmpeg-static` returns the absolute path of a bundled ffmpeg binary at
 // require time, or `null` on platforms it can't support. We resolve once.
@@ -227,10 +197,9 @@ export interface RecordingTimelineSource {
  *
  * The video exporters are repeatable and interleavable — they read the
  * captured frames without consuming them. Calling `dispose()` is OPTIONAL:
- * the captured-frames temp dir is also swept by a `process.on('exit')`
- * handler installed on first use, so casual scripts can skip it entirely.
- * Call `dispose()` (or use `await using`) when you want to release the
- * frames proactively — long-running services, batch jobs, etc.
+ * the frames are also deleted when the process exits, so casual scripts can
+ * skip it entirely. Call `dispose()` (or use `await using`) when you want to
+ * release them sooner — long-running services, batch jobs, etc.
  */
 export class Recording {
   readonly #capture: CaptureResult | null;
@@ -252,14 +221,6 @@ export class Recording {
     this.#windowStartMs = windowStartMs;
     this.#windowEndMs = windowEndMs;
     this.#timelineSource = timelineSource;
-
-    // Register the captured-frames dir for sweep-on-exit. If the user
-    // forgets to call `dispose()`, the process-exit handler still cleans
-    // it up — so casual scripts don't have to think about lifecycle.
-    if (capture !== null) {
-      pendingFrameCleanups.add(capture.dir);
-      ensureExitHandler();
-    }
   }
 
   /** Wall-clock duration of the recorded window. */
@@ -507,8 +468,8 @@ export class Recording {
    * and `toGif()` throw — but `toTimeline()` and the in-memory `timeline`
    * still work because those don't depend on the frames.
    *
-   * **Optional.** A process-exit handler also sweeps any un-disposed frame
-   * dirs, so casual scripts can skip this entirely. Call it explicitly when
+   * **Optional.** Frames that were not disposed are deleted when the process
+   * exits, so casual scripts can skip this entirely. Call it explicitly when
    * you want to release frames proactively (long-running services, batch
    * jobs, or anywhere you want predictable disk usage).
    *
@@ -527,12 +488,7 @@ export class Recording {
    */
   async dispose(): Promise<void> {
     if (this.#disposed) return;
-    if (this.#capture !== null) {
-      await this.#capture.cleanup();
-      // Only unregister from the exit-sweep AFTER cleanup succeeds — if
-      // cleanup throws, the sweep stays armed as a last-resort fallback.
-      pendingFrameCleanups.delete(this.#capture.dir);
-    }
+    await this.#capture?.cleanup();
     this.#disposed = true;
   }
 

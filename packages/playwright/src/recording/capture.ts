@@ -1,8 +1,8 @@
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sleep } from '@humanjs/core';
 import type { Page } from 'playwright';
+import { createFramesDir, removeFramesDir, sweepAbandonedFrames } from './frames-dir';
 
 /**
  * Consecutive screenshot failures tolerated before the capture loop gives
@@ -11,6 +11,14 @@ import type { Page } from 'playwright';
  * helps nobody.
  */
 const MAX_CONSECUTIVE_SCREENSHOT_FAILURES = 10;
+
+/**
+ * How many frames may be on their way to disk at once. Past that the loop
+ * waits for one to land before it takes another, so a disk that cannot keep
+ * up costs frame rate. Without a limit it costs memory instead, at up to
+ * 15 MB a frame.
+ */
+const MAX_PENDING_WRITES = 4;
 
 /**
  * Whether to print each lost frame's full error as it happens, switched on
@@ -48,7 +56,8 @@ export function describeDroppedFrames(dropped: number, attempted: number, reason
 
 /**
  * A captured frame in the timer-based capture session. `tMs` is the
- * wall-clock offset (ms) from the capture start.
+ * wall-clock offset (ms) from the capture start. It stays on screen until the
+ * next one: a page that does not change produces no new frames.
  */
 export interface CapturedFrame {
   readonly path: string;
@@ -58,6 +67,7 @@ export interface CapturedFrame {
 /** Outcome of a finalized capture session. */
 export interface CaptureResult {
   readonly dir: string;
+  /** Every picture that differed from the one before it, in order. */
   readonly frames: readonly CapturedFrame[];
   readonly startedAtMs: number;
   readonly stoppedAtMs: number;
@@ -70,10 +80,9 @@ export interface CaptureResult {
    */
   readonly droppedFrames: number;
   /**
-   * Removes the temp directory + all frames. Called by `Recording.dispose()`
-   * and by the sweep-on-exit handler — not by the exporters, which are
-   * repeatable and read the frames without consuming them. Also called
-   * directly by the error path in `human.record()` when the callback throws.
+   * Removes the temp directory + all frames. Called by `Recording.dispose()`,
+   * not by the exporters, which are repeatable and read the frames without
+   * consuming them.
    */
   cleanup(): Promise<void>;
 }
@@ -118,7 +127,8 @@ export interface CaptureSession {
  * the HumanJS use case: the browser only fires screencast events when it
  * re-renders, which means long `sleep()` gaps between actions show up as
  * captured-frame gaps too. Polling gives consistent FPS regardless of
- * what the page is doing.
+ * what the page is doing. A screenshot identical to the last one is not
+ * stored again: the frame already on disk simply lasts longer.
  *
  * Caller is responsible for invoking either `stop()` (happy path) or
  * `abort()` (error path) to release resources.
@@ -132,12 +142,19 @@ export async function startCapture(
   const fps = Math.max(1, Math.min(60, options.fps ?? 30));
   const intervalMs = 1000 / fps;
 
-  const dir = await mkdtemp(join(tmpdir(), 'humanjs-capture-'));
+  // In the background: there may be gigabytes to delete, and none of it has
+  // anything to do with this recording.
+  void sweepAbandonedFrames();
+  const dir = await createFramesDir();
   const frames: CapturedFrame[] = [];
   const ext = format === 'png' ? 'png' : 'jpg';
 
   let stopped = false;
   let frameIndex = 0;
+  // Screenshots that came back, whether or not they were worth keeping.
+  let screenshots = 0;
+  // The last picture kept, to tell whether the page has changed since.
+  let lastKept: Buffer | null = null;
   // Reset by every successful screenshot; only an unbroken run counts.
   let consecutiveFailures = 0;
   // Every frame lost over the whole capture, whatever the cause, and why the
@@ -148,11 +165,27 @@ export async function startCapture(
   // Set when the loop stopped itself after a persistent run of failures.
   let gaveUp = false;
   const debug = debugEnabled();
-  // Collects every in-flight write so stop()/abort() can wait for them to
-  // settle. Using `allSettled` (in `finish`) means an individual writeFile
-  // failure drops one frame but never blocks the rest of the queue or the
-  // abort() cleanup path — important when disk pressure shows up mid-capture.
-  const writes: Promise<unknown>[] = [];
+  // The writes in flight, at most MAX_PENDING_WRITES of them. None rejects: a
+  // failed write drops one frame but never blocks the rest of the queue or
+  // the abort() cleanup path, which matters when a disk fills up mid-capture.
+  const writes = new Set<Promise<void>>();
+
+  /** Stores a frame. If it cannot be stored, it is counted as dropped. */
+  const save = async (buf: Buffer, tMs: number): Promise<void> => {
+    const idx = frameIndex++;
+    const path = join(dir, `frame_${String(idx).padStart(6, '0')}.${ext}`);
+    try {
+      await writeFile(path, buf);
+      frames.push({ path, tMs });
+    } catch (err) {
+      failedWrites += 1;
+      firstDropReason ??= headline(err);
+      if (debug) console.warn(`humanjs capture: write failed for frame ${idx}:`, err);
+      // This picture is not on disk after all, so an identical one that
+      // follows is no longer a repeat.
+      if (lastKept === buf) lastKept = null;
+    }
+  };
 
   const startedAtMs = Date.now();
 
@@ -166,24 +199,15 @@ export async function startCapture(
         });
         if (stopped) return;
         consecutiveFailures = 0;
-        const idx = frameIndex++;
-        const path = join(dir, `frame_${String(idx).padStart(6, '0')}.${ext}`);
-        const tMs = loopStart - startedAtMs;
-        writes.push(
-          writeFile(path, buf).then(
-            () => {
-              frames.push({ path, tMs });
-            },
-            (err) => {
-              // A single failed write drops one frame but doesn't poison the
-              // queue — finish()'s `allSettled` keeps the rest moving and lets
-              // abort() reach its `rm()` cleanup.
-              failedWrites += 1;
-              firstDropReason ??= headline(err);
-              if (debug) console.warn(`humanjs capture: write failed for frame ${idx}:`, err);
-            },
-          ),
-        );
+        screenshots += 1;
+        if (lastKept === null || !buf.equals(lastKept)) {
+          lastKept = buf;
+          while (writes.size >= MAX_PENDING_WRITES) await Promise.race(writes);
+          const write: Promise<void> = save(buf, loopStart - startedAtMs).finally(() => {
+            writes.delete(write);
+          });
+          writes.add(write);
+        }
       } catch (err) {
         if (stopped) return;
         // The page going away is terminal — there is nothing left to shoot.
@@ -224,24 +248,23 @@ export async function startCapture(
   const finish = async (): Promise<void> => {
     stopped = true;
     await loopPromise;
-    // `allSettled` over `writes` makes individual failures non-blocking; the
-    // per-write `.then` above already counts them, so callers get a complete
-    // (possibly shorter) frames array and stop() can report what is missing.
-    await Promise.allSettled(writes);
+    await Promise.all(writes);
   };
 
   return {
     async stop(): Promise<CaptureResult> {
-      await finish();
+      // Before waiting for what is still in flight: the recording ends when it
+      // is told to, and the last frame should not be held for the time it
+      // takes to write it down.
       const stoppedAtMs = Date.now();
+      await finish();
       const droppedFrames = failedScreenshots + failedWrites;
       // A capture that gave up has already said so, and "otherwise complete"
       // would be untrue of it.
       if (droppedFrames > 0 && !gaveUp) {
-        // `frameIndex` counts screenshots that came back, including any whose
-        // write then failed, so adding the ones that never came back gives
-        // every frame the loop set out to take.
-        const attempted = frameIndex + failedScreenshots;
+        // The ones that came back, including any whose write then failed, and
+        // the ones that never did: every frame the loop set out to take.
+        const attempted = screenshots + failedScreenshots;
         console.warn(
           describeDroppedFrames(droppedFrames, attempted, firstDropReason ?? 'unknown error'),
         );
@@ -254,12 +277,12 @@ export async function startCapture(
         format,
         fps,
         droppedFrames,
-        cleanup: () => rm(dir, { recursive: true, force: true }).then(() => undefined),
+        cleanup: () => removeFramesDir(dir),
       };
     },
     async abort(): Promise<void> {
       await finish();
-      await rm(dir, { recursive: true, force: true }).catch(() => undefined);
+      await removeFramesDir(dir).catch(() => undefined);
     },
   };
 }
