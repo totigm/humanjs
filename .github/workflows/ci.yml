@@ -91,5 +91,8 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Check the public API against its reports
+        run: pnpm check:api
+
       - name: Check package exports
         run: pnpm check:exports

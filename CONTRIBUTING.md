@@ -36,6 +36,7 @@ Common root scripts (all fan out across the workspace via turbo):
 | `pnpm lint` | Biome check |
 | `pnpm lint:fix` | Biome check + autofix |
 | `pnpm check:exports` | `publint --strict` on every package |
+| `pnpm check:api` | Compare each library's public API with its report in `packages/*/api`. `pnpm api:update` accepts a change |
 | `pnpm check:packed` | Pack every package, install the tarballs in an empty project, and use them |
 | `pnpm test:integration` | The `*.integration.test.ts` suites, in a real Chromium |
 

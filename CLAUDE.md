@@ -242,7 +242,7 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 
 - TypeScript strict. No `any` without an inline comment justifying it.
 - ESM-first; dual-publish CJS where needed (`tsup` is a good fit).
-- Public API uses **named exports**, never default.
+- Public API uses **named exports**, never default. Each library's API is written down in `packages/<name>/api/*.api.md`; after changing it on purpose, run `pnpm api:update` and commit the report.
 - Internal types prefixed with `_` are unstable; never document.
 - Tests: colocated with the module they test. Each non-trivial module lives in its own folder (`src/<module>/index.ts` + `src/<module>/<module>.test.ts`); pure type-only files can stay flat. e2e tests go in `e2e/` with Playwright.
 - Imports: use the short form for relative paths — `from './module'`, not `from './module/index.js'` or `from './module.js'`. Our `moduleResolution: "Bundler"` resolves both directory and file forms without explicit extensions, and tsup bundles everything for publishing so the source style doesn't affect output.
