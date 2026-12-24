@@ -514,11 +514,9 @@ export async function locateDragEnds(
   const scrollDelta = viewport ? computeDragScrollDelta(source, drop, viewport, curvature) : 0;
   if (scrollDelta === 0) return { from: source, to: drop };
 
-  const scrollYBefore = await readScrollY(ctx.page);
-  await executeScroll({ by: scrollDelta }, ctx, {});
+  const { distance } = await executeScroll({ by: scrollDelta }, ctx, {});
   if (isPoint(from)) {
-    const scrolled = (await readScrollY(ctx.page)) - scrollYBefore;
-    const point = { x: source.point.x, y: source.point.y - scrolled };
+    const point = { x: source.point.x, y: source.point.y - distance };
     return { from: { point, box: null }, to: await aimAt(to, ctx, 'drag') };
   }
   return { from: await aimAt(from, ctx, 'drag'), to: await aimAt(to, ctx, 'drag') };
@@ -569,15 +567,15 @@ async function findDropTarget(target: Locator | string, aim: Aim, ctx: MouseCont
   if (await scrollPanelsTo(locator, ctx)) await findAgain({ x: 0, y: 0 });
   if (viewport && !isOnScreen(drop.point)) {
     const { x, y } = drop.point;
-    const before = await readScroll(ctx.page);
+    const scrolled = { x: 0, y: 0 };
     if (y < 0 || y > viewport.height) {
-      await executeScroll({ by: y - viewport.height / 2 }, ctx, {});
+      scrolled.y = (await executeScroll({ by: y - viewport.height / 2 }, ctx, {})).distance;
     }
     if (x < 0 || x > viewport.width) {
-      await executeScroll({ by: x - viewport.width / 2 }, ctx, { axis: 'x' });
+      const sideways = { axis: 'x' } as const;
+      scrolled.x = (await executeScroll({ by: x - viewport.width / 2 }, ctx, sideways)).distance;
     }
-    const after = await readScroll(ctx.page);
-    await findAgain({ x: after.x - before.x, y: after.y - before.y });
+    await findAgain(scrolled);
   }
   if (!isOnScreen(drop.point) || (await findHidingPanel(locator))) {
     throw new Error(
@@ -1109,7 +1107,11 @@ function isBoxCenterOnAxis(
  */
 export async function readScrollY(page: Page): Promise<number> {
   if (typeof page.evaluate !== 'function') return 0;
-  return page.evaluate(() => window.scrollY);
+  return page.evaluate(() => {
+    const { body, scrollingElement } = document;
+    // An app shell scrolls its body, inside of a window that stays put.
+    return window.scrollY + (body && body !== scrollingElement ? body.scrollTop : 0);
+  });
 }
 
 /**
@@ -1125,11 +1127,6 @@ export async function readViewport(
 ): Promise<{ readonly width: number; readonly height: number } | null> {
   if (!ctx.touch) return ctx.page.viewportSize();
   return ctx.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
-}
-
-/** Both axes, for a drop target that has to be scrolled to with the button held. */
-async function readScroll(page: Page): Promise<Point> {
-  return page.evaluate(() => ({ x: window.scrollX, y: window.scrollY }));
 }
 
 /**

@@ -49,7 +49,8 @@ export function findHidingPanelInPage(element: Element, after: number) {
   for (let node = element.parentElement; node; node = node.parentElement) {
     up += 1;
     const isDocument = node === scroller;
-    if (isDocument && window === window.top) return null;
+    // From here on it is the page, also when that scrolls in its body.
+    if (window === window.top && (isDocument || node === document.body)) return null;
     const style = getComputedStyle(node);
     const area = node.getBoundingClientRect();
 
