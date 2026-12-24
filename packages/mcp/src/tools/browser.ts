@@ -13,9 +13,14 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
+import type { BrowserConfig } from '../env';
+import { describeExport } from '../recording-export';
+import type { SessionManager } from '../session-manager';
+import { serverTool } from './define';
 
 export function registerBrowserTools(server: McpServer, { sessions }: ToolContext): void {
-  server.registerTool(
+  serverTool(
+    server,
     'human_browser_info',
     {
       title: 'Browser configuration',
@@ -24,32 +29,21 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
       inputSchema: {},
     },
     async () => {
-      const info = sessions.browserInfo();
-      const lines: string[] = [];
-      if (info.mode === 'cdp') {
-        lines.push(`Mode: attached to your running browser over CDP (${info.cdpUrl}).`);
-        lines.push("Uses that browser's existing logins, tabs, and extensions.");
-      } else if (info.mode === 'persistent') {
-        lines.push(`Mode: persistent profile at ${info.userDataDir}.`);
-        lines.push('Logins persist across runs (sign in once; it sticks).');
-      } else {
-        lines.push('Mode: ephemeral — a fresh, empty profile each run (no saved logins).');
+      const { running, configured, channel, pendingRestart } = sessions.browserInfo();
+      const lines = describeBrowser(running ?? configured);
+      lines.push(`Channel: ${channel ?? 'bundled Chromium'}.`);
+      lines.push(`Browser running: ${running ? 'yes' : 'no'}.`);
+      if (pendingRestart) {
         lines.push(
-          'To keep logins across runs: call human_enable_persistence, or set HUMANJS_PERSIST=true in the MCP config for a permanent default.',
+          `Not applied yet: ${describeBrowser(configured)[0]} Call human_restart_browser to apply it now.`,
         );
       }
-      lines.push(`Channel: ${info.channel ?? 'bundled Chromium'}.`);
-      lines.push(`Browser running: ${info.browserRunning ? 'yes' : 'no'}.`);
-      if (info.persistPendingRestart) {
-        lines.push(
-          'A persistence change is set but not yet applied — call human_restart_browser to apply it now.',
-        );
-      }
-      return { content: [{ type: 'text', text: lines.join('\n') }] };
+      return lines.join('\n');
     },
   );
 
-  server.registerTool(
+  serverTool(
+    server,
     'human_enable_persistence',
     {
       title: 'Enable a persistent profile',
@@ -72,42 +66,64 @@ export function registerBrowserTools(server: McpServer, { sessions }: ToolContex
     },
     async ({ profile, restartNow }) => {
       sessions.enablePersistence(profile);
-      const info = sessions.browserInfo();
-      let text = `Persistence enabled (profile: ${info.userDataDir}).`;
-      if (info.persistPendingRestart) {
-        if (restartNow) {
-          await sessions.restartBrowser();
-          text += ' Browser restarted — re-navigate to your page; logins will now persist.';
-        } else {
-          text +=
-            ' Active on the next browser start. Call human_restart_browser to apply now (discards the current page).';
-        }
-      } else {
-        text += ' It will apply on the next action.';
+      const { running, configured, pendingRestart } = sessions.browserInfo();
+      const lines = [`Persistence enabled. ${describeBrowser(configured)[0]}`];
+      if (!running) lines.push('It will apply on the next action.');
+      else if (!pendingRestart) lines.push('The running browser already uses it.');
+      else if (restartNow) lines.push(...(await restart(sessions)));
+      else {
+        lines.push(
+          'Active on the next browser start. Call human_restart_browser to apply now (discards the current page).',
+        );
       }
-      text += ' For a permanent default, set HUMANJS_PERSIST=true in your MCP config.';
-      return { content: [{ type: 'text', text }] };
+      const setting =
+        profile === undefined || configured.mode !== 'persistent'
+          ? 'HUMANJS_PERSIST=true'
+          : `HUMANJS_USER_DATA_DIR=${configured.userDataDir}`;
+      lines.push(`For a permanent default, set ${setting} in the MCP config.`);
+      return lines.join('\n');
     },
   );
 
-  server.registerTool(
+  serverTool(
+    server,
     'human_restart_browser',
     {
       title: 'Restart the browser',
       description:
-        'Closes the browser and all sessions; the next action launches a fresh one in the current mode. Use to apply a persistence change, or to recover a wedged browser. Discards open pages/tabs — re-navigate afterward. (Does not affect a CDP-attached browser beyond disconnecting.)',
+        'Closes the browser and all sessions; the next action launches a fresh one in the configured mode. Use to apply a persistence change, or to recover a wedged browser: it takes effect at once, without waiting for actions still running. Discards open pages/tabs — re-navigate afterward. A recording that is still open is stopped and saved. (Does not affect a CDP-attached browser beyond disconnecting.)',
       inputSchema: {},
     },
-    async () => {
-      await sessions.restartBrowser();
-      return {
-        content: [
-          {
-            type: 'text',
-            text: 'Browser restarted. The next action launches a fresh browser in the current mode — re-navigate to your page.',
-          },
-        ],
-      };
-    },
+    async () => (await restart(sessions)).join('\n'),
   );
+}
+
+/** Closes everything, and says so along with any recording that was cut short. */
+async function restart(sessions: SessionManager): Promise<string[]> {
+  const recordings = await sessions.closeAll();
+  return [
+    'Browser closed. The next action launches a fresh one in the configured mode — re-navigate to your page.',
+    ...recordings.map((report) => `A recording was open. ${describeExport(report)}`),
+  ];
+}
+
+/** What a browser configuration means for the user. The first line sums it up. */
+function describeBrowser(config: BrowserConfig): string[] {
+  switch (config.mode) {
+    case 'cdp':
+      return [
+        `Mode: attached to your running browser over CDP (${config.cdpUrl}).`,
+        "Uses that browser's existing logins, tabs, and extensions.",
+      ];
+    case 'persistent':
+      return [
+        `Mode: persistent profile at ${config.userDataDir}.`,
+        'Logins persist across runs (sign in once; it sticks).',
+      ];
+    case 'ephemeral':
+      return [
+        'Mode: ephemeral — a fresh, empty profile each run (no saved logins).',
+        'To keep logins across runs: call human_enable_persistence, or set HUMANJS_PERSIST=true in the MCP config for a permanent default.',
+      ];
+  }
 }

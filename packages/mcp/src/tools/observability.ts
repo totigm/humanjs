@@ -17,11 +17,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
 import { formatConsole, formatNetwork, queryConsole, queryNetwork } from '../observability';
-
-const sessionArg = z
-  .string()
-  .optional()
-  .describe('Session ID to read from. Omit to use the default session.');
+import { sessionTools } from './define';
 
 const patternArg = z
   .string()
@@ -62,7 +58,9 @@ function withClearNote(text: string, discarded: number): string {
 }
 
 export function registerObservabilityTools(server: McpServer, { sessions }: ToolContext): void {
-  server.registerTool(
+  const tool = sessionTools(server, sessions);
+
+  tool(
     'human_console_messages',
     {
       title: 'Read the browser console',
@@ -78,11 +76,9 @@ export function registerObservabilityTools(server: McpServer, { sessions }: Tool
           ),
         limit: limitArg,
         clear: clearArg,
-        session: sessionArg,
       },
     },
-    async ({ pattern, onlyErrors, limit, clear, session }) => {
-      const { observers } = await sessions.get(session);
+    async ({ observers }, { pattern, onlyErrors, limit, clear }) => {
       const result = queryConsole(observers.console, {
         pattern,
         onlyErrors,
@@ -91,12 +87,11 @@ export function registerObservabilityTools(server: McpServer, { sessions }: Tool
       const formatted = formatConsole(result);
       const discarded = observers.console.size;
       if (clear) observers.console.clear();
-      const text = clear ? withClearNote(formatted, discarded) : formatted;
-      return { content: [{ type: 'text', text }] };
+      return clear ? withClearNote(formatted, discarded) : formatted;
     },
   );
 
-  server.registerTool(
+  tool(
     'human_network_requests',
     {
       title: 'Inspect network activity',
@@ -117,11 +112,9 @@ export function registerObservabilityTools(server: McpServer, { sessions }: Tool
           .describe('Keep only responses with this exact HTTP status, e.g. 404 or 500.'),
         limit: limitArg,
         clear: clearArg,
-        session: sessionArg,
       },
     },
-    async ({ pattern, onlyFailures, status, limit, clear, session }) => {
-      const { observers } = await sessions.get(session);
+    async ({ observers }, { pattern, onlyFailures, status, limit, clear }) => {
       const result = queryNetwork(observers.network, {
         pattern,
         onlyFailures,
@@ -131,8 +124,7 @@ export function registerObservabilityTools(server: McpServer, { sessions }: Tool
       const formatted = formatNetwork(result);
       const discarded = observers.network.size;
       if (clear) observers.network.clear();
-      const text = clear ? withClearNote(formatted, discarded) : formatted;
-      return { content: [{ type: 'text', text }] };
+      return clear ? withClearNote(formatted, discarded) : formatted;
     },
   );
 }

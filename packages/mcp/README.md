@@ -150,6 +150,8 @@ Both start capturing when the session opens, so you can act first and ask afterw
 | `human_start_recording` | Begin capturing (frames + action timeline) |
 | `human_stop_recording` | Finalize and write one or more files — `.mp4` / `.webm` (video), `.gif`, `.json` (timeline), `.ts` (HumanJS script), `.spec.ts` / `.test.ts` (Playwright test). Pass several to export multiple ways, e.g. a video + a ready-to-commit test |
 
+A take is not lost to a bad filename or a failed export. What can be checked beforehand (the names, whether they are taken, whether there are frames for a video) is checked with the recording still running. Then each file is written on its own, and the answer lists what was saved and what failed. If nothing could be saved, the timeline is kept as `.json` and the answer says where.
+
 **Sessions** — only needed for parallel browsers; the default session is implicit:
 
 | Tool | What it does |
@@ -157,6 +159,10 @@ Both start capturing when the session opens, so you can act first and ask afterw
 | `human_create_session` | Open a new isolated session (optional `personality`, `speed`, `width`/`height`) |
 | `human_close_session` | Close a session |
 | `human_list_sessions` | List open sessions |
+
+Calls on one session run one at a time, in the order they were sent, so an agent can send a whole flow in one turn. `human_close_session` and `human_restart_browser` don't wait in that line: they are how to get rid of an action that is stuck. Both save a recording that is still open, and so does the server when its client disconnects: the timeline first, then the video.
+
+If you close the browser window, or it crashes, the next call opens a new one and says so in its answer. A session created with `human_create_session` isn't replaced: the answer asks the agent to create it again.
 
 **Config:**
 
@@ -231,7 +237,7 @@ Then set `HUMANJS_CDP_URL=http://localhost:9222`. Log into whatever you need in 
 
 > **You can't attach to your everyday Chrome.** Chrome only exposes a debug port when launched with the flag, and since ~v136 it **refuses `--remote-debugging-port` on your default profile** (a security fix that stopped malware reading your cookies via CDP). So a separate `--user-data-dir` is required — it's a distinct profile, not your normal one. If all you want is "stay logged in," `HUMANJS_PERSIST=true` is simpler and skips this dance entirely.
 
-You can also toggle persistence from chat: `human_enable_persistence` (then `human_restart_browser` to apply now), and `human_browser_info` reports the current mode. It takes an optional profile **name**, to keep separate logins apart, stored under `~/.humanjs/profiles/`. A specific folder is `HUMANJS_USER_DATA_DIR`, and that and CDP stay env-only by design — reaching a browser you already use is a consent decision the agent shouldn't escalate into.
+You can also toggle persistence from chat: `human_enable_persistence` (then `human_restart_browser` to apply now), and `human_browser_info` reports the mode of the browser that is running, plus any change waiting for a restart. It takes an optional profile **name**, to keep separate logins apart, stored under `~/.humanjs/profiles/`. A specific folder is `HUMANJS_USER_DATA_DIR`, and that and CDP stay env-only by design — reaching a browser you already use is a consent decision the agent shouldn't escalate into.
 
 Persistent and CDP modes drive a **single shared browser**, so named/parallel sessions (`human_create_session`) aren't available in those modes — which is exactly what you want when the point is one logged-in browser.
 
@@ -273,7 +279,7 @@ Every pointer and form tool commits through Playwright's actionability checks (s
 
 - Built on Playwright — humanizes it, doesn't replace it. Will not defeat sophisticated bot detection (fingerprinting, TLS, request patterns), and isn't meant to.
 - One Chromium process backs the server; each session is an isolated context. Heavy parallel use is bounded by memory.
-- Recording requires `ffmpeg` for video/gif output (bundled via the recorder); `.json` timelines have no such dependency.
+- Recording requires `ffmpeg` for video/gif output (bundled through `@humanjs/playwright`); `.json` timelines have no such dependency.
 
 ## License
 

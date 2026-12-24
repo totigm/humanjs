@@ -8,6 +8,8 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
+import { describeExport } from '../recording-export';
+import { serverTool } from './define';
 
 const personalityArg = z
   .enum(['careful', 'fast', 'distracted', 'precise'])
@@ -22,7 +24,8 @@ const speedArg = z
   );
 
 export function registerSessionTools(server: McpServer, { sessions }: ToolContext): void {
-  server.registerTool(
+  serverTool(
+    server,
     'human_create_session',
     {
       title: 'Create a browser session',
@@ -51,35 +54,35 @@ export function registerSessionTools(server: McpServer, { sessions }: ToolContex
         throw new Error('Provide both width and height, or neither.');
       }
       const viewport = width !== undefined && height !== undefined ? { width, height } : undefined;
-      const session = await sessions.create(id, { personality, speed, viewport });
+      const { value: session, notes } = await sessions.create(id, { personality, speed, viewport });
       return {
-        content: [
-          {
-            type: 'text',
-            text: `created session "${session.id}" (personality: ${session.personality}, speed: ${session.speed})`,
-          },
-        ],
+        value: `created session "${session.id}" (personality: ${session.personality}, speed: ${session.speed})`,
+        notes,
       };
     },
   );
 
-  server.registerTool(
+  serverTool(
+    server,
     'human_close_session',
     {
       title: 'Close a browser session',
       description:
-        'Closes a session and frees its browser context. Closing the default session is allowed — it will be recreated lazily on the next call.',
+        'Closes a session and frees its browser context. Takes effect at once, without waiting for actions that are still running or queued on it, so it also gets rid of a stuck one. A recording that is still open is stopped and saved. Closing the default session is allowed — it will be recreated lazily on the next call.',
       inputSchema: {
         id: z.string().describe('Session ID to close.'),
       },
     },
     async ({ id }) => {
-      await sessions.close(id);
-      return { content: [{ type: 'text', text: `closed session "${id}"` }] };
+      const closed = await sessions.close(id);
+      if (closed === null) return `there is no open session "${id}"`;
+      const done = `closed session "${id}"`;
+      return closed.recording ? `${done}\n${describeExport(closed.recording)}` : done;
     },
   );
 
-  server.registerTool(
+  serverTool(
+    server,
     'human_list_sessions',
     {
       title: 'List open sessions',
@@ -89,13 +92,9 @@ export function registerSessionTools(server: McpServer, { sessions }: ToolContex
     },
     async () => {
       const list = sessions.list();
-      const text =
-        list.length === 0
-          ? 'no open sessions (the default session is created on first action)'
-          : list
-              .map((s) => `${s.id} (personality: ${s.personality}, speed: ${s.speed})`)
-              .join('\n');
-      return { content: [{ type: 'text', text }] };
+      return list.length === 0
+        ? 'no open sessions (the default session is created on first action)'
+        : list.map((s) => `${s.id} (personality: ${s.personality}, speed: ${s.speed})`).join('\n');
     },
   );
 }

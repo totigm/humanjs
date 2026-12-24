@@ -49,7 +49,9 @@ Dynamic UI: prefer specific selectors (role, aria-label) over text — the same 
 
 When an action fails, it is real. Pointer and form actions run Playwright's checks at the moment they act: a target that is covered (a cookie banner, a modal), disabled, or never shown fails within a few seconds with an error naming the cause — e.g. "<div id=banner> intercepts pointer events". Deal with the cause (dismiss the overlay, wait for the element, pick another one); do not retry the same call unchanged or switch to x/y coordinates to get around it, because the click would land on whatever is in the way.
 
-A result line starting with "note:" means the page moved while the cursor was travelling. The action still landed on the element you asked for, but the page was still settling: take a fresh screenshot before acting on coordinates from an earlier one.
+A line starting with "note:" after a result tells you something the result does not. One is that the page moved while the cursor was travelling: the action still landed on the element you asked for, but the page was still settling, so take a fresh screenshot before acting on coordinates from an earlier one. Another is that the browser session was restarted because its window was closed or crashed: you are on a blank page, so navigate again and redo what the old page held.
+
+Files: screenshots and recordings are saved under plain names in one folder. A name that is taken is refused; pick another, and pass overwrite: true only when replacing that file is what the user wants. Uploading works only from the folder the user set in HUMANJS_UPLOAD_DIR.
 
 Browser state: by default each run is a fresh, signed-out browser. If a flow needs a login, tell the user to enable persistence (human_enable_persistence or HUMANJS_PERSIST) or CDP attach — see human_browser_info.`;
 

@@ -27,34 +27,41 @@
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { readEnv } from './env';
 import { createServer } from './server';
-import { SessionManager } from './session';
+import { SessionManager } from './session-manager';
 
 async function main(): Promise<void> {
   const env = readEnv();
   const sessions = new SessionManager(env);
   const server = createServer({ sessions, env });
 
-  // Shutdown: when the MCP client disconnects (stdio EOF) or the process
-  // gets a signal, tear down browsers cleanly so we don't leak chrome
-  // processes on the user's machine.
-  const shutdown = async (): Promise<void> => {
-    try {
-      await sessions.closeAll();
-    } finally {
-      process.exit(0);
-    }
+  // One orderly exit for every way a client can leave: it closes our stdin
+  // (what the MCP spec asks for), it signals us, or it dies and the next
+  // write to stdout fails. They tend to arrive in a row, a few seconds
+  // apart, so the ones after the first must not cut the first one short: it
+  // may be saving a recording.
+  let stopping = false;
+  const stop = (): void => {
+    if (stopping) return;
+    stopping = true;
+    sessions.shutdown().then(
+      () => process.exit(0),
+      (error) => fail(error),
+    );
   };
-  process.on('SIGINT', shutdown);
-  process.on('SIGTERM', shutdown);
+  process.stdin.on('end', stop);
+  process.stdin.on('close', stop);
+  process.stdout.on('error', stop);
+  for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, stop);
 
-  const transport = new StdioServerTransport();
-  await server.connect(transport);
+  await server.connect(new StdioServerTransport());
 }
 
-main().catch((error) => {
+function fail(error: unknown): never {
   // MCP servers communicate over stdout — never log there. stderr is the
   // only safe channel for diagnostics; clients surface it as server-side
   // errors.
   console.error('[humanjs-mcp] fatal:', error);
   process.exit(1);
-});
+}
+
+main().catch(fail);

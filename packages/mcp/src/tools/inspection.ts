@@ -25,12 +25,7 @@ import {
   sweepSummary,
   TEXT_SWEEP_LIMIT,
 } from '../sweep';
-import { overwriteArg } from './define';
-
-const sessionArg = z
-  .string()
-  .optional()
-  .describe('Session ID to act on. Omit to use the default session.');
+import { overwriteArg, sessionTools } from './define';
 
 const allArg = z
   .boolean()
@@ -51,8 +46,10 @@ function matchLimitArg(fallback: number) {
     );
 }
 
-export function registerInspectionTools(server: McpServer, ctx: ToolContext): void {
-  server.registerTool(
+export function registerInspectionTools(server: McpServer, { sessions, env }: ToolContext): void {
+  const tool = sessionTools(server, sessions);
+
+  tool(
     'human_screenshot',
     {
       title: 'Screenshot the current page',
@@ -76,16 +73,14 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
             'Optional plain filename ending in .png or .jpg (e.g. "homepage.png"), which also sets the image format. When set, the screenshot is saved to HUMANJS_OUTPUT_DIR.',
           ),
         overwrite: overwriteArg,
-        session: sessionArg,
       },
     },
-    async ({ selector, fullPage, filename, overwrite = false, session }) => {
+    async ({ human, page }, { selector, fullPage, filename, overwrite = false }) => {
       // Resolved and checked first: a name that cannot be used should say so
       // before the page is captured, not after.
-      const path = filename === undefined ? null : resolveOutputPath(ctx.env.outputDir, filename);
+      const path = filename === undefined ? null : resolveOutputPath(env.outputDir, filename);
       if (path) await assertCanWrite(path, overwrite);
-      const type = filename === undefined ? 'png' : resolveImageType(filename);
-      const { human, page } = await ctx.sessions.get(session);
+      const type = filename !== undefined ? resolveImageType(filename) : 'png';
       const buffer = selector
         ? await page.locator(selector).screenshot({ type })
         : await human.screenshot({ fullPage: fullPage ?? false, type });
@@ -100,31 +95,25 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         await writeOutput(path, overwrite, (staged) => writeFile(staged, buffer));
         lines.push(`saved screenshot to ${path}`);
       }
-      return {
-        content: [
-          { type: 'image', data: buffer.toString('base64'), mimeType: `image/${type}` },
-          { type: 'text', text: lines.join('\n') },
-        ],
-      };
+      return [
+        { type: 'image', data: buffer.toString('base64'), mimeType: `image/${type}` },
+        { type: 'text', text: lines.join('\n') },
+      ];
     },
   );
 
-  server.registerTool(
+  tool(
     'human_page_text',
     {
       title: 'Get visible page text',
       description:
         "Returns the page's visible text (document.body.innerText). The fastest way to understand what's on screen without parsing HTML — prefer this over human_get_html unless you need element structure or attributes.",
-      inputSchema: { session: sessionArg },
+      inputSchema: {},
     },
-    async ({ session }) => {
-      const { human } = await ctx.sessions.get(session);
-      const text = await human.pageText();
-      return { content: [{ type: 'text', text }] };
-    },
+    async ({ human }) => human.pageText(),
   );
 
-  server.registerTool(
+  tool(
     'human_outline',
     {
       title: 'Page outline (accessibility tree)',
@@ -135,17 +124,12 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
           .string()
           .optional()
           .describe('Optional region selector to scope the outline. Omit for the whole page.'),
-        session: sessionArg,
       },
     },
-    async ({ selector, session }) => {
-      const { human } = await ctx.sessions.get(session);
-      const text = await human.outline(selector);
-      return { content: [{ type: 'text', text }] };
-    },
+    async ({ human }, { selector }) => human.outline(selector),
   );
 
-  server.registerTool(
+  tool(
     'human_get_text',
     {
       title: "Get an element's text",
@@ -155,29 +139,24 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         selector: z.string().describe('Selector of the element to read.'),
         all: allArg,
         limit: matchLimitArg(TEXT_SWEEP_LIMIT),
-        session: sessionArg,
       },
     },
-    async ({ selector, all, limit, session }) => {
-      const { page } = await ctx.sessions.get(session);
+    async ({ page }, { selector, all, limit }) => {
       if (!all) {
-        const text = await page.locator(selector).first().innerText();
-        return { content: [{ type: 'text', text }] };
+        return page.locator(selector).first().innerText();
       }
       const elements = await page.locator(selector).all();
       const shown = elements.slice(0, limit ?? TEXT_SWEEP_LIMIT);
       const readings = await sweepRead(shown, (element) =>
         element.innerText({ timeout: SWEEP_READ_TIMEOUT_MS }),
       );
-      const text =
-        elements.length === 0
-          ? `No elements matched ${selector}`
-          : `${sweepBody(readings, (value) => value)}\n\n${sweepSummary(readings, elements.length, selector)}`;
-      return { content: [{ type: 'text', text }] };
+      return elements.length === 0
+        ? `No elements matched ${selector}`
+        : `${sweepBody(readings, (value) => value)}\n\n${sweepSummary(readings, elements.length, selector)}`;
     },
   );
 
-  server.registerTool(
+  tool(
     'human_get_attribute',
     {
       title: "Get an element's attribute",
@@ -188,18 +167,14 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         attribute: z.string().describe('Attribute name, e.g. "aria-label", "href", "data-state".'),
         all: allArg,
         limit: matchLimitArg(TEXT_SWEEP_LIMIT),
-        session: sessionArg,
       },
     },
-    async ({ selector, attribute, all, limit, session }) => {
-      const { page } = await ctx.sessions.get(session);
+    async ({ page }, { selector, attribute, all, limit }) => {
       if (!all) {
         const value = await page.locator(selector).first().getAttribute(attribute);
-        const text =
-          value === null
-            ? `${selector} has no attribute "${attribute}"`
-            : `${attribute}="${value}"`;
-        return { content: [{ type: 'text', text }] };
+        return value === null
+          ? `${selector} has no attribute "${attribute}"`
+          : `${attribute}="${value}"`;
       }
       const elements = await page.locator(selector).all();
       const shown = elements.slice(0, limit ?? TEXT_SWEEP_LIMIT);
@@ -209,15 +184,13 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
       // A missing attribute is reported per element rather than dropped:
       // "which of these has no href" is usually the interesting answer —
       // and it is a different answer from "this one could not be read".
-      const text =
-        elements.length === 0
-          ? `No elements matched ${selector}`
-          : `${sweepBody(readings, (value) => value ?? '(absent)')}\n\n${sweepSummary(readings, elements.length, selector)}`;
-      return { content: [{ type: 'text', text }] };
+      return elements.length === 0
+        ? `No elements matched ${selector}`
+        : `${sweepBody(readings, (value) => value ?? '(absent)')}\n\n${sweepSummary(readings, elements.length, selector)}`;
     },
   );
 
-  server.registerTool(
+  tool(
     'human_get_html',
     {
       title: "Get an element's HTML",
@@ -227,21 +200,18 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
         selector: z.string().describe('Selector of the region to dump. Target narrowly.'),
         all: allArg,
         limit: matchLimitArg(HTML_SWEEP_LIMIT),
-        session: sessionArg,
       },
     },
-    async ({ selector, all, limit, session }) => {
-      const { page } = await ctx.sessions.get(session);
+    async ({ page }, { selector, all, limit }) => {
       // Fixed function, not AI-supplied — outerHTML isn't a Playwright
       // locator method, so we read it via a constrained evaluate. Written
       // inline at both call sites so Playwright infers the element type;
       // the repo's tsconfig has no DOM lib to annotate it with.
       if (!all) {
-        const html = await page
+        return page
           .locator(selector)
           .first()
           .evaluate((el) => el.outerHTML);
-        return { content: [{ type: 'text', text: html }] };
       }
       // Capped tighter than the other sweeps: a handful of outerHTML dumps
       // is already a lot of tokens.
@@ -250,11 +220,9 @@ export function registerInspectionTools(server: McpServer, ctx: ToolContext): vo
       const readings = await sweepRead(shown, (element) =>
         element.evaluate((el) => el.outerHTML, undefined, { timeout: SWEEP_READ_TIMEOUT_MS }),
       );
-      const text =
-        elements.length === 0
-          ? `No elements matched ${selector}`
-          : `${sweepBody(readings, (value: string) => value, '\n\n')}\n\n${sweepSummary(readings, elements.length, selector)}`;
-      return { content: [{ type: 'text', text }] };
+      return elements.length === 0
+        ? `No elements matched ${selector}`
+        : `${sweepBody(readings, (value: string) => value, '\n\n')}\n\n${sweepSummary(readings, elements.length, selector)}`;
     },
   );
 }
