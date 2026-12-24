@@ -260,7 +260,7 @@ A line break in the text (`\n`, `\r\n`) is one press of Enter. A tab is the Tab 
 
 Like every other element-bound primitive, `type` clicks the field first to focus it — a real user moves the cursor to the input and clicks; they don't teleport-focus a field. That is so at every speed, so a field that is covered, disabled or read-only fails the action at every speed. The implicit click is a sub-step of the `'type'` action, not its own timeline event.
 
-**Privacy.** The typed value is never echoed to plugin params. The `'type'` action surfaces only `{ target, length }` — by design, since this argument may carry passwords, tokens, or other secrets.
+**Privacy.** The typed value is never echoed to plugin params. The `'type'` action surfaces only `{ target, length }` — by design, since this argument may carry passwords, tokens, or other secrets. An action that fails does not repeat it in its error either.
 
 In `'instant'` speed mode, the humanized loop is bypassed for Playwright's `keyboard.type(value)` — per-key events still fire, just without the timing.
 

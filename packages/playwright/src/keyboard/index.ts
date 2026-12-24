@@ -41,7 +41,9 @@ export interface TypeResult {
  *    and can't reliably synthesize characters like `é` or `🎉` on every layout.
  *
  * In `speed: 'instant'`, the whole humanized loop is bypassed in favor of
- * `keyboard.type(value)` — events still fire, humanization is skipped.
+ * `keyboard.type(value)` — events still fire, humanization is skipped. Not
+ * `locator.pressSequentially()`, whose errors repeat the text: errors reach
+ * plugins and recordings, and typed text does not.
  *
  * What the text means does not depend on the speed. A line break is one press
  * of Enter, however it is written, and a tab is the Tab key: it moves the
@@ -135,9 +137,8 @@ const PICKED_TYPES: ReadonlyMap<string, string> = new Map([
  *
  * A browser given a value the field cannot take drops it, and leaves the field
  * empty. Playwright used to throw on that and since 1.66 does not. So it is
- * tried out first, on a field of the same type that is not on the page. The
- * error does not repeat the value: errors reach plugins and recordings, and
- * typed text does not.
+ * tried out first, on a field of the same type that is not on the page. No
+ * error from here repeats the value, for the reason in {@link executeType}.
  */
 async function fillWholeValue(
   locator: Locator,
@@ -165,7 +166,19 @@ async function fillWholeValue(
   }
 
   await ctx.beforeInput?.(locator);
-  await locator.fill(value);
+  try {
+    await locator.fill(value);
+  } catch (error) {
+    // Playwright writes the value into the call log, which its errors carry as
+    // a `log` and as part of the message.
+    if (error instanceof Error) {
+      const withoutValue = (line: string) => line.replaceAll(value, '…');
+      error.message = withoutValue(error.message);
+      if (error.stack) error.stack = withoutValue(error.stack);
+      if ('log' in error && Array.isArray(error.log)) error.log = error.log.map(withoutValue);
+    }
+    throw error;
+  }
 }
 
 /**

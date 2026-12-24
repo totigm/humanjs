@@ -15,6 +15,7 @@ Keys reach the page the way a keyboard sends them, at every speed.
 - `human.type`, `human.paste` and `human.clear` click the field at every speed. Instant mode did not, and could report text it had typed nowhere: into a field that was covered or disabled, or through an element that hands the focus on to the field. The first two now fail like the click does, and the last one works. A read-only field is an error at every speed.
 - The target of those three can be the `<label>` of a field, or part of a rich-text editor. The text goes after what the field, or that part, already holds, and `clear` empties no more than that part.
 - `human.clear` empties a date, time or color input at every speed. The humanized ones cleared one part of a date and left the rest.
+- An error from any of them does not contain the text that was being typed, in what is thrown, in what plugins receive or in a recorded timeline.
 
 `planTypeKeystrokes` in `@humanjs/core` plans one keystroke per character a reader sees. Plans for text without emoji or combining characters are the same as before.
 

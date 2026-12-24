@@ -1,3 +1,4 @@
+import { inspect } from 'node:util';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
@@ -150,6 +151,51 @@ describe('keyboard (integration)', () => {
             );
           }
           expect(await page.inputValue('#field')).toBe(second);
+        });
+      }
+    }
+  });
+
+  describe('when the page goes away in the middle', () => {
+    const TYPED = 'k3ep-this-one';
+    /** A page that is gone by the time the browser is done with a key. */
+    const leaving = (field: string, event: string) =>
+      `<!doctype html>${field}<script>
+        document.querySelector('input').addEventListener('${event}', () => alert('leaving'));
+      </script>`;
+    const FIELDS = [
+      ['type', '<input id="field" type="password">', 'beforeinput', TYPED],
+      ['paste', '<input id="field" type="password">', 'beforeinput', TYPED],
+      ['type', '<input id="field" type="date">', 'input', '2026-02-02'],
+    ] as const;
+
+    for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+      for (const [act, field, event, text] of FIELDS) {
+        it(`does not repeat the text in the error: ${act} into ${field} (${speed})`, async () => {
+          const reported: unknown[] = [];
+          const human = await open(speed, {
+            html: leaving(field, event),
+            plugins: [
+              { name: 'reporter', onError: (action, error) => void reported.push(action, error) },
+            ],
+          });
+          page.on('dialog', () => page.close());
+
+          const recorded = await human
+            .record(async () => {
+              const error = await human[act]('#field', text).then(
+                () => undefined,
+                (thrown: unknown) => thrown,
+              );
+              expect(error).toBeInstanceOf(Error);
+              reported.push(error);
+            })
+            .catch((thrown: unknown) => thrown);
+          expect(reported).toHaveLength(3);
+          reported.push(recorded);
+          for (const value of reported) {
+            expect(inspect(value, { depth: null, showHidden: true })).not.toContain(text);
+          }
         });
       }
     }
