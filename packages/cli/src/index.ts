@@ -192,7 +192,9 @@ async function main(): Promise<void> {
   // `compare` writes a file whether or not one was named, so it gets a name
   // here, before anything is made of it.
   const record = options.record ?? (command === 'compare' ? DEFAULT_OUTPUT : undefined);
-  if (record !== undefined && recordNeedsFrames(assertRecordFormat(record))) await requireFfmpeg();
+  if (record !== undefined && recordNeedsFrames(assertRecordFormat(record))) {
+    await requireFfmpeg(record);
+  }
 
   const runs = sweep(record === undefined ? options : { ...options, record }, viewports);
   for (const scoped of runs) {

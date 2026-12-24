@@ -116,11 +116,23 @@ export async function runSession(
 /**
  * Makes sure a video or GIF can be written before recording one. The library
  * finds this out when it exports, which is after the run.
+ *
+ * What it says is for a project that can install a package. This command brings
+ * ffmpeg-static itself, and under `npx` there is no project: when its binary is
+ * missing, what is left is an ffmpeg of the machine's own.
  */
-export async function requireFfmpeg(): Promise<void> {
+export async function requireFfmpeg(record: string): Promise<void> {
   try {
     await resolveFfmpeg();
   } catch (error) {
-    throw new SetupError(error instanceof Error ? error.message : String(error));
+    // Set to a path with nothing there, which the library says best.
+    if (process.env.FFMPEG_PATH) throw new SetupError((error as Error).message);
+    throw new SetupError(
+      `Writing "${record}" needs ffmpeg, and there is none here: the one this command comes with ` +
+        'was not downloaded, which happens when install scripts are blocked or the machine was ' +
+        'offline.\nInstall ffmpeg with your system package manager (`brew install ffmpeg`, ' +
+        '`apt-get install ffmpeg`), or set FFMPEG_PATH to one you have. ' +
+        'A .json, .ts or .spec.ts recording does not need it.',
+    );
   }
 }
