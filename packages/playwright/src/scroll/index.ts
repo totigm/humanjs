@@ -71,7 +71,8 @@ export interface ScrollOptions {
    * semantic (`'natural'`, `'top'`, `'end'`, `{ by }`, `{ to }`, element
    * targets, `block` alignment) applies relative to the container.
    *
-   * A selector target is looked up inside the container, so it does not have
+   * A selector target means what it means on the page, and only counts inside
+   * the container: it can start at the container or above it, and does not have
    * to be unique on the page. A `Locator` target is used as it is, and has to
    * resolve to an element inside the container.
    *
@@ -130,6 +131,22 @@ interface ScrollGeometry {
   readonly viewport: number;
   /** Total scrollable extent (docHeight for window, scrollHeight for container). */
   readonly total: number;
+  /**
+   * Its content starts at the far edge and overflows backwards, as in a chat
+   * thread laid out with `column-reverse`: positions go from 0 down to minus
+   * the range.
+   */
+  readonly isReversed?: boolean;
+  /**
+   * For the page: it is not the window that scrolls but `<body>`, inside of an
+   * `<html>` that does not.
+   */
+  readonly isInBody?: boolean;
+  /**
+   * For the page: it does not scroll for whoever is using it, as when a dialog
+   * is open (`overflow: hidden`). A script still could, and does not.
+   */
+  readonly isLocked?: boolean;
 }
 
 /**
@@ -145,10 +162,13 @@ interface Destination {
   readonly kind: 'position' | 'distance' | 'element';
 }
 
-/** The surface being scrolled: a container, or the page when `container` is null. */
+/** The surface being scrolled. */
 interface Surface {
   readonly page: Page;
+  /** The element that holds the scroll position, or `null` when the window does. */
   readonly container: Locator | null;
+  /** It is the page, wherever that keeps its position, and not part of it. */
+  readonly isPage: boolean;
   readonly axis: 'x' | 'y';
 }
 
@@ -181,19 +201,27 @@ export async function executeScroll(
   options: ScrollOptions = {},
 ): Promise<ScrollResult> {
   const { personality, rng, speed } = ctx;
-  const surface: Surface = {
+  refuseNonNumbers(target);
+  const container = resolveWithin(options.within, ctx);
+  let surface: Surface = {
     page: ctx.page,
-    container: resolveWithin(options.within, ctx),
+    container,
+    isPage: container === null,
     axis: options.axis ?? 'y',
   };
 
-  const geom = await readGeometry(surface);
+  let geom = await readGeometry(surface);
+  if (geom.isInBody) {
+    surface = { ...surface, container: ctx.page.locator('body') };
+    geom = await readGeometry(surface);
+  }
   const from = geom.current;
   const destination = await resolveTarget(target, surface, geom, options.block);
   const to = destination.position;
   if (to === from) return { from, to, distance: 0, durationMs: 0 };
 
   if (speed === 'instant') {
+    if (geom.isLocked) return { from, to: from, distance: 0, durationMs: 0 };
     const landed = await setPosition(surface, to);
     return { from, to: landed, distance: landed - from, durationMs: 0 };
   }
@@ -211,13 +239,13 @@ export async function executeScroll(
     withPauses: options.withPauses,
     personalitySpeed: personality.speed,
     speedFactor: speedModeFactor(speed),
-    bounds: { min: 0, max: scrollRange(geom) },
+    bounds: scrollRange(geom),
   });
 
-  if (surface.container && !ctx.touch) await walkCursorOver(surface.container, ctx);
+  if (container && !ctx.touch) await walkCursorOver(container, ctx);
 
   const startedAt = Date.now();
-  await walkSegments(surface, segments, ctx);
+  await walkSegments(surface, segments, ctx, geom.isLocked);
   const landed = await settle(surface, destination, geom, ctx, async (now) => {
     const again = await resolveTarget(target, surface, now, options.block);
     return again.position;
@@ -251,13 +279,15 @@ async function scrollByTouch(
   const gestures = await touch.gestures();
   const area = gestures ? await visibleArea(surface) : null;
   if (!gestures || !area) return false;
+  // A swipe counts from the edge the surface starts at.
+  const { min, max } = scrollRange(scroll.geom);
   return swipeScroll({
     gestures,
     area,
     axis: surface.axis,
-    readPosition: async () => (await readGeometry(surface)).current,
-    to: scroll.to,
-    max: scrollRange(scroll.geom),
+    readPosition: async () => (await readGeometry(surface)).current - min,
+    to: scroll.to - min,
+    max: max - min,
     personality: ctx.personality,
     rng: ctx.rng,
     speed: ctx.speed,
@@ -273,7 +303,10 @@ async function scrollByTouch(
  * coordinates are measured in — on a zoomed-out mobile page that is larger
  * than the device viewport Playwright reports.
  */
-async function visibleArea({ page, container }: Surface): Promise<SwipeArea | null> {
+async function visibleArea({
+  page,
+  container,
+}: Pick<Surface, 'page' | 'container'>): Promise<SwipeArea | null> {
   const viewport = await page.evaluate(() => ({
     width: window.innerWidth,
     height: window.innerHeight,
@@ -295,7 +328,7 @@ async function visibleArea({ page, container }: Surface): Promise<SwipeArea | nu
  * the scroll itself makes the draws it always made.
  */
 async function walkCursorOver(container: Locator, ctx: ScrollContext): Promise<void> {
-  const area = await visibleArea({ page: ctx.page, container, axis: 'y' });
+  const area = await visibleArea({ page: ctx.page, container });
   if (!area) return;
   const middle = { x: area.x + area.width / 2, y: area.y + area.height / 2 };
   const at = ctx.getMousePosition();
@@ -313,33 +346,91 @@ function resolveWithin(within: ScrollOptions['within'], ctx: ScrollContext): Loc
 /** Reads the surface's current scroll geometry. A missing container throws. */
 async function readGeometry({ page, container, axis }: Surface): Promise<ScrollGeometry> {
   if (container) {
-    return container.evaluate(
-      (el, a) =>
-        a === 'x'
-          ? { current: el.scrollLeft, viewport: el.clientWidth, total: el.scrollWidth }
-          : { current: el.scrollTop, viewport: el.clientHeight, total: el.scrollHeight },
-      axis,
-    );
+    return container.evaluate((el, a) => {
+      const style = getComputedStyle(el);
+      const isFlex = /flex/.test(style.display);
+      return a === 'x'
+        ? {
+            current: el.scrollLeft,
+            viewport: el.clientWidth,
+            total: el.scrollWidth,
+            // Two of these undo each other.
+            isReversed:
+              (style.direction === 'rtl') !== (isFlex && style.flexDirection === 'row-reverse'),
+          }
+        : {
+            current: el.scrollTop,
+            viewport: el.clientHeight,
+            total: el.scrollHeight,
+            isReversed: isFlex && style.flexDirection === 'column-reverse',
+          };
+    }, axis);
   }
   return page.evaluate((a) => {
     const root = document.documentElement;
-    return a === 'x'
-      ? {
-          current: window.scrollX,
-          viewport: window.innerWidth,
-          total: Math.max(root.scrollWidth, document.body?.scrollWidth ?? 0),
-        }
-      : {
-          current: window.scrollY,
-          viewport: window.innerHeight,
-          total: Math.max(root.scrollHeight, document.body?.scrollHeight ?? 0),
-        };
+    const { body } = document;
+    const geometry =
+      a === 'x'
+        ? {
+            current: window.scrollX,
+            viewport: window.innerWidth,
+            total: Math.max(root.scrollWidth, body?.scrollWidth ?? 0),
+          }
+        : {
+            current: window.scrollY,
+            viewport: window.innerHeight,
+            total: Math.max(root.scrollHeight, body?.scrollHeight ?? 0),
+          };
+    if (!body) return geometry;
+
+    const overflowOf = (el: Element) => {
+      const style = getComputedStyle(el);
+      return a === 'x' ? style.overflowX : style.overflowY;
+    };
+    // The window does what `<html>` says, or `<body>` when `<html>` says
+    // nothing. Only when both do is `<body>` a scroller of its own.
+    const isOwnScroller = overflowOf(root) !== 'visible';
+    const onWindow = isOwnScroller ? overflowOf(root) : overflowOf(body);
+    const isLocked = /hidden|clip/.test(onWindow);
+    // Not `root.clientHeight`: without a doctype that is all of the page.
+    const windowRoom =
+      a === 'x' ? root.scrollWidth - window.innerWidth : root.scrollHeight - window.innerHeight;
+    const bodyRoom =
+      a === 'x' ? body.scrollWidth - body.clientWidth : body.scrollHeight - body.clientHeight;
+    const isInBody =
+      isOwnScroller &&
+      (isLocked || windowRoom <= 0) &&
+      bodyRoom > 0 &&
+      /auto|scroll|overlay/.test(overflowOf(body));
+    return {
+      ...geometry,
+      isInBody,
+      isLocked,
+      isReversed: a === 'x' && getComputedStyle(body).direction === 'rtl',
+    };
   }, axis);
 }
 
-/** The furthest position the surface can be scrolled to. */
-function scrollRange(geom: ScrollGeometry): number {
-  return Math.max(0, geom.total - geom.viewport);
+/** The positions the surface can be scrolled to. */
+function scrollRange(geom: ScrollGeometry): { min: number; max: number } {
+  const range = Math.max(0, geom.total - geom.viewport);
+  return geom.isReversed ? { min: -range, max: 0 } : { min: 0, max: range };
+}
+
+/**
+ * Fails on a distance or position that is not a number. They come out of a
+ * calculation on something that was not on the page, and the browser takes them
+ * for a 0: the scroll would go to the top, or nowhere, and report success.
+ * `Infinity` is a number, and goes as far as there is.
+ */
+function refuseNonNumbers(target: ScrollTarget | undefined): void {
+  if (typeof target !== 'object') return;
+  for (const option of ['by', 'to'] as const) {
+    if (!(option in target)) continue;
+    const value = (target as Record<string, unknown>)[option];
+    if (typeof value === 'number' && !Number.isNaN(value)) continue;
+    throw new Error(`Cannot scroll: \`${option}\` has to be a number of pixels, not ${value}.`);
+  }
 }
 
 /**
@@ -351,26 +442,47 @@ async function resolveTarget(
   geom: ScrollGeometry,
   block: ScrollOptions['block'] = 'start',
 ): Promise<Destination> {
+  const { min, max } = scrollRange(geom);
   const at = (position: number, kind: Destination['kind']): Destination => ({
-    position: Math.max(0, Math.min(scrollRange(geom), position)),
+    position: Math.max(min, Math.min(max, position)),
     kind,
   });
   if (target === undefined || target === 'natural') {
     return at(geom.current + geom.viewport, 'distance');
   }
-  if (target === 'end') return at(geom.total, 'distance');
-  if (target === 'top') return at(0, 'position');
+  if (target === 'end') return at(max, 'distance');
+  if (target === 'top') return at(min, 'position');
   if (typeof target === 'object' && 'by' in target) return at(geom.current + target.by, 'distance');
   if (typeof target === 'object' && 'to' in target) return at(target.to, 'position');
 
-  const { page, container, axis } = surface;
-  const element = typeof target === 'string' ? (container ?? page).locator(target) : target;
+  const { container, axis } = surface;
+  const element = typeof target === 'string' ? await locateTarget(target, surface) : target;
   const span = container
     ? await measureInContainer(element, container, axis)
     : await measureInWindow(element, axis);
   // Attached but not rendered: there is nowhere to go, and nothing is wrong.
   if (!span) return at(geom.current, 'element');
   return at(geom.current + alignSpan(span, geom.viewport, block), 'element');
+}
+
+/**
+ * The element a selector stands for. Inside a container it still means what it
+ * means on the page, narrowed down to what the container holds. Looking it up
+ * from the container instead would lose every selector that starts at the
+ * container or above it, which is what recorders and developer tools give.
+ */
+async function locateTarget(
+  selector: string,
+  { page, container, isPage }: Surface,
+): Promise<Locator> {
+  if (!container || isPage) return page.locator(selector);
+  // A container in a frame is out of reach of a selector for the page.
+  const handle = await container.elementHandle();
+  const frame = await handle?.ownerFrame();
+  await handle?.dispose();
+  return frame === page.mainFrame()
+    ? page.locator(selector).and(container.locator('*'))
+    : container.locator(selector);
 }
 
 /** An element's extent along the axis, from the leading edge of the visible area. */
@@ -457,6 +569,8 @@ async function measureInContainer(
  * no wheel to turn), and for a page whose cursor is resting on something that
  * would scroll in its place. The brand promise stays intact because the
  * planner still owns the bell-curve cadence, mid-scroll pauses, and overshoot.
+ * A page that is locked is not stepped. It still gets the wheel: one that
+ * scrolls by its own means, a section at a time, listens to that.
  *
  * Steps are whole pixels, with the fraction carried to the next one: the
  * browser drops fractions of a pixel from every step, and dozens of steps
@@ -466,9 +580,13 @@ async function walkSegments(
   surface: Surface,
   segments: readonly ScrollSegment[],
   ctx: ScrollContext,
+  isLocked = false,
 ): Promise<void> {
-  const { page, container, axis } = surface;
-  const hasWheel = !container && !ctx.touch;
+  const { page, axis } = surface;
+  const hasWheel = surface.isPage && !ctx.touch;
+  const step = async (delta: number) => {
+    if (!isLocked) await moveBy(surface, delta);
+  };
   let planned = 0;
   let sent = 0;
   // Whether something else would take the next turn. Asked for every one,
@@ -487,12 +605,12 @@ async function walkSegments(
     sent += delta;
 
     if (!hasWheel) {
-      await moveBy(surface, delta);
+      await step(delta);
       continue;
     }
     isTaken ??= await wheelWouldBeTaken(ctx, axis, delta);
     const turn = isTaken
-      ? moveBy(surface, delta)
+      ? step(delta)
       : page.mouse.wheel(axis === 'x' ? delta : 0, axis === 'y' ? delta : 0);
     [isTaken] = await Promise.all([wheelWouldBeTaken(ctx, axis, delta), turn]);
   }
@@ -570,6 +688,9 @@ const MAX_SETTLE_MS = 1500;
  * same content. An element is measured again; a distance has been travelled
  * and is left alone, so a feed that grows is not chased; a position is still
  * the position that was asked for.
+ *
+ * Nothing is made up on a page that is locked. Whoever is using it is not
+ * getting any further either.
  */
 async function settle(
   surface: Surface,
@@ -592,6 +713,7 @@ async function settle(
     still = Math.abs(now.current - last) < 0.5 ? still + 1 : 1;
   }
 
+  if (now.isLocked) return now.current;
   if (now.total !== before.total) {
     if (destination.kind === 'distance') return now.current;
     if (destination.kind === 'element') goal = await measureAgain(now);

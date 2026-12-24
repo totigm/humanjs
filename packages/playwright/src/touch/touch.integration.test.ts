@@ -240,12 +240,7 @@ describe('the touch pointer (integration)', () => {
         );
         await human.type('#name', 'Ana');
         expect(await page.inputValue('#name')).toBe('Ana');
-        // Instant typing is Playwright's fill, with no focusing press at all —
-        // the same on a mouse. Humanized, the focusing press is a tap.
-        const seen = await events();
-        if (speed === 'instant')
-          expect(inputs(seen).filter((e) => e.includes('mouse'))).toEqual([]);
-        else expect(seen).toContain('touchstart');
+        expect(await events()).toContain('touchstart');
       });
 
       it('ticks a checkbox with a tap', async () => {

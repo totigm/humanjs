@@ -87,6 +87,30 @@ describe('read (integration)', () => {
     expect(Math.max(...ys)).toBeLessThanOrEqual(355);
   });
 
+  it('sweeps the lines of an element in a frame, and only those on screen', async () => {
+    const lines = Array.from({ length: 25 }, (_, i) => `<p style="margin:0">line ${i}</p>`).join(
+      '',
+    );
+    const inner = `<body style="margin:0"><div id="text" style="width:200px">${lines}</div>${TRACK}`;
+    const human = await open(
+      `<iframe style="position:absolute;left:300px;top:400px;width:300px;height:600px;border:0"
+        srcdoc="${inner.replaceAll('"', '&quot;')}"></iframe>`,
+    );
+    const text = page.frameLocator('iframe').locator('#text');
+    await human.move({ x: 310, y: 410 });
+    await human.read(text);
+    const swept = await text.evaluate(
+      () => (window as unknown as { moves: Array<[number, number]> }).moves,
+    );
+    const ys = swept.map(([, y]) => y);
+    expect(ys.length).toBeGreaterThan(20);
+    // 200px of the frame are above the lower edge of the window.
+    expect(Math.max(...ys)).toBeGreaterThan(150);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(200);
+    expect(human.cursorPosition.x).toBeGreaterThan(300);
+    expect(human.cursorPosition.y).toBeGreaterThan(550);
+  });
+
   it('only dwells when none of the text is on screen', async () => {
     const human = await open(
       '<p id="far" style="position:absolute;top:3000px">far below the fold</p>',

@@ -121,7 +121,7 @@ describe('the value a plugin gets', () => {
         evaluate: async () => ({ text: 'a secret in three words', tag: 'p', ...PLAIN_SPOT }),
       }),
       evaluate: scroller.evaluate,
-      keyboard: { insertText: async () => undefined },
+      keyboard: { insertText: async () => undefined, type: async () => undefined },
       viewportSize: () => ({ width: 1280, height: 720 }),
     } as unknown as Page;
   }

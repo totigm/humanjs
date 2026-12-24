@@ -3,7 +3,7 @@
 import { type Personality, planTypeKeystrokes, type Rng } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
 import type { Speed } from '../index';
-import { caretToEnd } from '../internal/caret';
+import { type EnteredField, enterField } from '../internal/caret';
 import { computeDwellTime, createPacer, sleep, speedModeFactor } from '../internal/timing';
 
 /** Runtime dependencies for a humanized keyboard action. */
@@ -41,8 +41,9 @@ export interface TypeResult {
  *    and can't reliably synthesize characters like `é` or `🎉` on every layout.
  *
  * In `speed: 'instant'`, the whole humanized loop is bypassed in favor of
- * `locator.pressSequentially(value, { delay: 0 })` — events still fire,
- * humanization is skipped.
+ * `keyboard.type(value)` — events still fire, humanization is skipped. Not
+ * `locator.pressSequentially()`, whose errors repeat the text: errors reach
+ * plugins and recordings, and typed text does not.
  *
  * What the text means does not depend on the speed. A line break is one press
  * of Enter, however it is written, and a tab is the Tab key: it moves the
@@ -63,30 +64,25 @@ export async function executeType(
     return { characters: 0, typos: 0, corrections: 0 };
   }
 
-  const pickedType = await wholeValueType(locator);
-  if (pickedType) {
-    await fillWholeValue(locator, pickedType, text, ctx);
+  const { type } = await enter(locator);
+  if (PICKED_TYPES.has(type)) {
+    await fillWholeValue(locator, type, text, ctx);
     return { characters: text.length, typos: 0, corrections: 0 };
   }
-
-  // There was no click to say where the text goes.
-  if (ctx.speed === 'instant') await locator.evaluate(caretToEnd, false);
-
-  // Up to the first tab the text belongs to this field; after it, to whatever
-  // the tab moves on to. `pressSequentially` would insert the tab instead, and
-  // press Enter twice for a `\r\n`.
-  const [value = '', ...nextFields] = text.replace(/\r\n?/g, '\n').split('\t');
+  await ctx.beforeInput?.(locator);
 
   if (ctx.speed === 'instant') {
-    await locator.pressSequentially(value, { delay: 0 });
+    // Up to the first tab the text belongs to this field; after it, to whatever
+    // the tab moves on to. `keyboard.type` would insert the tab instead, and
+    // press Enter twice for a `\r\n`.
+    const [value = '', ...nextFields] = text.replace(/\r\n?/g, '\n').split('\t');
+    await ctx.page.keyboard.type(value);
     for (const next of nextFields) {
       await ctx.page.keyboard.press('Tab');
       await ctx.page.keyboard.type(next);
     }
     return { characters: text.length, typos: 0, corrections: 0 };
   }
-
-  await locator.focus();
 
   const plan = planTypeKeystrokes(text, ctx.personality.typing, ctx.rng, {
     personalitySpeed: ctx.personality.speed,
@@ -121,7 +117,12 @@ async function dispatchKey(page: Page, key: string): Promise<void> {
   }
 }
 
-/** The `<input>` types whose value is picked, not written, and how HTML writes one. */
+/**
+ * The `<input>` types whose value is picked, not written, and how HTML writes
+ * one. The browser draws a date as separate day, month and year parts, in the
+ * order of its own locale, and hands typed keys to one part at a time:
+ * `2026-02-02` comes out as another date. A color has nowhere to type at all.
+ */
 const PICKED_TYPES: ReadonlyMap<string, string> = new Map([
   ['date', '2026-02-02'],
   ['time', '13:45'],
@@ -132,26 +133,12 @@ const PICKED_TYPES: ReadonlyMap<string, string> = new Map([
 ]);
 
 /**
- * The type of a field that takes its value whole, or `null`. The browser draws a date as separate
- * day, month and year parts, in the order of its own locale, and hands typed
- * keys to one part at a time: `2026-02-02` comes out as another date. A color
- * has nowhere to type at all.
- */
-async function wholeValueType(locator: Locator): Promise<string | null> {
-  const type = await locator.evaluate((el) =>
-    el.localName === 'input' ? (el as HTMLInputElement).type : '',
-  );
-  return PICKED_TYPES.has(type) ? type : null;
-}
-
-/**
  * Gives a field its value in one go, replacing the one it has.
  *
  * A browser given a value the field cannot take drops it, and leaves the field
  * empty. Playwright used to throw on that and since 1.66 does not. So it is
- * tried out first, on a field of the same type that is not on the page. The
- * error does not repeat the value: errors reach plugins and recordings, and
- * typed text does not.
+ * tried out first, on a field of the same type that is not on the page. No
+ * error from here repeats the value, for the reason in {@link executeType}.
  */
 async function fillWholeValue(
   locator: Locator,
@@ -178,9 +165,20 @@ async function fillWholeValue(
     );
   }
 
-  await locator.focus();
   await ctx.beforeInput?.(locator);
-  await locator.fill(value);
+  try {
+    await locator.fill(value);
+  } catch (error) {
+    // Playwright writes the value into the call log, which its errors carry as
+    // a `log` and as part of the message.
+    if (error instanceof Error) {
+      const withoutValue = (line: string) => line.replaceAll(value, '…');
+      error.message = withoutValue(error.message);
+      if (error.stack) error.stack = withoutValue(error.stack);
+      if ('log' in error && Array.isArray(error.log)) error.log = error.log.map(withoutValue);
+    }
+    throw error;
+  }
 }
 
 /**
@@ -193,7 +191,23 @@ export async function prepareFocusingClick(
   ctx: Pick<KeyboardContext, 'page'>,
 ): Promise<void> {
   const locator = typeof target === 'string' ? ctx.page.locator(target) : target;
-  await locator.evaluate(caretToEnd, true);
+  await locator.evaluate(enterField, 'press' as const);
+}
+
+/**
+ * The step between that click and the text: sees to it that the keys go to the
+ * field, and that it takes them. A read-only one is waited for, as Playwright
+ * waits for a disabled one, and then fails the action.
+ */
+async function enter(locator: Locator): Promise<EnteredField> {
+  const field = await locator.evaluate(enterField, 'pressed' as const);
+  if (field.isReadOnly) {
+    const element = await locator.elementHandle();
+    await element?.waitForElementState('editable');
+    await element?.dispose();
+  }
+  if (!field.hasFocus) await locator.focus();
+  return field;
 }
 
 /** Result of a paste action. */
@@ -214,8 +228,8 @@ export interface PasteResult {
  * paste handler." If a user needs paste-event semantics, they can call
  * `human.press('Mod+V')` after setting clipboard contents themselves.
  *
- * In `speed: 'instant'` there is no click, and the rest is the same — paste is
- * already instant by nature; there's nothing to humanize about the timing.
+ * The same at every speed — paste is already instant by nature; there's nothing
+ * to humanize about the timing.
  */
 export async function executePaste(
   target: Locator | string,
@@ -224,13 +238,12 @@ export async function executePaste(
 ): Promise<PasteResult> {
   if (value.length === 0) return { characters: 0 };
   const locator = typeof target === 'string' ? ctx.page.locator(target) : target;
-  const pickedType = await wholeValueType(locator);
-  if (pickedType) {
-    await fillWholeValue(locator, pickedType, value, ctx);
+  const { type } = await enter(locator);
+  if (PICKED_TYPES.has(type)) {
+    await fillWholeValue(locator, type, value, ctx);
     return { characters: value.length };
   }
-  if (ctx.speed === 'instant') await locator.evaluate(caretToEnd, false);
-  await locator.focus();
+  await ctx.beforeInput?.(locator);
   await ctx.page.keyboard.insertText(value);
   return { characters: value.length };
 }
@@ -244,7 +257,9 @@ export async function executePaste(
  *
  * The select-all chord is platform-aware (`Meta+A` on macOS, `Control+A`
  * elsewhere) via the same resolver `human.press` uses, then `Delete` clears the
- * selection. Works for inputs, textareas, and contenteditable.
+ * selection. Works for inputs, textareas, and contenteditable. Two kinds of
+ * target need another gesture: in part of an editor the chord would select all
+ * of it, and in a date only the part of it the caret is in.
  *
  * In `speed: 'instant'`, delegates to Playwright's native `locator.clear()`
  * (focus + actionability + value reset) — no visible gesture, same as the rest
@@ -253,14 +268,18 @@ export async function executePaste(
 export async function executeClear(target: Locator | string, ctx: KeyboardContext): Promise<void> {
   const locator = typeof target === 'string' ? ctx.page.locator(target) : target;
 
+  const { type, isEditorPart, isEmpty } = await enter(locator);
+  // Delete, with nothing selected, takes from the paragraph after this one.
+  if (isEditorPart && isEmpty) return;
   if (ctx.speed === 'instant') {
     await locator.clear();
     return;
   }
 
-  await locator.focus();
+  const isPicked = PICKED_TYPES.has(type);
   // Select all, then delete the selection — the human "wipe the field" gesture.
-  await ctx.page.keyboard.press(resolveChord('Mod+A'));
+  if (isEditorPart) await locator.selectText();
+  else if (!isPicked) await ctx.page.keyboard.press(resolveChord('Mod+A'));
   // A short beat so the selection visibly registers before it's deleted,
   // scaled by personality + speed like the other humanized dwells.
   const beatMs = computeDwellTime(
@@ -271,7 +290,8 @@ export async function executeClear(target: Locator | string, ctx: KeyboardContex
     ctx.rng,
   );
   if (beatMs > 0) await sleep(beatMs);
-  await ctx.page.keyboard.press('Delete');
+  if (isPicked) await locator.clear();
+  else await ctx.page.keyboard.press('Delete');
 }
 
 /**

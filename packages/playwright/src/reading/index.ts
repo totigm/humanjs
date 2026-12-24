@@ -210,7 +210,7 @@ async function planScan(
   // Per-line rects make sweeps land on actual text edges, not the
   // element's full width — important for `<pre>` / `<code>` blocks
   // where individual lines are far narrower than the container.
-  const lines = await getLineRects(locator);
+  const lines = await getLineRects(locator, { box, viewport: ctx.page.viewportSize() });
   const start = ctx.getMousePosition();
   const whole = planReadingScan(box, ctx.rng, {
     start,
@@ -270,9 +270,16 @@ interface TextLines {
  * Lines outside the viewport, or scrolled out of a container, are not among
  * the visible ones: nobody reads those, and a cursor sent there leaves the
  * window.
+ *
+ * An element in a frame measures itself from the corner of the frame. `box`,
+ * the same element as the page sees it, says how far that is from the corner of
+ * the page.
  */
-async function getLineRects(locator: Locator): Promise<TextLines> {
-  return locator.evaluate((el) => {
+async function getLineRects(
+  locator: Locator,
+  onPage: { box: BoundingBox; viewport: { width: number; height: number } | null },
+): Promise<TextLines> {
+  return locator.evaluate((el, seen) => {
     type Rect = { x: number; y: number; width: number; height: number };
     const doc = el.ownerDocument;
     // `4` === `NodeFilter.SHOW_TEXT`.
@@ -312,6 +319,19 @@ async function getLineRects(locator: Locator): Promise<TextLines> {
     // ancestors cut off. The overflow of `<body>` applies to the window
     // instead of to its own box.
     let [left, top, right, bottom] = [0, 0, window.innerWidth, window.innerHeight];
+    const offset = { x: 0, y: 0 };
+    if (window.parent !== window) {
+      const own = el.getBoundingClientRect();
+      offset.x = seen.box.x - own.x;
+      offset.y = seen.box.y - own.y;
+      // Of a frame, only what is on screen in the page.
+      left = Math.max(left, -offset.x);
+      top = Math.max(top, -offset.y);
+      if (seen.viewport) {
+        right = Math.min(right, seen.viewport.width - offset.x);
+        bottom = Math.min(bottom, seen.viewport.height - offset.y);
+      }
+    }
     for (let node: Element | null = el; node; node = node.parentElement) {
       if (node === doc.body || node === doc.documentElement) break;
       if (getComputedStyle(node).overflow === 'visible') continue;
@@ -334,6 +354,7 @@ async function getLineRects(locator: Locator): Promise<TextLines> {
         if (!isWhole) isCut = true;
       }
     }
-    return { all: merged, visible, isCut };
-  });
+    const shift = (r: Rect): Rect => ({ ...r, x: r.x + offset.x, y: r.y + offset.y });
+    return { all: merged.map(shift), visible: visible.map(shift), isCut };
+  }, onPage);
 }
