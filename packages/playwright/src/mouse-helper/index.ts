@@ -54,7 +54,12 @@ export interface InstallMouseHelperOptions {
  * option.
  *
  * Re-runs on every navigation via `addInitScript`, so the overlay survives
- * page reloads. Idempotent — guard flag on `window` prevents double-install.
+ * page reloads.
+ *
+ * There is one cursor per page, however many times this is called and on
+ * whichever of the page and its context: the first install stays, with its
+ * options. An embedded document has its own, which shows only while the
+ * pointer is over it.
  *
  * Accepts either a `Page` (overlay applies to that page) or a
  * `BrowserContext` (overlay applies to every page in the context, including
@@ -76,6 +81,12 @@ export interface InstallMouseHelperOptions {
 // in node_modules (e.g. peer-dep resolution quirks).
 const INSTALLED_FLAG = Symbol.for('@humanjs/playwright:mouse-helper:installed');
 
+type Tagged = { [INSTALLED_FLAG]?: true };
+
+function isInstalledOn(target: BrowserContext | Page): boolean {
+  return (target as Tagged)[INSTALLED_FLAG] === true;
+}
+
 export async function installMouseHelper(
   target: BrowserContext | Page,
   options: InstallMouseHelperOptions = {},
@@ -84,9 +95,10 @@ export async function installMouseHelper(
   // call adds another 'domcontentloaded' and 'page' listener, multiplying
   // the per-navigation evaluate() round-trips (the DOM guard in
   // `installScript` makes them no-ops, but the round-trips still cost).
-  const tagged = target as unknown as { [k: symbol]: true | undefined };
-  if (tagged[INSTALLED_FLAG]) return;
-  tagged[INSTALLED_FLAG] = true;
+  // An install on the page's context covers the page too.
+  const context = 'context' in target ? target.context() : null;
+  if (isInstalledOn(target) || (context && isInstalledOn(context))) return;
+  (target as Tagged)[INSTALLED_FLAG] = true;
 
   const config: HelperConfig = {
     color: options.color ?? '#f5a55c',
@@ -155,7 +167,16 @@ function installScript(config: HelperConfig) {
   // reliable check.
   if (document.querySelector('[data-humanjs-cursor]')) return;
 
+  // The frame a page is, as opposed to one it embeds: an ad, a payment form.
+  // The script runs in those as well, because once the pointer is over one its
+  // document is the only one that hears about it.
+  const isEmbedded = window !== window.top;
+
   const attach = () => {
+    // Asked again: this may have waited for the document to load, and another
+    // install on the same page waited with it.
+    if (document.querySelector('[data-humanjs-cursor]')) return;
+
     // Which input the overlay is drawing right now. `'auto'` starts from what
     // the page says its primary pointer is and follows the events from there.
     let touchMode =
@@ -176,8 +197,9 @@ function installScript(config: HelperConfig) {
       // Start visible at (0, 0) so the cursor is on screen from the moment
       // the page loads — without this the helper looks like nothing happened
       // until the first mousemove arrives. Not on a touch pointer: a phone
-      // has no arrow parked in its corner.
-      `opacity: ${touchMode ? 0 : 1}`,
+      // has no arrow parked in its corner. Nor in an embedded document, where
+      // it would be a second arrow, in the corner of every one of them.
+      `opacity: ${touchMode || isEmbedded ? 0 : 1}`,
       'transform: translate(0px, 0px)',
       // CSS interpolates between successive `mousemove` updates so the
       // cursor reads as continuous motion instead of discrete hops. Slightly
@@ -341,6 +363,18 @@ function installScript(config: HelperConfig) {
       'mouseleave',
       () => {
         cursor.style.opacity = '0';
+      },
+      { capture: true, passive: true },
+    );
+
+    // Entering an embedded document is the last this one hears of the pointer.
+    // The cursor in there takes over.
+    document.addEventListener(
+      'mouseover',
+      (e: MouseEvent) => {
+        if (e.target instanceof Element && /^i?frame$/i.test(e.target.tagName)) {
+          cursor.style.opacity = '0';
+        }
       },
       { capture: true, passive: true },
     );

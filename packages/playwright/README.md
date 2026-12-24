@@ -350,6 +350,8 @@ const human = await createHuman(page, { personality: 'careful' });
 await human.read('article');
 ```
 
+A page has one cursor however many times it is installed. `createHuman` installs one too, unless you pass `cursor: false`; an install that came first, on the page or on its context, stays and keeps its style. An iframe shows a cursor only while the pointer is over it.
+
 A target that is missing, or that matches several elements, fails with Playwright's own error, like it does for every other primitive.
 
 **Returns** a `ReadResult`:

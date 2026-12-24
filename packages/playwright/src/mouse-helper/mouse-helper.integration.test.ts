@@ -1,5 +1,6 @@
-import { chromium } from 'playwright';
+import { type BrowserContext, chromium, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { createHuman } from '../index';
 import { installMouseHelper } from './index';
 
 /**
@@ -107,6 +108,135 @@ describe('installMouseHelper (integration)', () => {
       ).toBe(true);
     } finally {
       await context.close();
+    }
+  });
+
+  describe('one cursor per page', () => {
+    const HTML = '<!doctype html><body style="margin:0"><button id="go">Go</button></body>';
+
+    /** A context whose every request gets `HTML`, so `goto` is a real navigation. */
+    const openContext = async (): Promise<BrowserContext> => {
+      const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+      await context.route('**/*', (route) =>
+        route.fulfill({ contentType: 'text/html', body: HTML }),
+      );
+      return context;
+    };
+    const cursors = (page: Page) => page.locator(CURSOR_SELECTOR).count();
+    /** Ripples are the only elements that run this animation. */
+    const ripplesOfAClick = async (page: Page) => {
+      await page.mouse.click(20, 10);
+      return page.evaluate(
+        () =>
+          document
+            .getAnimations()
+            .filter((animation) => (animation as CSSAnimation).animationName === 'humanjs-ripple')
+            .length,
+      );
+    };
+
+    for (const [order, install] of [
+      [
+        'the context, then the page',
+        async (context: BrowserContext, page: Page) => {
+          await installMouseHelper(context);
+          await installMouseHelper(page);
+        },
+      ],
+      [
+        'the page, then the context',
+        async (context: BrowserContext, page: Page) => {
+          await installMouseHelper(page);
+          await installMouseHelper(context);
+        },
+      ],
+    ] as const) {
+      it(`when it is installed on ${order}`, async () => {
+        const context = await openContext();
+        try {
+          const page = await context.newPage();
+          await install(context, page);
+          await page.goto('http://one.test/');
+          expect(await cursors(page)).toBe(1);
+          expect(await ripplesOfAClick(page)).toBe(1);
+
+          await page.goto('http://two.test/');
+          expect(await cursors(page)).toBe(1);
+
+          await page.setContent(HTML);
+          await expect.poll(() => cursors(page)).toBe(1);
+          expect(await ripplesOfAClick(page)).toBe(1);
+        } finally {
+          await context.close();
+        }
+      });
+    }
+
+    it('and a session on the page keeps the one that is there, with its style', async () => {
+      const context = await openContext();
+      try {
+        await installMouseHelper(context, { color: '#00ff00' });
+        const page = await context.newPage();
+        await createHuman(page, { speed: 'instant' });
+        await page.goto('http://one.test/');
+        expect(await cursors(page)).toBe(1);
+        expect(await page.locator(`${CURSOR_SELECTOR} path`).getAttribute('fill')).toBe('#00ff00');
+      } finally {
+        await context.close();
+      }
+    });
+  });
+
+  describe('pages with frames', () => {
+    /** Which documents are showing a cursor: the page itself, its iframe, or both. */
+    const showing = async (page: Page): Promise<string[]> => {
+      const names: string[] = [];
+      for (const frame of page.frames()) {
+        const shown = await frame.evaluate(
+          (sel) =>
+            Array.from(document.querySelectorAll<HTMLElement>(sel)).filter(
+              (cursor) => cursor.style.opacity !== '0',
+            ).length,
+          CURSOR_SELECTOR,
+        );
+        for (let i = 0; i < shown; i++) names.push(frame === page.mainFrame() ? 'page' : 'iframe');
+      }
+      return names;
+    };
+
+    for (const [origin, src] of [
+      ['same', 'http://site.test/frame'],
+      ['another', 'http://widget.test/frame'],
+    ] as const) {
+      it(`shows the cursor in the document it is over (iframe from ${origin} origin)`, async () => {
+        const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+        try {
+          await context.route('**/*', (route) =>
+            route.fulfill({
+              contentType: 'text/html',
+              body: route.request().url().endsWith('/frame')
+                ? '<!doctype html><body style="margin:0;height:200px">embedded</body>'
+                : `<!doctype html><body style="margin:0"><iframe src="${src}"
+                    style="position:absolute;left:200px;top:200px;width:300px;height:200px;border:0"></iframe></body>`,
+            }),
+          );
+          await installMouseHelper(context);
+          const page = await context.newPage();
+          await page.goto('http://site.test/');
+
+          // Before the cursor has been anywhere near it.
+          expect(await showing(page)).toEqual(['page']);
+
+          await page.mouse.move(100, 100);
+          await page.mouse.move(300, 300, { steps: 5 });
+          await expect.poll(() => showing(page)).toEqual(['iframe']);
+
+          await page.mouse.move(100, 100, { steps: 5 });
+          await expect.poll(() => showing(page)).toEqual(['page']);
+        } finally {
+          await context.close();
+        }
+      });
     }
   });
 });
