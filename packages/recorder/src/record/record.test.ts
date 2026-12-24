@@ -86,6 +86,13 @@ describe('record — ephemeral (default)', () => {
     await record({ cursor: false }, vi.fn().mockResolvedValue(undefined));
     expect(m.installMouseHelper).not.toHaveBeenCalled();
   });
+
+  it('closes the browser when the page never opened', async () => {
+    m.fakeBrowser.newContext.mockRejectedValue(new Error('storageState file is missing'));
+    m.fakeBrowser.contexts.mockReturnValue([]);
+    await expect(record(vi.fn())).rejects.toThrowError('storageState file is missing');
+    expect(m.fakeBrowser.close).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('record — output', () => {
@@ -123,6 +130,15 @@ describe('record — output', () => {
     await expect(record({ output: 'demo.mp4' }, vi.fn())).rejects.toThrowError('no ffmpeg');
     expect(m.launch).not.toHaveBeenCalled();
   });
+
+  it('frees the frames of a take it could not save', async () => {
+    m.fakeRecording.save.mockRejectedValue(new Error('disk full'));
+    await expect(
+      record({ output: 'demo.mp4' }, vi.fn().mockResolvedValue(undefined)),
+    ).rejects.toThrowError('disk full');
+    expect(m.fakeRecording.dispose).toHaveBeenCalled();
+    expect(m.fakeBrowser.close).toHaveBeenCalled();
+  });
 });
 
 describe('record — persistent profile (userDataDir)', () => {
@@ -133,16 +149,32 @@ describe('record — persistent profile (userDataDir)', () => {
     expect(m.fakeContext.close).toHaveBeenCalled();
     expect(m.fakeBrowser.close).not.toHaveBeenCalled();
   });
+
+  it('closes it when the page never opened', async () => {
+    m.installMouseHelper.mockRejectedValue(new Error('no overlay'));
+    await expect(record({ userDataDir: '/profile' }, vi.fn())).rejects.toThrowError('no overlay');
+    expect(m.fakeContext.close).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('record — CDP attach (cdpUrl)', () => {
-  it('connects over CDP, reuses the existing context, and NEVER closes it', async () => {
+  // That disconnecting leaves the browser running is Playwright's behaviour,
+  // not ours, so it is proven against a real one in the integration suite.
+  it('connects over CDP, reuses the existing context, and only disconnects', async () => {
     await record({ cdpUrl: 'http://localhost:9222' }, vi.fn().mockResolvedValue(undefined));
     expect(m.connectOverCDP).toHaveBeenCalledWith('http://localhost:9222');
     expect(m.fakeBrowser.newContext).not.toHaveBeenCalled(); // reused contexts()[0]
-    // Borrowed browser — leave it and its context untouched.
     expect(m.fakeContext.close).not.toHaveBeenCalled();
-    expect(m.fakeBrowser.close).not.toHaveBeenCalled();
+    expect(m.fakeBrowser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('disconnects when the page never opened', async () => {
+    m.installMouseHelper.mockRejectedValue(new Error('no overlay'));
+    await expect(record({ cdpUrl: 'http://localhost:9222' }, vi.fn())).rejects.toThrowError(
+      'no overlay',
+    );
+    expect(m.fakeContext.close).not.toHaveBeenCalled();
+    expect(m.fakeBrowser.close).toHaveBeenCalledTimes(1);
   });
 
   it('takes precedence over userDataDir', async () => {

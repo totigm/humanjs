@@ -1,0 +1,120 @@
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { type Browser, chromium } from 'playwright';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { record } from './index';
+
+/**
+ * Who closes what. Mocks can say that `close()` was called; whether that ends
+ * a browser, a connection or neither only shows on a real one.
+ */
+describe('record lifecycle (integration)', { timeout: 60_000 }, () => {
+  let dir: string;
+
+  beforeEach(async () => {
+    dir = await mkdtemp(join(tmpdir(), 'humanjs-lifecycle-test-'));
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    // Chromium can still be writing its profile for a moment after it exits.
+    await rm(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  });
+
+  /** Remembers the browser `record()` launches, so a test can ask about it. */
+  function watchLaunch(): () => Browser {
+    const launch = chromium.launch.bind(chromium);
+    let launched: Browser | undefined;
+    vi.spyOn(chromium, 'launch').mockImplementation(async (options) => {
+      launched = await launch(options);
+      return launched;
+    });
+    return () => {
+      if (!launched) throw new Error('nothing was launched');
+      return launched;
+    };
+  }
+
+  it('leaves no browser behind when the context cannot be created', async () => {
+    const browser = watchLaunch();
+    await expect(
+      record(
+        { headless: true, context: { storageState: join(dir, 'missing.json') } },
+        async () => undefined,
+      ),
+    ).rejects.toThrowError(/missing\.json/);
+    expect(browser().isConnected()).toBe(false);
+  });
+
+  it('writes a timeline when the output is a .json, without capturing frames', async () => {
+    const output = join(dir, 'flow.json');
+    const rec = await record({ output, headless: true, speed: 'instant' }, async (human, page) => {
+      await page.setContent('<button id="b">x</button>');
+      await human.click('#b');
+    });
+    expect(rec.hasVideo).toBe(false);
+    const saved = JSON.parse(await readFile(output, 'utf8'));
+    expect(saved.events.map((event: { type: string }) => event.type)).toEqual(['click']);
+  });
+
+  /** A Chromium somebody else is running, reachable over CDP. */
+  async function borrowedBrowser(): Promise<{ cdpUrl: string; quit: () => Promise<void> }> {
+    const child = spawn(
+      chromium.executablePath(),
+      [
+        '--headless=new',
+        '--remote-debugging-port=0',
+        '--no-first-run',
+        '--no-sandbox',
+        `--user-data-dir=${join(dir, 'profile')}`,
+        'data:text/html,<title>theirs</title>',
+      ],
+      { stdio: ['ignore', 'ignore', 'pipe'] },
+    );
+    const cdpUrl = await new Promise<string>((resolve, reject) => {
+      let log = '';
+      child.stderr.on('data', (chunk: Buffer) => {
+        log += chunk.toString();
+        const port = /DevTools listening on ws:\/\/127\.0\.0\.1:(\d+)/.exec(log)?.[1];
+        if (port) resolve(`http://127.0.0.1:${port}`);
+      });
+      child.on('error', reject);
+      child.on('exit', () => reject(new Error(`chromium ended early:\n${log}`)));
+    });
+    return {
+      cdpUrl,
+      quit: async () => {
+        const gone = once(child, 'exit');
+        child.kill();
+        await gone;
+      },
+    };
+  }
+
+  it('disconnects from a borrowed browser and leaves it as it was', async () => {
+    const { cdpUrl, quit } = await borrowedBrowser();
+    try {
+      const connect = chromium.connectOverCDP.bind(chromium);
+      let connection: Browser | undefined;
+      vi.spyOn(chromium, 'connectOverCDP').mockImplementation(async (url: unknown) => {
+        connection = await connect(url as string);
+        return connection;
+      });
+
+      await record({ cdpUrl, speed: 'instant' }, async (_human, page) => {
+        expect(await page.title()).toBe('theirs');
+      });
+
+      // Ours to give up: an open connection keeps the caller's process alive.
+      expect(connection?.isConnected()).toBe(false);
+      // Theirs to keep: same process, same tab.
+      const tabs = (await (await fetch(`${cdpUrl}/json/list`)).json()) as { title: string }[];
+      expect(tabs.map((tab) => tab.title)).toContain('theirs');
+    } finally {
+      await quit();
+    }
+  });
+});

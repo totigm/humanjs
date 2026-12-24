@@ -147,7 +147,7 @@ export type RecordCallback = (human: Human, page: Page) => Promise<void>;
  * Browser source (default → ephemeral fresh profile):
  * - `userDataDir` — a persistent profile that keeps logins across runs.
  * - `cdpUrl` — attach to a browser you launched yourself (real logins/tabs);
- *   never closed on finish, only released.
+ *   never closed on finish, only disconnected from.
  *
  * If `options.output` is set, the recording is saved there (with
  * `Recording.save()`, so the extension picks the format) before `record()`
@@ -242,7 +242,16 @@ export async function record(
       () => fn(human, page),
     );
 
-    if (output !== undefined) await recording.save(output);
+    if (output !== undefined) {
+      try {
+        await recording.save(output);
+      } catch (error) {
+        // The caller never receives this recording, so nobody else is left to
+        // delete its frames.
+        await recording.dispose().catch(() => undefined);
+        throw error;
+      }
+    }
 
     return recording;
   } finally {
@@ -265,30 +274,33 @@ interface AcquireOptions {
 /**
  * Resolves the browser source — CDP attach > persistent profile > ephemeral
  * — and returns the page to drive plus a `dispose` that tears down only what
- * we created. A CDP-attached browser is borrowed: `dispose` leaves it (and
- * its context) untouched so we never close the caller's real browser.
+ * we created. A CDP-attached browser is borrowed: `dispose` disconnects from
+ * it and leaves its windows, tabs and logins as they are.
+ *
+ * When opening the page fails halfway, whatever was already open is disposed
+ * of here: the caller never got a handle to do it with.
  */
 async function acquireRecordingContext(
   opts: AcquireOptions,
 ): Promise<{ page: Page; dispose: () => Promise<void> }> {
-  const cursorOptions = typeof opts.cursor === 'object' ? opts.cursor : undefined;
-  const installCursor = async (ctx: BrowserContext): Promise<void> => {
-    if (opts.cursor !== false) await installMouseHelper(ctx, cursorOptions);
-  };
-
-  // Attach to a browser the caller launched. Reuse its existing context so we
-  // record their real session; only make a fresh one if there's none. Never
-  // close it on dispose — it's borrowed.
   if (opts.cdpUrl) {
     const browser = await chromium.connectOverCDP(opts.cdpUrl);
-    const context = browser.contexts()[0] ?? (await browser.newContext({ ...opts.context }));
-    await installCursor(context);
-    const page = context.pages()[0] ?? (await context.newPage());
-    return { page, dispose: async () => undefined };
+    // For a browser that was connected to rather than launched, `close()`
+    // drops the connection and nothing else. Without it the open socket keeps
+    // the caller's process alive after the recording is done.
+    return disposingOnFailure(
+      async () => {
+        // Reuse its existing context so we record their real session; only
+        // make a fresh one if there's none.
+        const context = browser.contexts()[0] ?? (await browser.newContext({ ...opts.context }));
+        return openPage(context, opts.cursor);
+      },
+      () => browser.close(),
+    );
   }
 
-  // Persistent profile — the context owns its browser, so closing it on
-  // dispose tears everything down.
+  // Persistent profile — the context owns its browser, so closing it tears
+  // everything down.
   if (opts.userDataDir) {
     const context = await chromium.launchPersistentContext(opts.userDataDir, {
       ...opts.launch,
@@ -297,14 +309,10 @@ async function acquireRecordingContext(
       headless: opts.headless,
       viewport: opts.viewport,
     });
-    await installCursor(context);
-    const page = context.pages()[0] ?? (await context.newPage());
-    return {
-      page,
-      dispose: async () => {
-        await context.close().catch(() => undefined);
-      },
-    };
+    return disposingOnFailure(
+      () => openPage(context, opts.cursor),
+      () => context.close(),
+    );
   }
 
   // Ephemeral (default) — a fresh throwaway browser + context.
@@ -313,14 +321,41 @@ async function acquireRecordingContext(
     channel: opts.channel ?? opts.launch?.channel,
     headless: opts.headless,
   });
-  const context = await browser.newContext({ ...opts.context, viewport: opts.viewport });
-  await installCursor(context);
-  const page = await context.newPage();
-  return {
-    page,
-    dispose: async () => {
-      await context.close().catch(() => undefined);
-      await browser.close().catch(() => undefined);
+  return disposingOnFailure(
+    async () =>
+      openPage(await browser.newContext({ ...opts.context, viewport: opts.viewport }), opts.cursor),
+    async () => {
+      // The context first: closing only the browser is a force-quit, and
+      // loses what a context writes on the way out (`recordHar`, for one).
+      for (const context of browser.contexts()) await context.close().catch(() => undefined);
+      await browser.close();
     },
-  };
+  );
+}
+
+/** The page to record in a context, with the cursor overlay already installed. */
+async function openPage(
+  context: BrowserContext,
+  cursor: boolean | InstallMouseHelperOptions | undefined,
+): Promise<Page> {
+  if (cursor !== false) {
+    await installMouseHelper(context, typeof cursor === 'object' ? cursor : undefined);
+  }
+  return context.pages()[0] ?? (await context.newPage());
+}
+
+/** Pairs a page with how to dispose of it, or disposes and rethrows if it never opens. */
+async function disposingOnFailure(
+  open: () => Promise<Page>,
+  close: () => Promise<void>,
+): Promise<{ page: Page; dispose: () => Promise<void> }> {
+  // A browser that is already gone cannot be closed, and that is fine: gone
+  // is what was wanted, and the recording is not worth failing over it.
+  const dispose = (): Promise<void> => close().catch(() => undefined);
+  try {
+    return { page: await open(), dispose };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
 }
