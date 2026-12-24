@@ -12,12 +12,10 @@
  * else's site is worse than one that does slightly less on it.
  */
 
-import { createHuman, type Human, installMouseHelper } from '@humanjs/playwright';
+import type { Human } from '@humanjs/playwright';
 import type { Page } from 'playwright';
-import { type CliOptions, DEFAULT_PERSONALITY, DEFAULT_SPEED } from '../args';
-import { launchBrowser, record } from '../browser';
-import { assertRecordFormat, exportRecording, recordNeedsFrames } from '../export';
-import { applyMedia } from '../media';
+import type { CliOptions } from '../args';
+import { runSession } from '../session';
 
 /**
  * First of `selectors` that resolves to something visible, returned as a
@@ -197,49 +195,14 @@ export async function tour(
 }
 
 export async function runDemo(url: string, options: CliOptions): Promise<void> {
-  const { seed, headless, viewport, record: output } = options;
-  const personality = options.personality ?? DEFAULT_PERSONALITY;
-  const speed = options.speed ?? DEFAULT_SPEED;
-
-  if (output) {
-    // Validated before the browser opens: a bad extension should cost
-    // milliseconds, not a full run that ends with nothing usable.
-    const format = assertRecordFormat(output);
-    const needsFrames = recordNeedsFrames(format);
-    const rec = await record(
-      {
-        // Passing `output` is what makes the recorder capture frames, and
-        // its own dispatch only knows gif-vs-video. Formats built from the
-        // action log are exported below instead.
-        ...(needsFrames ? { output } : {}),
-        name: `humanjs demo ${url}`,
-        personality,
-        seed,
-        viewport,
-        headless,
-      },
-      async (human, page) => {
-        await applyMedia(page, options);
-        await tour(human, page, url);
-      },
-    );
-    if (!needsFrames) await exportRecording(rec, output);
-    console.log(`Recorded ${rec.timeline.events.length} actions to ${output}`);
-    return;
-  }
-
-  const browser = await launchBrowser({ headless });
+  const { viewport } = options;
   const startedAt = Date.now();
-  try {
-    const context = await browser.newContext({ viewport });
-    if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
-    await installMouseHelper(context);
-    const page = await context.newPage();
-    const human = await createHuman(page, { personality, speed, seed });
-    await applyMedia(page, options);
+  const recorded = await runSession(options, `humanjs demo ${url}`, async (human, page) => {
     await tour(human, page, url);
-  } finally {
-    await browser.close();
+  });
+  if (recorded !== null) {
+    console.log(`Recorded ${recorded} actions to ${options.record}`);
+    return;
   }
   // Without this the command prints nothing at all when it is not
   // recording, which reads as "it did not run" — especially in headless,

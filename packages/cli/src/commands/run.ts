@@ -17,15 +17,11 @@
 import { access } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { createHuman, type Human, installMouseHelper } from '@humanjs/playwright';
-import type { Page } from 'playwright';
-import { type CliOptions, DEFAULT_PERSONALITY, DEFAULT_SPEED, UsageError } from '../args';
-import { launchBrowser, record } from '../browser';
-import { assertRecordFormat, exportRecording, recordNeedsFrames } from '../export';
-import { applyMedia } from '../media';
+import { type CliOptions, UsageError } from '../args';
+import { runSession, type SessionFlow } from '../session';
 
 /** The shape a script is expected to export. */
-export type Flow = (human: Human, page: Page) => Promise<void> | void;
+export type Flow = SessionFlow;
 
 interface FlowModule {
   readonly default?: unknown;
@@ -75,45 +71,7 @@ async function loadFlow(path: string): Promise<Flow> {
 }
 
 export async function runScript(path: string, options: CliOptions): Promise<void> {
-  // The extension is checked before the script is even loaded, so a typo
-  // in --record never costs a browser launch.
-  const format = options.record ? assertRecordFormat(options.record) : null;
   const flow = await loadFlow(path);
-  const { seed, headless, viewport, record: output } = options;
-  const personality = options.personality ?? DEFAULT_PERSONALITY;
-  const speed = options.speed ?? DEFAULT_SPEED;
-
-  if (output && format) {
-    const needsFrames = recordNeedsFrames(format);
-    const rec = await record(
-      {
-        ...(needsFrames ? { output } : {}),
-        name: `humanjs run ${path}`,
-        personality,
-        seed,
-        viewport,
-        headless,
-      },
-      async (human, page) => {
-        await applyMedia(page, options);
-        await flow(human, page);
-      },
-    );
-    if (!needsFrames) await exportRecording(rec, output);
-    console.log(`Recorded ${rec.timeline.events.length} actions to ${output}`);
-    return;
-  }
-
-  const browser = await launchBrowser({ headless });
-  try {
-    const context = await browser.newContext({ viewport });
-    if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
-    await installMouseHelper(context);
-    const page = await context.newPage();
-    const human = await createHuman(page, { personality, speed, seed });
-    await applyMedia(page, options);
-    await flow(human, page);
-  } finally {
-    await browser.close();
-  }
+  const recorded = await runSession(options, `humanjs run ${path}`, flow);
+  if (recorded !== null) console.log(`Recorded ${recorded} actions to ${options.record}`);
 }

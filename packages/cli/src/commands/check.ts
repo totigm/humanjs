@@ -25,8 +25,8 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { BrowserContext, Page } from 'playwright';
 import type { CliOptions } from '../args';
-import { launchBrowser } from '../browser';
 import type { MediaSettings } from '../media';
+import { withContext } from '../session';
 
 /** Where the screenshots land when `--out` is not given. */
 export const DEFAULT_OUT_DIR = 'humanjs-check';
@@ -245,41 +245,41 @@ export async function runCheck(url: string, options: CliOptions): Promise<void> 
   const outDir = options.outDir ?? DEFAULT_OUT_DIR;
   await mkdir(outDir, { recursive: true });
 
-  const browser = await launchBrowser({ headless: options.headless });
   const results: ConditionResult[] = [];
   let noise: Difference = { differingPixels: 0, totalPixels: 0 };
-  try {
-    const context = await browser.newContext({ viewport: options.viewport, ...BASELINE_MEDIA });
-    if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
-    // A blank tab to compare screenshots in, kept apart from the page.
-    const workbench = await context.newPage();
+  await withContext(
+    options,
+    async (context) => {
+      // A blank tab to compare screenshots in, kept apart from the page.
+      const workbench = await context.newPage();
 
-    let baseline: Buffer | null = null;
-    for (const condition of CONDITIONS) {
-      const buffer = await capture(context, url, condition.media);
-      const file = join(outDir, `${condition.name}.png`);
-      await writeFile(file, buffer);
+      let baseline: Buffer | null = null;
+      for (const condition of CONDITIONS) {
+        const buffer = await capture(context, url, condition.media);
+        const file = join(outDir, `${condition.name}.png`);
+        await writeFile(file, buffer);
 
-      if (baseline === null) {
-        baseline = buffer;
-        // The page against itself: whatever still differs is movement the
-        // page makes on its own, not a response to any condition.
-        noise = await compare(workbench, baseline, await capture(context, url, condition.media));
-        results.push({ name: condition.name, file, changed: false, visibleInStill: true });
-        continue;
+        if (baseline === null) {
+          baseline = buffer;
+          // The page against itself: whatever still differs is movement the
+          // page makes on its own, not a response to any condition.
+          noise = await compare(workbench, baseline, await capture(context, url, condition.media));
+          results.push({ name: condition.name, file, changed: false, visibleInStill: true });
+          continue;
+        }
+
+        const difference = await compare(workbench, baseline, buffer);
+        results.push({
+          name: condition.name,
+          file,
+          changed: isDifferent(difference, noise),
+          visibleInStill: condition.visibleInStill,
+        });
       }
-
-      const difference = await compare(workbench, baseline, buffer);
-      results.push({
-        name: condition.name,
-        file,
-        changed: isDifferent(difference, noise),
-        visibleInStill: condition.visibleInStill,
-      });
-    }
-  } finally {
-    await browser.close();
-  }
+    },
+    // The conditions are what this command goes through itself, from here.
+    BASELINE_MEDIA,
+  );
 
   console.log(`\nchecked ${url} at ${options.viewport.width}×${options.viewport.height}\n`);
   const noiseLine = describeNoise(noise);

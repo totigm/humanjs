@@ -1,42 +1,26 @@
 /**
- * Extension dispatch for `--record`.
+ * Output files for `--record`.
  *
- * The recorder's own `record({ output })` only distinguishes `.gif` from
- * video, so routing a `.spec.ts` through it silently produces an mp4 with
- * the wrong name. The CLI advertises five formats, so it owns the mapping
- * for all five.
- *
- * Splitting validation from the export is deliberate: the extension is
- * checked before the browser launches, so a typo costs milliseconds
- * instead of a full run that ends with nothing usable.
+ * Which extension means what is the library's rule (`recording.save()`). What
+ * is added here is the command line's side of it: a filename that means
+ * nothing is a mistake in the command, reported before the browser launches,
+ * so a typo costs milliseconds instead of a full run that ends with nothing
+ * usable.
  */
 
-import type { Recording } from '@humanjs/playwright';
+import {
+  type Recording,
+  type RecordingFormat,
+  recordingNeedsFrames,
+  resolveRecordingFormat,
+} from '@humanjs/playwright';
 import { UsageError } from './args';
 
-export type RecordFormat = 'video' | 'gif' | 'timeline' | 'humanjs' | 'playwright';
-
-/**
- * Maps a filename to its export format, or `null` if unsupported.
- *
- * `.spec.ts` and `.test.ts` are checked before the bare `.ts` case: both
- * end in `.ts`, and the more specific one has to win or every Playwright
- * test would be written as a standalone script.
- */
-export function resolveRecordFormat(filename: string): RecordFormat | null {
-  const lower = filename.toLowerCase();
-  if (lower.endsWith('.mp4') || lower.endsWith('.webm')) return 'video';
-  if (lower.endsWith('.gif')) return 'gif';
-  if (lower.endsWith('.json')) return 'timeline';
-  if (lower.endsWith('.spec.ts') || lower.endsWith('.test.ts')) return 'playwright';
-  if (lower.endsWith('.ts')) return 'humanjs';
-  return null;
-}
-
 /** Throws unless `filename` maps to a supported format. Call before running. */
-export function assertRecordFormat(filename: string): RecordFormat {
-  const format = resolveRecordFormat(filename);
-  if (format === null) {
+export function assertRecordFormat(filename: string): RecordingFormat {
+  try {
+    return resolveRecordingFormat(filename);
+  } catch {
     throw new UsageError(
       `Cannot record to "${filename}" — the extension picks the format, and this one is not supported.\n` +
         '  .mp4 .webm  video\n' +
@@ -46,49 +30,31 @@ export function assertRecordFormat(filename: string): RecordFormat {
         '  .ts         HumanJS script',
     );
   }
-  return format;
-}
-
-/** Writes the recording in the format its filename implies. */
-export async function exportRecording(recording: Recording, filename: string): Promise<void> {
-  switch (assertRecordFormat(filename)) {
-    case 'video':
-      await recording.toVideo(filename);
-      return;
-    case 'gif':
-      await recording.toGif(filename);
-      return;
-    case 'timeline':
-      await recording.toTimeline(filename);
-      return;
-    case 'playwright':
-      await recording.toPlaywright(filename);
-      return;
-    case 'humanjs':
-      await recording.toHumanJS(filename);
-      return;
-  }
 }
 
 /**
- * Whether a format needs captured frames.
- *
- * Only video and GIF do. Timelines and the two code exports are built
- * from the action log, so capturing screenshots for them would pay the
- * screenshot-and-disk cost for nothing — which is exactly why the
- * recorder gates capture on an output path being present.
+ * Writes the recording in the format its filename implies, and deletes the
+ * frames it was made from: one `--record` is one file, so nothing else will
+ * need them, and a sweep would otherwise keep every size's until the end.
  */
-export function recordNeedsFrames(format: RecordFormat): boolean {
-  return format === 'video' || format === 'gif';
+export async function exportRecording(recording: Recording, filename: string): Promise<void> {
+  try {
+    await recording.save(filename);
+  } finally {
+    await recording.dispose();
+  }
 }
+
+/** Whether a format is made of captured frames, and so needs ffmpeg. */
+export const recordNeedsFrames = recordingNeedsFrames;
 
 /**
  * Inserts a suffix before a filename's extension:
  * `tour.gif` + `1440x900` → `tour-1440x900.gif`.
  *
- * Extension detection reuses {@link resolveRecordFormat}'s own suffix
- * list rather than `path.extname`, because `.spec.ts` is two parts and
- * `extname` sees only `.ts` — which would turn `flow.spec.ts` into
+ * The extensions are listed rather than left to `path.extname`, because
+ * `.spec.ts` is two parts and `extname` sees only `.ts` — which would turn
+ * `flow.spec.ts` into
  * `flow.spec-1440x900.ts` and quietly demote a Playwright test into a
  * standalone script.
  */
