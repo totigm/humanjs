@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ActionQueue } from './action-queue';
 
 /** A task that finishes when told to. */
@@ -64,6 +64,35 @@ describe('ActionQueue', () => {
     queue.cancel(new Error('closed'));
     saving.finish();
     expect(await result).toBe('saved');
+  });
+
+  describe('tells whether the unfinished calls were sent in one turn', () => {
+    afterEach(() => vi.useRealTimers());
+
+    it.each([
+      ['they arrived together', [0, 5, 900], 900, true],
+      ['the last one was a while ago', [0, 5], 1500, false],
+      ['one was already running when the turn began', [0, 3000, 3001], 0, false],
+    ])('%s', (_, arrivals, later, expected) => {
+      vi.useFakeTimers({ toFake: ['performance'] });
+      const queue = new ActionQueue();
+      let now = 0;
+      for (const at of arrivals) {
+        vi.advanceTimersByTime(at - now);
+        now = at;
+        queue.run(() => new Promise<never>(() => {}));
+      }
+      vi.advanceTimersByTime(later);
+      expect(queue.sentTogether).toBe(expected);
+    });
+
+    it('starting over once they are all done', async () => {
+      const queue = new ActionQueue();
+      expect(queue.sentTogether).toBe(false);
+      await queue.run(async () => 'done');
+      await settle();
+      expect(queue.sentTogether).toBe(false);
+    });
   });
 
   it('knows when nothing is left to do', async () => {

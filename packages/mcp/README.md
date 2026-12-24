@@ -189,7 +189,7 @@ A take is not lost to a bad filename or a failed export. What can be checked bef
 | `human_close_session` | Close a session |
 | `human_list_sessions` | List open sessions |
 
-Calls on one session run one at a time, in the order they were sent, so an agent can send a whole flow in one turn. `human_close_session` and `human_restart_browser` don't wait in that line: they are how to get rid of an action that is stuck. Both save a recording that is still open, and so does the server when its client disconnects: the timeline first, then the video.
+Calls on one session run one at a time, in the order they were sent, so an agent can send a whole flow in one turn. `human_close_session` waits for the calls it was sent together with, as the last step of that flow. Sent later, it doesn't wait: it cuts off what is still running, which is how to get rid of an action that is stuck. `human_restart_browser` never waits. Both save a recording that is still open, and so does the server when its client disconnects: the timeline first, then the video.
 
 If you close the browser window, or it crashes, the next call opens a new one and says so in its answer. A session created with `human_create_session` isn't replaced: the answer asks the agent to create it again.
 
@@ -267,6 +267,8 @@ Then set `HUMANJS_CDP_URL=http://localhost:9222`. Log into whatever you need in 
 > **You can't attach to your everyday Chrome.** Chrome only exposes a debug port when launched with the flag, and since ~v136 it **refuses `--remote-debugging-port` on your default profile** (a security fix that stopped malware reading your cookies via CDP). So a separate `--user-data-dir` is required — it's a distinct profile, not your normal one. If all you want is "stay logged in," `HUMANJS_PERSIST=true` is simpler and skips this dance entirely.
 
 You can also toggle persistence from chat: `human_enable_persistence` (then `human_restart_browser` to apply now), and `human_browser_info` reports the mode of the browser that is running, plus any change waiting for a restart. It takes an optional profile **name**, to keep separate logins apart, stored under `~/.humanjs/profiles/`. A specific folder is `HUMANJS_USER_DATA_DIR`, and that and CDP stay env-only by design — reaching a browser you already use is a consent decision the agent shouldn't escalate into.
+
+Over CDP, `human_close_session`, `human_restart_browser` and the end of the server only disconnect. Your browser and its tabs stay open, and whatever the agent was still doing in them stops.
 
 Persistent and CDP modes drive a **single shared browser**, so named/parallel sessions (`human_create_session`) aren't available in those modes — which is exactly what you want when the point is one logged-in browser.
 

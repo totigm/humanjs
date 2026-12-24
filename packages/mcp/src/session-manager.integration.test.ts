@@ -164,6 +164,9 @@ describe('a session whose page is gone', () => {
   });
 });
 
+/** Long enough for the next call to count as sent after seeing the ones before. */
+const nextTurn = () => new Promise((resolve) => setTimeout(resolve, 1100));
+
 describe('calls that arrive together', () => {
   it('share one browser when they are the first', async () => {
     const launch = vi.spyOn(chromium, 'launch');
@@ -194,12 +197,30 @@ describe('calls that arrive together', () => {
     expect(await eventTypes(join(outputDir, 'flow.json'))).toEqual(['type', 'click', 'press']);
   });
 
-  it('do not hold up a session being closed', async () => {
+  it('may end in closing the session, and start another', async () => {
+    const { call, outputDir } = await start({ speed: 'fast' });
+    const answers = await Promise.all([
+      call('human_create_session', { id: 'buyer' }),
+      call('human_goto', { url: site.url, session: 'buyer' }),
+      call('human_start_recording', { video: false, session: 'buyer' }),
+      call('human_click', { selector: '#b', session: 'buyer' }),
+      call('human_stop_recording', { filenames: ['flow.json'], session: 'buyer' }),
+      call('human_close_session', { id: 'buyer' }),
+      call('human_create_session', { id: 'buyer' }),
+      call('human_goto', { url: site.url, session: 'buyer' }),
+    ]);
+    expect(answers.filter(({ isError }) => isError)).toEqual([]);
+    expect(answers[5]?.text).toBe('closed session "buyer"');
+    expect(await eventTypes(join(outputDir, 'flow.json'))).toEqual(['click']);
+  });
+
+  it('do not hold up a session being closed later', async () => {
     const { call } = await start({ actionTimeoutMs: 0 });
     await call('human_goto', { url: site.url });
     // No timeout: this waits for an element that never comes.
     const stuck = call('human_click', { selector: '#never' });
     const behind = call('human_click', { selector: '#b' });
+    await nextTurn();
     const closed = await call('human_close_session', { id: 'default' });
     expect(closed.text).toBe('closed session "default"');
     for (const answer of await Promise.all([stuck, behind])) {
@@ -234,6 +255,20 @@ describe('closing', () => {
     expect((await call('human_close_session', { id: 'ghost' })).text).toBe(
       'there is no open session "ghost"',
     );
+  });
+
+  it('comes back, and says what to do, when the browser hangs', async () => {
+    const { call } = await start();
+    await call('human_goto', { url: site.url });
+    const browser = childProcesses(/chrom|headless/i);
+    for (const pid of browser) process.kill(pid, 'SIGSTOP');
+    try {
+      const closed = await call('human_close_session', { id: 'default' });
+      expect(closed.text).toMatch(/^closed session "default"\nnote: the browser is not responding/);
+      expect(closed.text).toContain('human_restart_browser');
+    } finally {
+      for (const pid of browser) process.kill(pid, 'SIGCONT');
+    }
   });
 
   it('saves an open recording, timeline and video, and says where', async () => {

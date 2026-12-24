@@ -5,7 +5,8 @@
  * throwaway one HumanJS launches (`ephemeral`), one it launches on a saved
  * profile (`persistent`), or one the user started and HumanJS attaches to
  * (`cdp`). This module starts it once, notices when it dies, and is the only
- * place that decides what may be closed: a browser the user started never is.
+ * place that decides what may be closed. A browser the user started never is;
+ * letting go of it means disconnecting.
  */
 
 import { installMouseHelper } from '@humanjs/playwright';
@@ -111,31 +112,33 @@ export class BrowserSource {
   }
 
   /**
-   * Lets go of a page's browser context. An ephemeral context is ours to
-   * close. A persistent one owns its browser, so closing it shuts that down.
-   * An attached browser is the user's: nothing in it is closed.
+   * Lets go of a page, and with that stops whatever is still acting on it.
+   *
+   * An ephemeral context is ours to close. The other modes have one page and
+   * one session per browser, so this lets go of the browser: a persistent one
+   * is shut down, and an attached one is disconnected from. The page of an
+   * attached browser stays open, so without that an action nobody waits for
+   * any more would go on typing and clicking in the user's tab.
    */
   async release({ mode, context }: OpenPage): Promise<void> {
     if (mode === 'ephemeral') return context.close();
-    // By now another persistent browser may be up, for another session.
-    const running = this.#running;
-    if (running && 'context' in running && running.context === context) await this.close();
+    // By now another browser may be up, for another session.
+    if (this.#running && owns(this.#running, context)) await this.close();
   }
 
   /**
-   * Gives up on a page that {@link open} has not handed over yet. A
-   * persistent browser belongs to whoever asked for it, so it is let go of
-   * right away: the next caller gets one of its own, not this one while it
-   * is being closed. An ephemeral browser is shared and stays.
+   * Gives up on a page that {@link open} has not handed over yet. Except for
+   * an ephemeral browser, which is shared and stays, the browser belongs to
+   * whoever asked for the page. So it is let go of right away: the next
+   * caller gets one of its own, not this one while it is being closed.
    */
   abandon(): void {
-    if (this.configured.mode === 'persistent' && this.running?.mode !== 'ephemeral') {
-      this.close().catch(() => undefined);
-    }
+    const { mode } = this.running ?? this.configured;
+    if (mode !== 'ephemeral') this.close().catch(() => undefined);
   }
 
   /**
-   * Closes the browser (or, attached over CDP, forgets it). The next
+   * Closes the browser, or disconnects from one that is not ours. The next
    * {@link open} starts one from {@link configured}.
    *
    * Does not wait for a launch that is still in progress, which may be the
@@ -220,8 +223,15 @@ async function attach(cdpUrl: string): Promise<Browser> {
   }
 }
 
-/** Closes a browser we started. One we attached to is left alone. */
-async function shutDown(running: RunningBrowser): Promise<void> {
-  if ('context' in running) await running.context.close();
-  else if (running.config.mode === 'ephemeral') await running.browser.close();
+/** Whether `context` is one of this browser's. */
+function owns(running: RunningBrowser, context: BrowserContext): boolean {
+  return 'context' in running ? running.context === context : running.browser === context.browser();
+}
+
+/**
+ * Closes a browser we started. For one we attached to over CDP, the same call
+ * only ends the connection: the browser and its tabs stay as they are.
+ */
+function shutDown(running: RunningBrowser): Promise<void> {
+  return 'context' in running ? running.context.close() : running.browser.close();
 }

@@ -17,7 +17,7 @@
 
 import { join } from 'node:path';
 import type { PresetName } from '@humanjs/core';
-import type { Speed } from '@humanjs/playwright';
+import { type Speed, sleep } from '@humanjs/playwright';
 import { ActionQueue } from './action-queue';
 import { BrowserSource } from './browser-source';
 import { type BrowserConfig, DEFAULT_PERSIST_DIR, type McpEnv, namedProfileDir } from './env';
@@ -64,7 +64,23 @@ interface Slot {
   readonly id: string;
   readonly queue: ActionQueue;
   session: Session | null;
+  /** True while the browser is being asked for a page for this session. */
+  opening: boolean;
 }
+
+/** What became of a session that was closed. */
+export interface ClosedSession {
+  /** The recording that was open on it, if one was. */
+  readonly recording: ExportReport | null;
+  /** False when the browser did not confirm in time that its page is gone. */
+  readonly released: boolean;
+}
+
+/**
+ * How long closing a session waits for the browser. It answers in well under
+ * a second, unless it hangs, and then it may never.
+ */
+const RELEASE_WAIT_MS = 5000;
 
 /** Read-only snapshot of how the browser is, and will be, obtained. */
 export interface BrowserInfo {
@@ -143,7 +159,7 @@ export class SessionManager {
             `Session "${id}" already exists. Close it first with human_close_session if you want to recreate it.`,
           );
         }
-        notes.push(...recordingNotes(await this.#end(slot)));
+        notes.push(...recordingNotes((await this.#end(slot)).recording));
       }
       const { mode } = this.#browser.running ?? this.#browser.configured;
       if (mode !== 'ephemeral' && id !== DEFAULT_SESSION_ID) {
@@ -157,7 +173,7 @@ export class SessionManager {
   }
 
   #addSlot(id: string): Slot {
-    const slot: Slot = { id, queue: new ActionQueue(), session: null };
+    const slot: Slot = { id, queue: new ActionQueue(), session: null, opening: false };
     if (this.#shuttingDown) slot.queue.cancel(new Error('The server is shutting down.'));
     else this.#slots.set(id, slot);
     return slot;
@@ -182,7 +198,7 @@ export class SessionManager {
 
     const ended = previous.endReason;
     if (!ended) return previous;
-    notes.push(...recordingNotes(await this.#end(slot)));
+    notes.push(...recordingNotes((await this.#end(slot)).recording));
     if (!isDefault) {
       throw new Error(`Session "${slot.id}" ended because ${ended}. ${nextStep(slot.id)}`);
     }
@@ -198,6 +214,19 @@ export class SessionManager {
     slot: Slot,
     settings: HumanSettings,
     viewport: { readonly width: number; readonly height: number } = this.#env.viewport,
+  ): Promise<Session> {
+    slot.opening = true;
+    try {
+      return await this.#openPage(slot, settings, viewport);
+    } finally {
+      slot.opening = false;
+    }
+  }
+
+  async #openPage(
+    slot: Slot,
+    settings: HumanSettings,
+    viewport: { readonly width: number; readonly height: number },
   ): Promise<Session> {
     const opened = await this.#browser.open(viewport);
     try {
@@ -282,20 +311,30 @@ export class SessionManager {
   }
 
   /**
-   * Closes a single session and frees its browser context. Does not wait for
-   * the calls queued on it, which fail saying the session was closed: an
-   * action that is stuck is a reason to close a session.
+   * Closes a single session and frees its browser context. Null when there
+   * was no such session.
    *
-   * Returns null when there was no such session, else what became of the
-   * recording that was open on it, if one was.
+   * Sent in the same turn as the calls before it, closing is the last step of
+   * that sequence, and waits for them. Otherwise it does not wait: an action
+   * that is stuck is a reason to close a session, and whatever is still
+   * running or queued on it fails saying so.
    */
-  async close(id: string): Promise<{ readonly recording: ExportReport | null } | null> {
+  async close(id: string): Promise<ClosedSession | null> {
     const slot = this.#slots.get(id);
     if (!slot || (slot.session === null && slot.queue.idle)) return null;
-    this.#slots.delete(id);
-    slot.queue.cancel(new Error(`Session "${id}" was closed before this call finished.`));
-    if (!slot.session) this.#browser.abandon();
-    return { recording: await this.#end(slot) };
+    if (!slot.queue.sentTogether) return this.#cutShort(slot);
+    return slot.queue.run(async () => (slot.session ? this.#end(slot) : null), {
+      uninterrupted: true,
+    });
+  }
+
+  #cutShort(slot: Slot): Promise<ClosedSession> {
+    this.#slots.delete(slot.id);
+    slot.queue.cancel(new Error(`Session "${slot.id}" was closed before this call finished.`));
+    // Only a browser that was being started for this session. A call that
+    // waits for anything else says nothing about the one that is running.
+    if (slot.opening) this.#browser.abandon();
+    return this.#end(slot);
   }
 
   /**
@@ -303,9 +342,9 @@ export class SessionManager {
    * and saved under a default name, so an in-progress clip isn't silently
    * dropped.
    */
-  async #end(slot: Slot): Promise<ExportReport | null> {
+  async #end(slot: Slot): Promise<ClosedSession> {
     const { session } = slot;
-    if (!session) return null;
+    if (!session) return { recording: null, released: true };
     slot.session = null;
     // In `cdp` mode the page stays open (it is the user's browser), so
     // nothing else would ever remove these listeners.
@@ -315,12 +354,14 @@ export class SessionManager {
     // browser on its way out and waits for it. Closing does not hurt the
     // recording: its frames are on disk. It also unblocks a capture stuck on
     // a page that stopped responding.
-    const released = this.#browser.release(session.opened).catch(() => {
+    const released = this.#browser.release(session.opened).then(
+      () => true,
       // Already gone, which is what was wanted.
-    });
-    const report = stopped && (await this.#saveUnfinished(stopped));
-    await released;
-    return report;
+      () => true,
+    );
+    const recording = stopped && (await this.#untilWritten(this.#saveUnfinished(stopped)));
+    const tooLate = sleep(RELEASE_WAIT_MS).then(() => false);
+    return { recording, released: await Promise.race([released, tooLate]) };
   }
 
   /**
@@ -340,19 +381,19 @@ export class SessionManager {
   /**
    * Closes every session and the browser, so the next action launches one in
    * the current (possibly newly-toggled) mode. Backs `human_restart_browser`.
-   * Discards open pages. A CDP-attached browser is never closed (it's the
-   * user's), only let go of.
+   * Discards open pages, and waits for no action. A CDP-attached browser is
+   * never closed (it's the user's), only disconnected from.
    *
    * Returns what became of the recordings that were open.
    */
   async closeAll(): Promise<readonly ExportReport[]> {
-    const closing = [...this.#slots.keys()].map((id) => this.close(id));
+    const closing = [...this.#slots.values()].map((slot) => this.#cutShort(slot));
     const browserClosed = this.#browser.close().catch(() => {
       // Already gone, which is what was wanted.
     });
     const closed = await Promise.all(closing);
     await browserClosed;
-    return closed.flatMap((session) => (session?.recording ? [session.recording] : []));
+    return closed.flatMap(({ recording }) => (recording ? [recording] : []));
   }
 
   /**

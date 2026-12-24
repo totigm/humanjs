@@ -1,4 +1,13 @@
-import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  readdir,
+  readFile,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
@@ -79,6 +88,21 @@ describe('writeOutput', () => {
         throw new Error('encoder failed');
       }),
     ).rejects.toThrow('encoder failed');
+    expect(await readFile(path, 'utf8')).toBe('the good one');
+    expect(await readdir(folder)).toEqual(['demo.mp4']);
+  });
+});
+
+describe('writeOutput, replacing a file', () => {
+  it('keeps the old one until the new one is complete', async () => {
+    const path = join(folder, 'demo.mp4');
+    await writeFile(path, 'the good one');
+    // Stands for any copy that fails: a full disk, a network folder that went away.
+    const unreadable = async (staged: string) => {
+      await writeFile(staged, 'new');
+      await chmod(staged, 0o000);
+    };
+    await expect(writeOutput(path, true, unreadable)).rejects.toThrow();
     expect(await readFile(path, 'utf8')).toBe('the good one');
     expect(await readdir(folder)).toEqual(['demo.mp4']);
   });
