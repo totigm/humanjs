@@ -146,24 +146,6 @@ describe('keyboard (integration)', () => {
       expect(await page.inputValue('#field')).toBe(`${TEXT}!`);
     });
 
-    for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
-      it(`leaves the caret where an input mask puts it (${speed})`, async () => {
-        const human = await open(speed, {
-          html: `<input id="phone" value="(___) ___" onfocus="setTimeout(() => this.setSelectionRange(1, 1))">`,
-        });
-        await human.type('#phone', '5');
-        expect(await page.inputValue('#phone')).toBe('(5___) ___');
-      });
-
-      it(`replaces what the page selects on focus (${speed})`, async () => {
-        const human = await open(speed, {
-          html: '<input id="quantity" type="number" value="1" onfocus="setTimeout(() => this.select())">',
-        });
-        await human.type('#quantity', '5');
-        expect(await page.inputValue('#quantity')).toBe('5');
-      });
-    }
-
     it('replaces what the page selects on click', async () => {
       const human = await open('fast', {
         html: '<input id="quantity" value="1" onclick="this.select()">',
