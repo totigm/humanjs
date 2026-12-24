@@ -13,6 +13,11 @@
  *   publish-plan, pack      in the job that has no credentials
  *   publish --from-pack-dir in the job that has them
  *
+ * A push to `main` finds the repository in one of two states. With changesets
+ * waiting, all of the above runs. The push that publishes is the other one: it
+ * merges the "Version Packages" pull request, so there is nothing to version,
+ * and CI runs this script on it before anything is released.
+ *
  * The registry is a server in this process. It knows no packages, so every
  * public one is planned, packed and published, whatever is already on npm, and
  * it keeps what it receives so the result can be checked. Two flags would look
@@ -166,6 +171,12 @@ async function assertIsolated(repo: string, env: NodeJS.ProcessEnv, registryHost
   }
 }
 
+/** Whether there are changesets that the versions do not include yet. */
+async function changesetsWaiting(repo: string): Promise<boolean> {
+  const files = await readdir(join(repo, '.changeset'));
+  return files.some((file) => file.endsWith('.md') && file !== 'README.md');
+}
+
 const step = (title: string) => console.log(`\n▸ ${title}`);
 
 async function rehearse(workspace: string): Promise<void> {
@@ -180,15 +191,26 @@ async function rehearse(workspace: string): Promise<void> {
   step('Clone the working tree');
   await cloneWorkingTree(repo);
 
-  step('Version the packages');
-  await run(
-    'pnpm',
-    ['install', '--frozen-lockfile', '--ignore-scripts', '--filter', 'humanjs', '--silent'],
-    { cwd: repo },
-  );
-  await changeset(['version']);
+  if (await changesetsWaiting(repo)) {
+    step('Version the packages');
+    await run(
+      'pnpm',
+      ['install', '--frozen-lockfile', '--ignore-scripts', '--filter', 'humanjs', '--silent'],
+      { cwd: repo },
+    );
+    await changeset(['version']);
+    if (await changesetsWaiting(repo)) {
+      throw new Error(
+        '`changeset version` left changesets behind. Nothing is published until none are.',
+      );
+    }
+    // This is now the tree that publishes. Rehearse it the way CI will: with
+    // its own copy of this script, from the start.
+    await run('node', ['scripts/rehearse-release.ts'], { cwd: repo });
+    return;
+  }
 
-  step('Install and build what that leaves behind');
+  step('Install and build');
   await run('pnpm', ['install', '--frozen-lockfile', '--silent'], { cwd: repo });
   await run('pnpm', ['build:packages', '--output-logs=errors-only'], { cwd: repo });
 
