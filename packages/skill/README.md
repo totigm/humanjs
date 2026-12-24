@@ -68,7 +68,7 @@ If `AGENTS.md` doesn't exist it's created; if it exists, the block is appended (
 
 ### Non-interactive use
 
-In CI or any non-TTY context the prompt is skipped — pass explicit flags (`--all`, etc.). Running with no flags and no TTY prints usage and exits non-zero instead of hanging.
+In CI or any non-TTY context the prompt is skipped — pass explicit flags (`--all`, etc.). Running with no flags and no TTY prints usage and exits non-zero instead of hanging. An option it does not know is an error, and nothing is written. If one tool cannot be installed, the others are, and the exit code is non-zero.
 
 ## Copy-paste instead
 

@@ -2,7 +2,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { installTarget } from './install';
+import { installTarget, installTargets } from './install';
 
 const BODY = '# HumanJS\n\nSome guidance.\n';
 
@@ -48,5 +48,19 @@ describe('installTarget', () => {
     await installTarget('codex', BODY, project);
     expect(await readFile(path, 'utf8')).toBe(once);
     expect(once.startsWith('# Project\n\nUse tabs.\n')).toBe(true);
+  });
+
+  it('installs and reports the others when one cannot be written', async () => {
+    // A file where the folder has to go.
+    await writeFile(join(project, '.cursor'), '');
+    const report = await installTargets(['claude', 'cursor', 'codex'], BODY, project);
+    expect(report.written.map((path) => relative(project, path))).toEqual([
+      join('.claude', 'skills', 'humanjs', 'SKILL.md'),
+      'AGENTS.md',
+    ]);
+    expect(report.failed).toEqual([
+      { target: 'cursor', reason: expect.stringContaining('.cursor') },
+    ]);
+    expect(await readFile(join(project, 'AGENTS.md'), 'utf8')).toContain('Some guidance.');
   });
 });
