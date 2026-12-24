@@ -2,6 +2,8 @@ import { type Personality, planScroll, type Rng, type ScrollSegment } from '@hum
 import type { Locator, Page } from 'playwright';
 import type { Speed } from '../index';
 import { sleep, speedModeFactor } from '../internal/timing';
+import type { TouchGestures } from '../touch/gestures';
+import { type SwipeArea, swipeScroll } from '../touch/swipe';
 
 /** Runtime dependencies for a humanized scroll. */
 export interface ScrollContext {
@@ -9,6 +11,12 @@ export interface ScrollContext {
   readonly personality: Personality;
   readonly rng: Rng;
   readonly speed: Speed;
+  /**
+   * Set when the session's pointer is a finger: the scroll is swiped instead
+   * of wheeled. `gestures()` resolves to `null` on browsers that cannot
+   * dispatch a touch drag.
+   */
+  readonly touch?: { gestures(): Promise<TouchGestures | null> };
 }
 
 /**
@@ -145,6 +153,9 @@ interface ScrollGeometry {
  *     cursor at their center so an `installMouseHelper` overlay reads
  *     as "hand on the wheel."
  *
+ * On a touch pointer (`ctx.touch`) steps 4–5 are a swipe instead: there is
+ * no wheel on a phone. See {@link scrollByTouch}.
+ *
  * In `speed: 'instant'`, all humanization is bypassed:
  *  - Page scrolls call `window.scrollTo(...)` with the new position on the
  *    chosen axis and the existing position on the other.
@@ -199,6 +210,12 @@ export async function executeScroll(
     return { from, to, distance, durationMs: 0 };
   }
 
+  if (ctx.touch) {
+    const startedAt = Date.now();
+    await scrollByTouch(ctx, ctx.touch, { axis, container, from, to, geom, options });
+    return { from, to, distance, durationMs: Date.now() - startedAt };
+  }
+
   const segments = planScroll(from, to, personality.scroll, rng, {
     forceOvershoot: options.overshoot,
     withPauses: options.withPauses,
@@ -217,10 +234,100 @@ export async function executeScroll(
   }
 
   const startedAt = Date.now();
-  await walkSegments(page, segments, axis, container);
+  await walkSegments(page, segments, axis, container, 'wheel');
   const durationMs = Date.now() - startedAt;
 
   return { from, to, distance, durationMs };
+}
+
+/**
+ * Scrolls the way a finger does. Where the browser can dispatch a real touch
+ * drag (Chromium), the page or container is swiped: finger down, drag, lift,
+ * as many strokes as it takes, reading the position back after each. The
+ * page's touch handlers run and the browser does the scrolling.
+ *
+ * Elsewhere there is no touch gesture to dispatch, and a wheel is not a
+ * substitute — a phone has none, and mobile WebKit refuses wheel input
+ * outright. The scroll position is stepped directly instead, on the planned
+ * cadence: the page ends in the right place and sees `scroll` events, and no
+ * input event that a touch screen could not have produced.
+ */
+async function scrollByTouch(
+  ctx: ScrollContext,
+  touch: NonNullable<ScrollContext['touch']>,
+  scroll: {
+    readonly axis: 'x' | 'y';
+    readonly container: Locator | null;
+    readonly from: number;
+    readonly to: number;
+    readonly geom: ScrollGeometry;
+    readonly options: ScrollOptions;
+  },
+): Promise<void> {
+  const { page, personality, rng, speed } = ctx;
+  const { axis, container, from, to, geom, options } = scroll;
+
+  const gestures = await touch.gestures();
+  const area = gestures ? await readSwipeArea(page, container) : null;
+  if (gestures && area) {
+    const swiped = await swipeScroll({
+      gestures,
+      area,
+      axis,
+      readPosition: () => readPosition(page, container, axis),
+      to,
+      max: Math.max(0, geom.total - geom.viewport),
+      personality,
+      rng,
+      speed,
+      overshoot: options.overshoot,
+      withPauses: options.withPauses,
+    });
+    if (swiped) return;
+  }
+
+  const segments = planScroll(from, to, personality.scroll, rng, {
+    forceOvershoot: options.overshoot,
+    withPauses: options.withPauses,
+    personalitySpeed: personality.speed,
+    speedFactor: speedModeFactor(speed),
+  });
+  await walkSegments(page, segments, axis, container, 'assign');
+}
+
+/**
+ * The on-screen rectangle a swipe can happen in: the whole viewport for a
+ * page scroll, or the visible part of a container. In CSS pixels of the
+ * viewport as the page sees it (`innerWidth` × `innerHeight`), which is what
+ * touch coordinates are measured in — on a zoomed-out mobile page that is
+ * larger than the device viewport Playwright reports.
+ */
+async function readSwipeArea(page: Page, container: Locator | null): Promise<SwipeArea | null> {
+  const viewport = await page.evaluate(() => ({
+    width: window.innerWidth,
+    height: window.innerHeight,
+  }));
+  if (!container) return { x: 0, y: 0, ...viewport };
+  const box = await container.boundingBox().catch(() => null);
+  if (!box) return null;
+  const left = Math.max(0, box.x);
+  const top = Math.max(0, box.y);
+  const right = Math.min(viewport.width, box.x + box.width);
+  const bottom = Math.min(viewport.height, box.y + box.height);
+  if (right <= left || bottom <= top) return null;
+  return { x: left, y: top, width: right - left, height: bottom - top };
+}
+
+/** Reads the live scroll position of the page or a container on one axis. */
+async function readPosition(
+  page: Page,
+  container: Locator | null,
+  axis: 'x' | 'y',
+): Promise<number> {
+  if (container) {
+    return container.evaluate((el, a) => (a === 'x' ? el.scrollLeft : el.scrollTop), axis);
+  }
+  return page.evaluate((a) => (a === 'x' ? window.scrollX : window.scrollY), axis);
 }
 
 /** Coerces the `within` option into a Locator (or null when unset). */
@@ -418,12 +525,17 @@ async function locatorSelector(locator: Locator): Promise<string | null> {
  * property assignment is deterministic — it always scrolls the target —
  * and the brand promise stays intact because the planner still owns the
  * bell-curve cadence, mid-scroll pauses, and overshoot.
+ *
+ * `pageInput: 'assign'` steps the page's own scroll position the same way
+ * instead of dispatching wheel events — for touch pointers, which have no
+ * wheel to turn.
  */
 async function walkSegments(
   page: Page,
   segments: readonly ScrollSegment[],
   axis: 'x' | 'y',
   container: Locator | null,
+  pageInput: 'wheel' | 'assign',
 ): Promise<void> {
   for (const segment of segments) {
     if (segment.delayBeforeMs > 0) await sleep(segment.delayBeforeMs);
@@ -437,6 +549,16 @@ async function walkSegments(
           // becomes a no-op despite the element being scrollable.
           if (a.axis === 'x') el.scrollLeft += a.delta;
           else el.scrollTop += a.delta;
+        },
+        { axis, delta: segment.delta },
+      );
+    } else if (pageInput === 'assign') {
+      await page.evaluate(
+        (args) => {
+          // 'instant' so a page with `scroll-behavior: smooth` does not turn
+          // each small step into its own animation.
+          const by = args.axis === 'x' ? { left: args.delta } : { top: args.delta };
+          window.scrollBy({ ...by, behavior: 'instant' });
         },
         { axis, delta: segment.delta },
       );

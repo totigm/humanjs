@@ -81,6 +81,7 @@ export function actionable<T extends MockLocatorLike>(locator: T, mouse: MockMou
     border: { left: 0, top: 0 },
     isOnElement: true,
     isCovered: false,
+    isEmbedded: false,
   });
 
   locator.click ??= vi.fn();

@@ -30,6 +30,11 @@ export interface Spot {
   readonly isOnElement: boolean;
   /** Whether something else is on top of it, that would take the press. */
   readonly isCovered: boolean;
+  /**
+   * Whether the element is in an embedded document, which cannot know what the
+   * page around it has put on top of it.
+   */
+  readonly isEmbedded: boolean;
 }
 
 /** A place in a box, as the fraction of the way across it. */
@@ -65,7 +70,7 @@ export async function inspectSpot(locator: Locator, { box, point }: Aim): Promis
     .evaluate(inspectInPage, asked, { timeout: LOOK_TIMEOUT_MS })
     .catch(() => null);
   if (!seen) return null;
-  const { moved, border, isOnElement, isCovered } = seen;
+  const { moved, border, isOnElement, isCovered, isEmbedded } = seen;
   const spot = moved ? { x: box.x + moved.x * box.width, y: box.y + moved.y * box.height } : point;
   return {
     point: spot,
@@ -74,6 +79,7 @@ export async function inspectSpot(locator: Locator, { box, point }: Aim): Promis
     position: { x: spot.x - box.x - border.left, y: spot.y - box.y - border.top },
     isOnElement,
     isCovered,
+    isEmbedded,
   };
 }
 
@@ -125,5 +131,6 @@ function inspectInPage(element: Element, asked: Fraction) {
     },
     isOnElement,
     isCovered: isOnElement && !pressed.contains(root.elementFromPoint(spot.x, spot.y)),
+    isEmbedded: window !== window.top,
   };
 }
