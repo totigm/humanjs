@@ -90,6 +90,13 @@ OPTIONS
   A command refuses a flag it does nothing with: check takes only
   --viewport, --timeout, --out and --headless, and compare no --speed.
 
+  --my-browser[=<name>] Work in a window of the browser you have open, with
+                        your logins, and close that window at the end. The
+                        command acts with your accounts there. It says what
+                        to do in your browser to let it in. With several
+                        browsers open, name one: --my-browser=chrome. The
+                        window keeps its size. Not for check, nor with
+                        --headless or --viewport
   --record <file>       Also record the session. The extension picks the
                         format: .mp4 .webm .gif .json (timeline)
                         .ts (HumanJS flow, for run)
@@ -131,6 +138,7 @@ EXAMPLES
   npx @humanjs/cli check https://example.com
   npx @humanjs/cli demo https://example.com --reduced-motion --record rm.mp4
   npx @humanjs/cli replay flow.json --headless
+  npx @humanjs/cli demo https://your-app.com --my-browser
 
 Docs: https://humanjs.dev`;
 

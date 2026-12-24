@@ -40,7 +40,9 @@ const GIF_FPS = 15;
  * longest.
  *
  * The lanes come out of the recorder with even sides, so their stack has even
- * sides too, which is what h264 needs.
+ * sides too, which is what h264 needs. They can differ in height, when each is
+ * as big as a window and somebody resized one: they are aligned at the top, and
+ * it is black below the shorter one.
  */
 export function buildStackFilter(leftMs: number, rightMs: number): string {
   const deficitSeconds = Math.abs(leftMs - rightMs) / 1000;
@@ -49,7 +51,7 @@ export function buildStackFilter(leftMs: number, rightMs: number): string {
     leftMs < rightMs ? `[0:v]tpad=stop_mode=clone:stop_duration=${pad}[l]` : '[0:v]null[l]';
   const right =
     rightMs < leftMs ? `[1:v]tpad=stop_mode=clone:stop_duration=${pad}[r]` : '[1:v]null[r]';
-  return `${left};${right};[l][r]hstack=inputs=2[v]`;
+  return `${left};${right};[l][r]xstack=inputs=2:layout=0_0|w0_0:fill=black[v]`;
 }
 
 /** The encoder for the final file, at the quality of a `--record` on its own. */

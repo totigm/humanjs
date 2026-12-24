@@ -8,6 +8,8 @@
  * what was expected instead.
  */
 
+import { type MyBrowserName, parseMyBrowserName } from '@humanjs/playwright';
+
 /** Humanization presets accepted by `--personality`. */
 export const PERSONALITIES = ['careful', 'fast', 'distracted', 'precise'] as const;
 export type Personality = (typeof PERSONALITIES)[number];
@@ -56,6 +58,11 @@ export interface CliOptions {
    * page at the size the timeline was recorded at.
    */
   readonly viewportGiven?: boolean;
+  /**
+   * Work in a window of the browser the person has open: in this one, or in the
+   * only one that can be meant.
+   */
+  readonly myBrowser?: true | MyBrowserName;
 }
 
 export interface ParsedArgs {
@@ -73,7 +80,7 @@ export interface ParsedArgs {
 
 const BROWSER_FLAGS = ['--headed', '--headless', '--viewport', '--timeout'];
 const FLOW_FLAGS = [
-  ...BROWSER_FLAGS,
+  ...[...BROWSER_FLAGS, '--my-browser'],
   ...['--record', '--personality', '--speed', '--seed'],
   ...['--reduced-motion', '--color-scheme', '--forced-colors'],
 ];
@@ -203,6 +210,49 @@ function takeValue(
   return { value: next, nextIndex: index + 1 };
 }
 
+/** Reads the name of a browser, reporting what is wrong with it as something to retype. */
+function browserName(typed: string): MyBrowserName {
+  try {
+    return parseMyBrowserName(typed);
+  } catch (error) {
+    throw new UsageError(`--my-browser: ${(error as Error).message}`);
+  }
+}
+
+/**
+ * Refuses the name of a browser after a space. The flag works without one, so
+ * the name would be taken for the page to open, or for the command.
+ */
+function noNameAfterSpace(next: string | undefined): void {
+  let name: MyBrowserName;
+  try {
+    name = parseMyBrowserName(next ?? '');
+  } catch {
+    return;
+  }
+  throw new UsageError(`Write the browser after an equals sign: --my-browser=${name}`);
+}
+
+/** Refuses what cannot be had in the browser that the person has open. */
+function checkMyBrowser(command: CommandName, options: CliOptions): void {
+  if (options.myBrowser === undefined) return;
+  if (command === 'check') {
+    throw new UsageError(
+      'check opens the page in a clean profile for every condition, so it needs a browser of its own and does not go with --my-browser.',
+    );
+  }
+  if (options.headless) {
+    throw new UsageError(
+      '--my-browser uses a window you can see, so it does not go with --headless.',
+    );
+  }
+  if (options.viewportGiven) {
+    throw new UsageError(
+      '--my-browser uses a real window, which keeps its size, so it does not go with --viewport.',
+    );
+  }
+}
+
 export function parseArgs(argv: readonly string[]): ParsedArgs {
   let command: CommandName | undefined;
   let target: string | undefined;
@@ -248,6 +298,10 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
       case '--headless':
         noValue(name, inline, ' Leave it out, or use --headed, to see the window.');
         options = { ...options, headless: true };
+        break;
+      case '--my-browser':
+        if (inline === undefined) noNameAfterSpace(argv[i + 1]);
+        options = { ...options, myBrowser: inline === undefined || browserName(inline) };
         break;
       case '--out': {
         const { value, nextIndex } = takeValue(name, inline, argv, i);
@@ -341,6 +395,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   if (command === undefined || command === 'help' || command === 'version') {
     return { command: command ?? 'help', target, options, viewports };
   }
+  checkMyBrowser(command, options);
   const known = COMMAND_FLAGS[command];
   const unused = flags.find((flag) => !known.includes(flag));
   if (unused !== undefined) {

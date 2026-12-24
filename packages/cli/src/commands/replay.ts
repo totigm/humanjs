@@ -15,7 +15,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
-  installMouseHelper,
+  type Recording,
   type ReplayStepResult,
   type ReplayStepUpdate,
   recordReplay,
@@ -23,15 +23,17 @@ import {
   type Timeline,
   timelineSecrets,
 } from '@humanjs/playwright';
+import type { Page } from 'playwright';
 import {
   type CliOptions,
   // What the entry point prints without a stack trace, with exit code 2.
   UsageError,
 } from '../args';
-import { launchBrowser } from '../browser';
 import { errorPageLine, type SiteAnswers, watchAnswers } from '../error-page';
+import { isLeaving } from '../exit';
 import { assertRecordFormat, exportRecording } from '../export';
-import { applyMedia } from '../media';
+import { explainClosing, withMyBrowser } from '../my-browser';
+import { withPage } from '../session';
 import { confineUploads, parseTimelineText, printable } from '../timeline';
 
 const MARKS: Readonly<Record<ReplayStepResult['status'], string>> = {
@@ -150,6 +152,8 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
   const steps: ReplayStepResult[] = [];
   const stop = new AbortController();
   let answers: SiteAnswers | undefined;
+  /** The step that ended it, until it is known why. */
+  let failed: ReplayStepResult | undefined;
   const onStep = ({ status, ...step }: ReplayStepUpdate): void => {
     // Only settled steps are printed. Rendering "running" would need
     // cursor control to overwrite, and ANSI escapes turn CI logs to soup.
@@ -157,46 +161,52 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
       answers?.forget();
       return;
     }
-    if (stop.signal.aborted) return;
+    if (stop.signal.aborted || isLeaving()) return;
     const problem =
       status === 'pass' ? navigationProblem(step.type, answers?.errorStatus()) : undefined;
     if (problem !== undefined) stop.abort();
     const settled: ReplayStepResult =
       problem === undefined ? { ...step, status } : { ...step, status: 'fail', error: problem };
     steps.push(settled);
-    console.log(formatStep(settled, total));
+    if (status === 'fail') failed = settled;
+    else console.log(formatStep(settled, total));
   };
   const replayOptions = { personality, speed, seed, secrets, onStep };
 
-  const browser = await launchBrowser({ headless: options.headless });
-  const startedAt = Date.now();
-  try {
-    const context = await browser.newContext({
-      viewport: options.viewportGiven ? options.viewport : (timeline.viewport ?? options.viewport),
-    });
-    if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
-    await installMouseHelper(context);
-    const page = await context.newPage();
-    answers = watchAnswers(page);
-    await applyMedia(page, options);
-
-    if (options.record) {
-      // recordReplay returns the Recording but discards the ReplayResult,
-      // so the verdict comes from the same onStep stream either way. That
-      // keeps one code path for the summary instead of two. It is not stopped
-      // at an error page: that would throw away the video that shows it.
-      const clip = await recordReplay(page, timeline, replayOptions);
-      await exportRecording(clip, options.record);
-    } else {
-      const replay = replayTimeline(page, timeline, { ...replayOptions, signal: stop.signal });
-      await replay.catch((error: unknown) => {
+  /** Returns the recording, if there is to be one. */
+  const replay = async (page: Page): Promise<Recording | null> => {
+    // recordReplay returns the Recording but discards the ReplayResult,
+    // so the verdict comes from the same onStep stream either way. That
+    // keeps one code path for the summary instead of two. It is not stopped
+    // at an error page: that would throw away the video that shows it.
+    if (options.record) return recordReplay(page, timeline, replayOptions);
+    await replayTimeline(page, timeline, { ...replayOptions, signal: stop.signal }).catch(
+      (error: unknown) => {
         // Stopped from here, at a step that is already reported.
         if (!stop.signal.aborted) throw error;
-      });
-    }
-  } finally {
-    await browser.close();
-  }
+      },
+    );
+    return null;
+  };
+
+  const viewport = options.viewportGiven
+    ? options.viewport
+    : (timeline.viewport ?? options.viewport);
+  let startedAt = Date.now();
+  const clip = await withMyBrowser(options, (mine) =>
+    withPage({ ...options, viewport }, mine, { cursor: true }, async (page) => {
+      // Opening the browser is not part of it, and neither is waiting for permission.
+      startedAt = Date.now();
+      answers = watchAnswers(page);
+      const clip = await replay(page);
+      if (failed) {
+        const reason = mine && (await explainClosing(mine, page, failed.error));
+        console.log(formatStep(reason ? { ...failed, error: reason } : failed, total));
+      }
+      return clip;
+    }),
+  );
+  if (clip && options.record) await exportRecording(clip, options.record);
 
   const elapsed = Date.now() - startedAt;
   console.log(`\n  ${formatSummary(steps, total, elapsed)}`);

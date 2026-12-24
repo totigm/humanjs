@@ -16,11 +16,13 @@ import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { MyBrowser } from '@humanjs/playwright';
 import type { Page } from 'playwright';
 import { type CliOptions, DEFAULT_PERSONALITY, UsageError } from '../args';
 import { errorPageLine } from '../error-page';
 import { onEarlyExit } from '../exit';
 import { assertRecordFormat, recordNeedsFrames } from '../export';
+import { withMyBrowser } from '../my-browser';
 import { recordSession } from '../session';
 import { stackVideos } from '../stack';
 import { type TourResult, tour } from './demo';
@@ -100,12 +102,14 @@ async function recordLane(
   label: string,
   accent: string,
   options: CliOptions,
+  mine: MyBrowser | null,
   /** Omit on the first lane, so it chooses; pass its choice to the second. */
   hoverTarget?: string | null,
 ): Promise<Lane> {
   let found: TourResult = { hoverTarget: null, errorStatus: undefined };
   const recording = await recordSession(
     options,
+    mine,
     { name: label, video: true },
     async (human, page) => {
       found = await tour(human, page, url, {
@@ -134,29 +138,34 @@ export async function runCompare(url: string, options: CliOptions): Promise<void
   const dir = await mkdtemp(join(tmpdir(), 'humanjs-compare-'));
   const settled = onEarlyExit(() => rmSync(dir, { recursive: true, force: true }));
   try {
-    // The pace is what is being compared, so both lanes set their own and
-    // `--speed` has no say.
-    console.log('recording the Playwright lane (speed: instant)…');
-    const left = await recordLane(
-      url,
-      join(dir, 'left.mp4'),
-      'Playwright · no humanization',
-      '#8a857c',
-      { ...options, speed: 'instant' },
-    );
+    const [left, right] = await withMyBrowser(options, async (mine) => {
+      // The pace is what is being compared, so both lanes set their own and
+      // `--speed` has no say.
+      console.log('recording the Playwright lane (speed: instant)…');
+      const left = await recordLane(
+        url,
+        join(dir, 'left.mp4'),
+        'Playwright · no humanization',
+        '#8a857c',
+        { ...options, speed: 'instant' },
+        mine,
+      );
 
-    if (left.errorStatus !== undefined) console.log(errorPageLine(left.errorStatus));
-    console.log(`recording the HumanJS lane (${personality})…`);
-    const right = await recordLane(
-      url,
-      join(dir, 'right.mp4'),
-      `HumanJS · ${personality}`,
-      '#f5a55c',
-      { ...options, speed: 'human' },
-      // Same element as the first lane, not whichever one this lane's own
-      // scrolling happens to leave on screen.
-      left.hoverTarget,
-    );
+      if (left.errorStatus !== undefined) console.log(errorPageLine(left.errorStatus));
+      console.log(`recording the HumanJS lane (${personality})…`);
+      const right = await recordLane(
+        url,
+        join(dir, 'right.mp4'),
+        `HumanJS · ${personality}`,
+        '#f5a55c',
+        { ...options, speed: 'human' },
+        mine,
+        // Same element as the first lane, not whichever one this lane's own
+        // scrolling happens to leave on screen.
+        left.hoverTarget,
+      );
+      return [left, right];
+    });
 
     console.log('combining…');
     await stackVideos(left, right, output);

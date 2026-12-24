@@ -1,4 +1,3 @@
-import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -6,67 +5,15 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import ffmpegStatic from 'ffmpeg-static';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { BIN, exec, probe, type Run, start } from './testing';
 
 /**
  * The command itself: the built bin, in a process of its own, against a page
  * served from here. What a person or a CI job gets from it is an exit code,
  * some lines of text and some files, so those are what is checked.
  */
-
-const BIN = join(dirname(fileURLToPath(import.meta.url)), '..', 'dist', 'index.js');
-
-interface Run {
-  readonly code: number | null;
-  readonly stdout: string;
-  readonly stderr: string;
-}
-
-/** Runs a program to its end, in `cwd`. */
-function exec(
-  command: string,
-  args: readonly string[],
-  cwd: string,
-  env: Readonly<Record<string, string>> = {},
-): Promise<Run> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, {
-      cwd,
-      // Its temp files go where the test can see whether any were left.
-      env: { ...process.env, TMPDIR: join(cwd, 'tmp'), TMP: join(cwd, 'tmp'), ...env },
-      stdio: ['ignore', 'pipe', 'pipe'],
-    });
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk: Buffer) => {
-      stdout += chunk.toString();
-    });
-    child.stderr.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    child.on('error', reject);
-    child.on('close', (code) => resolve({ code, stdout, stderr }));
-  });
-}
-
-/** Width, height and length of a video or GIF, from ffmpeg's own report. */
-async function probe(path: string) {
-  const { stderr } = await exec(
-    ffmpegStatic as string,
-    ['-hide_banner', '-i', path, '-map', '0:v:0', '-f', 'null', '-'],
-    dirname(path),
-  );
-  const size = /Stream #0:0.*?Video:.*?, (\d+)x(\d+)/.exec(stderr);
-  const clock = /Duration: (\d+):(\d+):([\d.]+)/.exec(stderr);
-  if (!size || !clock) throw new Error(`could not read ${path}:\n${stderr}`);
-  return {
-    width: Number(size[1]),
-    height: Number(size[2]),
-    seconds: Number(clock[1]) * 3600 + Number(clock[2]) * 60 + Number(clock[3]),
-  };
-}
 
 /**
  * Brightness (0-255) of one spot of a frame, `x` and `y` as fractions. The
@@ -444,24 +391,11 @@ describe('humanjs', () => {
       site = server,
       env: Readonly<Record<string, string>> = {},
     ): Promise<Run> {
-      const child = spawn(process.execPath, [BIN, ...args, '--headless'], {
-        cwd,
-        env: { ...process.env, TMPDIR: join(cwd, 'tmp'), ...env },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      });
-      let stdout = '';
-      let stderr = '';
-      child.stdout.on('data', (chunk: Buffer) => {
-        stdout += chunk.toString();
-      });
-      child.stderr.on('data', (chunk: Buffer) => {
-        stderr += chunk.toString();
-      });
-      const code = once(child, 'close').then(([value]) => value as number | null);
+      const { child, ended } = start(process.execPath, [BIN, ...args, '--headless'], cwd, env);
       await once(site, 'request');
       await new Promise((resolve) => setTimeout(resolve, 1000));
       child.kill(signal);
-      return { code: await code, stdout, stderr };
+      return ended;
     }
 
     it.each([

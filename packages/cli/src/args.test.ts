@@ -329,3 +329,65 @@ describe('parseArgs for replay', () => {
     expect(parseArgs(['replay', 'f.json', '--viewport=1280x800']).options.viewportGiven).toBe(true);
   });
 });
+
+describe('--my-browser', () => {
+  const parse = (...argv: string[]) => parseArgs(argv);
+
+  it('takes the browser that is open, or the one it is given', () => {
+    expect(parse('demo', 'u').options.myBrowser).toBeUndefined();
+    expect(parse('demo', 'u', '--my-browser').options.myBrowser).toBe(true);
+    expect(parse('demo', 'u', '--my-browser=dia').options.myBrowser).toBe('dia');
+    expect(parse('demo', 'u', '--my-browser=Chrome').options.myBrowser).toBe('chrome');
+  });
+
+  it.each(['demo', 'compare', 'run', 'replay'])('goes with %s', (command) => {
+    // It has a window anyway, so asking for one changes nothing.
+    expect(parse(command, 'x', '--my-browser', '--headed').options.myBrowser).toBe(true);
+  });
+
+  it.each([
+    [['--headless'], 'uses a window you can see, so it does not go with --headless.'],
+    [
+      ['--viewport', '390x844'],
+      'uses a real window, which keeps its size, so it does not go with --viewport.',
+    ],
+  ])('does not go with %j', (flags, reason) => {
+    for (const argv of [
+      ['demo', 'u', '--my-browser', ...flags],
+      ['demo', 'u', ...flags, '--my-browser=dia'],
+    ]) {
+      expect(() => parse(...argv)).toThrow(UsageError);
+      expect(() => parse(...argv)).toThrow(`--my-browser ${reason}`);
+    }
+  });
+
+  it('does not go with check, which says why', () => {
+    for (const flag of ['--my-browser', '--my-browser=dia']) {
+      expect(() => parse('check', 'u', flag, '--headless')).toThrow(UsageError);
+      expect(() => parse('check', 'u', flag, '--headless')).toThrow(
+        'check opens the page in a clean profile for every condition, so it needs a browser of its own and does not go with --my-browser.',
+      );
+    }
+  });
+
+  it.each(['netscape', 'firefox', ''])('refuses =%s, and lists the names', (name) => {
+    expect(() => parse('demo', 'u', `--my-browser=${name}`)).toThrow(UsageError);
+    expect(() => parse('demo', 'u', `--my-browser=${name}`)).toThrow(
+      /^--my-browser: .*chrome, .*dia/,
+    );
+  });
+
+  it.each([
+    ['at the end', ['demo', 'u', '--my-browser', 'dia']],
+    // These two would take it for the page to open, or for the command.
+    ['before the page', ['demo', '--my-browser', 'Dia', 'u']],
+    ['before the command', ['--my-browser', 'dia', 'demo', 'u']],
+  ])('says how to write a name that comes after a space, %s', (_, argv) => {
+    expect(() => parse(...argv)).toThrow(UsageError);
+    expect(() => parse(...argv)).toThrow('--my-browser=dia');
+  });
+
+  it('is no reason to refuse help', () => {
+    expect(parse('check', '--my-browser', '--headless', '--help').command).toBe('help');
+  });
+});
