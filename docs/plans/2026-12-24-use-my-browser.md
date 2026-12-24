@@ -19,8 +19,9 @@
 - **Playwright never learns about the person's tabs.** The connection is ours: it hands over our own window and what is opened from it, and keeps the rest to itself.
 - **Tests and trials never touch the real browser of whoever runs them.** Every test uses a temporary home folder (`Machine.home`,
   or `HOME` for a spawned process, with `PLAYWRIGHT_BROWSERS_PATH` set to where the browsers really are) or a `cdpUrl` of a Chromium it started.
-- Playwright is imported at run time only when somebody connects (`await import('playwright')`): the main entry of
-  `@humanjs/playwright` has only type imports of it today, and stays that way.
+- The module that connects loads Playwright, and `ws`, only when somebody connects.
+- A window of ours is closed with its own `close()`, or with `disconnect()`. `context.close()` and `browser.close()` end the connection and leave the window behind.
+- A process that is connected must not block its event loop: the person's links that open in a new tab wait meanwhile.
 - The person is asked for permission once per command or server, not once per window.
 - Off by default. Only a flag, an environment variable or an option in code turns it on; never a tool the agent can call.
 - It never closes the browser or a tab of the person's, never moves the system's mouse, and shows the cursor only in its own window.
@@ -249,6 +250,8 @@ expect(text).toContain('Mode: a window in your own browser (Dia), with your logi
 - [ ] **Step 3: Implement.** `mine` and `cdp` share one code path in `BrowserSource`: `#launch` calls `connectToMyBrowser`, `open` calls `openWindow`, `release` calls the window's `close`. Waiting is bounded in `#ensure` at 20 s, below the timeout of common MCP clients, with the attempt left running for its two minutes. Both keep the single-session rule.
   When a call gives up waiting, `abandon()` must not end that attempt. Nothing the server reports (console, network, tabs) may come from a page that is not ours.
 - [ ] **Step 4: Run the unit and browser suites of the package** → PASS.
+  A window of the person's browser keeps its size, so a session that is reopened must not carry one over (`session-manager.ts` turns a missing size into the default one).
+  The lines of `onWaiting` go into the result of the call that gives up waiting. Nothing goes to stdout: that is where the protocol is.
 - [ ] **Step 5: Rewrite "Attaching over CDP"** in the README around `HUMANJS_MY_BROWSER`, and remove the claim that attaching to an everyday Chrome is impossible. The privacy section says the agent acts with the person's accounts. Tell the agent in the server instructions to pass the steps on to the person.
 - [ ] **Step 6: Commit** with a minor changeset that also says that `HUMANJS_CDP_URL` now works in its own window instead of the first tab. `feat(mcp): work in the user's own browser`
 
@@ -267,7 +270,7 @@ expect(parse('demo', url, '--my-browser').options.myBrowser).toBe(true);
 expect(parse('demo', url, '--my-browser=dia').options.myBrowser).toBe('dia');
 expect(() => parse('demo', url, '--my-browser', '--headless')).toThrow('--my-browser uses a window you can see, so it does not go with --headless.');
 expect(() => parse('demo', url, '--my-browser', '--viewport', '390x844')).toThrow('--my-browser uses a real window, which keeps its size, so it does not go with --viewport.');
-expect(() => parse('check', url, '--my-browser')).toThrow('check holds time still, which would also stop your own tabs, so it does not go with --my-browser.');
+expect(() => parse('check', url, '--my-browser')).toThrow('check opens the page in a clean profile for every condition, so it needs a browser of its own and does not go with --my-browser.');
 // integration, against a borrowed browser: demo, run, replay and compare finish, record, and leave its tabs as they were
 // stderr has the instructions, then '✓ Connected to Chromium'; stdout has only what the command reports
 ```
@@ -305,4 +308,4 @@ expect(() => parse('check', url, '--my-browser')).toThrow('check holds time stil
 
 ## Where this differs from the spec
 
-`check` does not take `--my-browser`: Playwright can only hold time still for a whole profile, so it would freeze the person's own tabs.
+`check` does not take `--my-browser`: it loads the page in a clean profile for every condition, and starts the browser in high contrast for one of them. Neither can be done in the browser the person is using.

@@ -27,7 +27,7 @@ once and keeps that connection.
 
 | Where | How |
 |---|---|
-| CLI, any command | `--my-browser`, or `--my-browser=dia` |
+| CLI, any command but `check` | `--my-browser`, or `--my-browser=dia` |
 | MCP | `HUMANJS_MY_BROWSER=true`, or `=dia` |
 | Recorder | `record({ myBrowser: true })`, or `'dia'` |
 | Library | `const { page, close } = await openInMyBrowser({ browser: 'dia' })` |
