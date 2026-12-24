@@ -1,4 +1,5 @@
 import { Check, ExternalLink } from 'lucide-react';
+import { CORE_VERSION } from '../../lib/version';
 import { GithubMark } from '../icons';
 import { Container, ScrollReveal, Section } from '../primitives';
 
@@ -12,7 +13,7 @@ interface Signal {
 const signals: Signal[] = [
   {
     label: 'Latest',
-    value: '@humanjs/core@0.8.0',
+    value: `@humanjs/core@${CORE_VERSION}`,
     href: 'https://www.npmjs.com/package/@humanjs/core',
     iconKind: 'external',
   },
