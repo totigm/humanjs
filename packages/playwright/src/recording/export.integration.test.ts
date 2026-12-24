@@ -1,5 +1,14 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
@@ -171,6 +180,44 @@ describe('exported video (integration)', { timeout: 60_000 }, () => {
       expect(await colorAt(path, 500), ext).toBe('red');
       expect(await colorAt(path, 1600), ext).toBe('blue');
       expect(await colorAt(path, rec.durationMs - 300), ext).toBe('blue');
+    }
+    await rec.dispose();
+  });
+
+  it('replaces a file only with a finished one', async () => {
+    const { rec } = await recordRedThenBlue();
+    const folder = join(dir, 'replaced');
+    await mkdir(folder);
+    const path = join(folder, 'take.mp4');
+    await writeFile(path, 'the last good take');
+
+    // An encoder setting that does not exist, so ffmpeg opens its output and fails.
+    const broken = { tune: 'nothing' as 'animation' };
+    await expect(rec.toVideo(path, broken)).rejects.toThrow('ffmpeg exited');
+    await expect(rec.toVideo(join(folder, 'new.mp4'), broken)).rejects.toThrow('ffmpeg exited');
+    expect(await readFile(path, 'utf8')).toBe('the last good take');
+    expect(await readdir(folder)).toEqual(['take.mp4']);
+
+    // Through a link, to the file it stands for.
+    await symlink(path, join(folder, 'link.mp4'));
+    await rec.toVideo(join(folder, 'link.mp4'));
+    expectDuration(await probe(path), rec.durationMs);
+    expect(await readlink(join(folder, 'link.mp4'))).toBe(path);
+    expect((await readdir(folder)).sort()).toEqual(['link.mp4', 'take.mp4']);
+    await rec.dispose();
+  });
+
+  it('takes any filename, also one that looks like a protocol', async () => {
+    const { rec } = await recordRedThenBlue();
+    const before = process.cwd();
+    process.chdir(dir);
+    try {
+      for (const name of ['take:1.mp4', '2026-01-31T10:30.gif']) {
+        expect(await rec.save(name)).toBe(name);
+        expectDuration(await probe(join(dir, name)), rec.durationMs);
+      }
+    } finally {
+      process.chdir(before);
     }
     await rec.dispose();
   });

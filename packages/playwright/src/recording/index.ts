@@ -6,6 +6,7 @@ import { generateHumanJS, generatePlaywrightTest, type PlaywrightTestOptions } f
 import { runFfmpeg } from './ffmpeg';
 import { resolveRecordingFormat } from './format';
 import type { ImageSize } from './image-size';
+import { replaceFile } from './output-file';
 
 export type { PlaywrightTestOptions } from './codegen';
 export { generateHumanJS, generatePlaywrightTest } from './codegen';
@@ -318,7 +319,6 @@ export class Recording {
     const ffmpegPreset = options.preset ?? preset.preset;
     const tune = options.tune ?? preset.tune;
 
-    await mkdir(dirname(outputPath), { recursive: true });
     const source = await this.#exportSource(capture);
 
     // Frames arrive unevenly: a busy page is shot less often, and a still one
@@ -351,7 +351,9 @@ export class Recording {
       );
     }
 
-    await runFfmpeg([...args, ...source.length, outputPath]);
+    await replaceFile(outputPath, (path) =>
+      runFfmpeg([...args, ...source.length, '-f', ext.slice(1), path]),
+    );
     return outputPath;
   }
 
@@ -374,7 +376,6 @@ export class Recording {
     }
 
     const { fps = 15, width } = options;
-    await mkdir(dirname(outputPath), { recursive: true });
     const source = await this.#exportSource(capture);
 
     const filterSteps: string[] = [...source.filters, `fps=${fps}`];
@@ -405,18 +406,22 @@ export class Recording {
       '1',
       palettePath,
     ]);
-    await runFfmpeg([
-      '-y',
-      ...source.input,
-      '-i',
-      palettePath,
-      '-filter_complex',
-      `[0:v]${preFilter}[frames];[frames][1:v]paletteuse=dither=bayer:bayer_scale=5`,
-      '-loop',
-      '0',
-      ...source.length,
-      outputPath,
-    ]);
+    await replaceFile(outputPath, (path) =>
+      runFfmpeg([
+        '-y',
+        ...source.input,
+        '-i',
+        palettePath,
+        '-filter_complex',
+        `[0:v]${preFilter}[frames];[frames][1:v]paletteuse=dither=bayer:bayer_scale=5`,
+        '-loop',
+        '0',
+        ...source.length,
+        '-f',
+        'gif',
+        path,
+      ]),
+    );
 
     return outputPath;
   }
