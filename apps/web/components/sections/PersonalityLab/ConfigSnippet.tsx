@@ -2,63 +2,64 @@
 
 import type { PresetName } from '@humanjs/core';
 import { AnimatePresence, motion } from 'framer-motion';
+import type { ReactNode } from 'react';
 import { EASE_EXPO } from '../../../lib/motion';
 
 interface ConfigSnippetProps {
   personality: PresetName;
   curvature: number;
-  jitterPx: number;
+  travelMs: number;
   dirty: boolean;
 }
 
-export function ConfigSnippet({ personality, curvature, jitterPx, dirty }: ConfigSnippetProps) {
+/**
+ * The `createHuman` option that reproduces what the sliders show, ready to
+ * paste: a preset name as it is, or `extends` with the changed settings.
+ */
+export function ConfigSnippet({ personality, curvature, travelMs, dirty }: ConfigSnippetProps) {
+  const preset = <span className="text-accent">{`'${personality}'`}</span>;
   return (
     <pre className="overflow-x-auto rounded-card border border-hairline bg-canvas p-4 font-mono text-[11px] leading-relaxed text-foreground/90">
-      <span className="text-muted">{`{ `}</span>
-      <span className="block pl-2">
-        {`personality: `}
-        <span className="text-accent">{`'${personality}'`}</span>
-        {','}
-      </span>
+      <span className="text-muted">{'{'}</span>
+      <span className="block pl-3">{dirty ? 'personality: {' : <>personality: {preset},</>}</span>
       <AnimatePresence initial={false}>
         {dirty && (
           <motion.span
-            key="mouse-override"
+            key="overrides"
             initial={{ opacity: 0, height: 0, y: -4 }}
             animate={{ opacity: 1, height: 'auto', y: 0 }}
             exit={{ opacity: 0, height: 0, y: -4 }}
-            transition={{
-              duration: 0.32,
-              ease: EASE_EXPO,
-              opacity: { duration: 0.24 },
-            }}
-            className="block overflow-hidden pl-2"
+            transition={{ duration: 0.32, ease: EASE_EXPO, opacity: { duration: 0.24 } }}
+            className="block overflow-hidden pl-3"
           >
-            {`mouse: { `}
-            <motion.span
-              key={`curv-${curvature.toFixed(2)}`}
-              initial={{ opacity: 0.4 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.18 }}
-              className="text-accent"
-            >
-              {`curvature: ${curvature.toFixed(2)}`}
-            </motion.span>
-            {`, `}
-            <motion.span
-              key={`jit-${jitterPx.toFixed(1)}`}
-              initial={{ opacity: 0.4 }}
-              animate={{ opacity: 1 }}
-              transition={{ duration: 0.18 }}
-              className="text-accent"
-            >
-              {`jitterPx: ${jitterPx.toFixed(1)}`}
-            </motion.span>
-            {` },`}
+            <span className="block pl-3">extends: {preset},</span>
+            <span className="block pl-3">
+              {'mouse: { '}
+              <Changing value={`curvature: ${curvature.toFixed(2)}`} />
+              {', '}
+              <Changing value={`travelTimeMs: ${travelMs}`} />
+              {' },'}
+            </span>
+            <span className="block">{'},'}</span>
           </motion.span>
         )}
       </AnimatePresence>
-      <span className="text-muted">{`}`}</span>
+      <span className="text-muted">{'}'}</span>
     </pre>
+  );
+}
+
+/** Blinks when its text changes, so the eye finds what the slider moved. */
+function Changing({ value }: { value: string }): ReactNode {
+  return (
+    <motion.span
+      key={value}
+      initial={{ opacity: 0.4 }}
+      animate={{ opacity: 1 }}
+      transition={{ duration: 0.18 }}
+      className="text-accent"
+    >
+      {value}
+    </motion.span>
   );
 }
