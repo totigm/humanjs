@@ -1,6 +1,12 @@
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import { createHuman, type Human, type KeyOrChord, type Speed } from '../index';
+import {
+  type CreateHumanOptions,
+  createHuman,
+  type Human,
+  type KeyOrChord,
+  type Speed,
+} from '../index';
 
 /**
  * Real-browser tests for what the page receives from the keyboard: the events
@@ -35,11 +41,15 @@ describe('keyboard (integration)', () => {
     await page?.context().close();
   });
 
-  const open = async (speed: Speed = 'fast'): Promise<Human> => {
-    const context = await browser.newContext();
+  const open = async (
+    speed: Speed = 'fast',
+    options: CreateHumanOptions & { html?: string; hasTouch?: boolean } = {},
+  ): Promise<Human> => {
+    const { html = PAGE, hasTouch = false, ...rest } = options;
+    const context = await browser.newContext({ hasTouch });
     page = await context.newPage();
-    await page.setContent(PAGE);
-    return createHuman(page, { personality: 'fast', seed: 'keyboard', speed });
+    await page.setContent(html);
+    return createHuman(page, { personality: 'fast', seed: 'keyboard', speed, ...rest });
   };
   // The page keeps the shortcuts under test to itself, as an app would, so the
   // browser does not act on them too.
@@ -114,5 +124,52 @@ describe('keyboard (integration)', () => {
         expect((await keys()).filter(([key]) => key === 'Tab')).toHaveLength(1);
       });
     }
+  });
+
+  describe('into a field that holds something', () => {
+    const TEXT = 'a value that is longer than the field it is in';
+    const FIELD = `<input id="field" value="${TEXT}" style="width:150px">`;
+
+    it('goes at the end, wherever the click landed', async () => {
+      for (const seed of [1, 2, 3, 4]) {
+        const human = await open('fast', { html: FIELD, personality: 'distracted', seed });
+        await human.paste('#field', '!');
+        expect(await page.inputValue('#field')).toBe(`${TEXT}!`);
+        await page.context().close();
+      }
+    });
+
+    it('goes at the end after a tap', async () => {
+      const human = await open('fast', { html: FIELD, hasTouch: true });
+      expect(human.pointer).toBe('touch');
+      await human.type('#field', '!');
+      expect(await page.inputValue('#field')).toBe(`${TEXT}!`);
+    });
+
+    for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+      it(`leaves the caret where an input mask puts it (${speed})`, async () => {
+        const human = await open(speed, {
+          html: `<input id="phone" value="(___) ___" onfocus="setTimeout(() => this.setSelectionRange(1, 1))">`,
+        });
+        await human.type('#phone', '5');
+        expect(await page.inputValue('#phone')).toBe('(5___) ___');
+      });
+
+      it(`replaces what the page selects on focus (${speed})`, async () => {
+        const human = await open(speed, {
+          html: '<input id="quantity" type="number" value="1" onfocus="setTimeout(() => this.select())">',
+        });
+        await human.type('#quantity', '5');
+        expect(await page.inputValue('#quantity')).toBe('5');
+      });
+    }
+
+    it('replaces what the page selects on click', async () => {
+      const human = await open('fast', {
+        html: '<input id="quantity" value="1" onclick="this.select()">',
+      });
+      await human.type('#quantity', '5');
+      expect(await page.inputValue('#quantity')).toBe('5');
+    });
   });
 });

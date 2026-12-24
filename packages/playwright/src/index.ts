@@ -21,7 +21,14 @@ import {
   type UploadFiles,
 } from './forms';
 import { selectSubstringInElement } from './internal/select-substring';
-import { executeClear, executePaste, executePress, executeType, type KeyOrChord } from './keyboard';
+import {
+  executeClear,
+  executePaste,
+  executePress,
+  executeType,
+  type KeyOrChord,
+  prepareFocusingClick,
+} from './keyboard';
 import { executeClick, executeDrag, executeHover, executeMove, type MouseTarget } from './mouse';
 import { type InstallMouseHelperOptions, installMouseHelper } from './mouse-helper';
 import { executeRead, type ReadOptions, type ReadResult, type ReadTarget } from './reading';
@@ -304,9 +311,10 @@ export interface Human {
    * Per-key `keydown`/`press`/`up` events fire for each character, so
    * handlers like autocomplete dropdowns still receive every keystroke.
    *
-   * A line break is one press of Enter, and a tab is the Tab key: the focus
-   * moves on and the rest of `value` goes to the next field. Both hold at
-   * every speed.
+   * `value` goes after whatever the field already holds; {@link Human.clear}
+   * it first to replace that. A line break is one press of Enter, and a tab is
+   * the Tab key: the focus moves on and the rest of `value` goes to the next
+   * field. All of this holds at every speed.
    *
    * In `speed: 'instant'`, falls back to `locator.pressSequentially` with
    * zero inter-key delay — events still fire, but humanization is skipped.
@@ -322,6 +330,8 @@ export interface Human {
    * where the typing simulation would be slow and unnecessary. If you need
    * the page's `paste` event handler to fire, call `human.press('Mod+V')`
    * after setting clipboard contents yourself.
+   *
+   * Like typed text, it goes after whatever the field already holds.
    *
    * In `speed: 'instant'`, behaves identically — paste is already instant
    * by nature.
@@ -981,6 +991,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           // Skipped in instant mode (the whole point of which is to bypass
           // humanization) and for empty values (no typing to set up).
           if (speed !== 'instant' && value.length > 0) {
+            await prepareFocusingClick(target, { page });
             await executeClick(target, mouseCtx());
           }
           await executeType(target, value, { page, personality, rng, speed });
@@ -1001,6 +1012,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           // user clicks the field before pasting; they don't teleport-focus.
           // Skipped in instant mode and for empty values.
           if (speed !== 'instant' && value.length > 0) {
+            await prepareFocusingClick(target, { page });
             await executeClick(target, mouseCtx());
           }
           await executePaste(target, value, { page, personality, rng, speed });

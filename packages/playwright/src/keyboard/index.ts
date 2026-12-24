@@ -1,6 +1,7 @@
 import { type Personality, planTypeKeystrokes, type Rng } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
 import type { Speed } from '../index';
+import { caretToEnd } from '../internal/caret';
 import { computeDwellTime, createPacer, sleep, speedModeFactor } from '../internal/timing';
 
 /** Runtime dependencies for a humanized keyboard action. */
@@ -41,7 +42,8 @@ export interface TypeResult {
  *
  * What the text means does not depend on the speed. A line break is one press
  * of Enter, however it is written, and a tab is the Tab key: it moves the
- * focus, and the rest of the text goes wherever that lands.
+ * focus, and the rest of the text goes wherever that lands. Text the field
+ * already holds stays in front of it; see {@link prepareFocusingClick}.
  */
 export async function executeType(
   target: Locator | string,
@@ -53,6 +55,9 @@ export async function executeType(
   if (text.length === 0) {
     return { characters: 0, typos: 0, corrections: 0 };
   }
+
+  // There was no click to say where the text goes.
+  if (ctx.speed === 'instant') await locator.evaluate(caretToEnd, false);
 
   // Up to the first tab the text belongs to this field; after it, to whatever
   // the tab moves on to. `pressSequentially` would insert the tab instead, and
@@ -103,6 +108,19 @@ async function dispatchKey(page: Page, key: string): Promise<void> {
   }
 }
 
+/**
+ * Makes the click that focuses a field for `type` or `paste` leave the caret
+ * at the end of what the field holds, rather than in the middle of it. Call it
+ * right before that click.
+ */
+export async function prepareFocusingClick(
+  target: Locator | string,
+  ctx: Pick<KeyboardContext, 'page'>,
+): Promise<void> {
+  const locator = typeof target === 'string' ? ctx.page.locator(target) : target;
+  await locator.evaluate(caretToEnd, true);
+}
+
 /** Result of a paste action. */
 export interface PasteResult {
   /** Length of the pasted value. */
@@ -121,8 +139,8 @@ export interface PasteResult {
  * paste handler." If a user needs paste-event semantics, they can call
  * `human.press('Mod+V')` after setting clipboard contents themselves.
  *
- * In `speed: 'instant'`, behaves identically — paste is already instant by
- * nature; there's nothing to humanize about the timing.
+ * In `speed: 'instant'` there is no click, and the rest is the same — paste is
+ * already instant by nature; there's nothing to humanize about the timing.
  */
 export async function executePaste(
   target: Locator | string,
@@ -131,6 +149,7 @@ export async function executePaste(
 ): Promise<PasteResult> {
   if (value.length === 0) return { characters: 0 };
   const locator = typeof target === 'string' ? ctx.page.locator(target) : target;
+  if (ctx.speed === 'instant') await locator.evaluate(caretToEnd, false);
   await locator.focus();
   await ctx.page.keyboard.insertText(value);
   return { characters: value.length };
