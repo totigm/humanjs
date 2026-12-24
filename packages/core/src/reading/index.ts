@@ -99,7 +99,7 @@ export interface PlanReadingScanOptions {
   readonly paddingPx?: number;
   /** Bezier curvature per segment. Lower = straighter scans. Defaults to 0.15. */
   readonly curvature?: number;
-  /** Number of bezier samples per segment. Higher = smoother motion. Defaults to 12. */
+  /** Number of bezier samples per segment. Higher = smoother motion. Defaults to 30. */
   readonly stepsPerSegment?: number;
   /**
    * Per-line rects, in the same coordinate space as `box`. When provided,

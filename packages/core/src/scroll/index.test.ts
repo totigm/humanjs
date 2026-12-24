@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { careful, distracted } from '../presets';
 import { createRng } from '../rng';
-import { planScroll } from './index';
+import { planScroll, type ScrollSegment } from './index';
 
 const NO_NOISE = {
   segmentsPerKpx: 20,
@@ -109,6 +109,66 @@ describe('planScroll', () => {
     }
     expect(peakY).toBeGreaterThan(1000); // overshot
     expect(y).toBeCloseTo(1000, 6); // corrected back to target
+  });
+
+  describe('with bounds', () => {
+    const profile = { ...distracted.scroll, overshootRatio: 0.25 };
+    /** The furthest point and the end point of a plan that starts at `from`. */
+    const walk = (from: number, plan: readonly ScrollSegment[]) => {
+      let at = from;
+      let furthest = from;
+      for (const { delta } of plan) {
+        at += delta;
+        if (Math.abs(at - from) > Math.abs(furthest - from)) furthest = at;
+      }
+      return { at, furthest };
+    };
+
+    it('goes no further than the surface does, in either direction', () => {
+      const down = planScroll(0, 900, profile, createRng('b'), {
+        forceOvershoot: true,
+        bounds: { min: 0, max: 1000 },
+      });
+      expect(walk(0, down).furthest).toBeCloseTo(1000, 6);
+      expect(walk(0, down).at).toBeCloseTo(900, 6);
+
+      const up = planScroll(1000, 50, profile, createRng('b'), {
+        forceOvershoot: true,
+        bounds: { min: 0, max: 1000 },
+      });
+      expect(walk(1000, up).furthest).toBeCloseTo(0, 6);
+      expect(walk(1000, up).at).toBeCloseTo(50, 6);
+    });
+
+    it('does not overshoot, or stall as if it had, at the edge itself', () => {
+      const plan = planScroll(0, 1000, profile, createRng('edge'), {
+        forceOvershoot: true,
+        withPauses: false,
+        bounds: { min: 0, max: 1000 },
+      });
+      expect(walk(0, plan).furthest).toBeCloseTo(1000, 6);
+      expect(plan.every((segment) => segment.delta > 0)).toBe(true);
+    });
+
+    it('is the same plan when there is room for the overshoot', () => {
+      const options = { forceOvershoot: true };
+      expect(
+        planScroll(0, 1000, profile, createRng('room'), {
+          ...options,
+          bounds: { min: 0, max: 5000 },
+        }),
+      ).toEqual(planScroll(0, 1000, profile, createRng('room'), options));
+    });
+
+    it('leaves the generator where it would have been without them', () => {
+      for (const max of [1000, 1100, 5000]) {
+        const bounded = createRng('draws');
+        const free = createRng('draws');
+        planScroll(0, 1000, profile, bounded, { forceOvershoot: true, bounds: { min: 0, max } });
+        planScroll(0, 1000, profile, free, { forceOvershoot: true });
+        expect(bounded.next()).toBe(free.next());
+      }
+    });
   });
 
   it('skips overshoot in instant mode (speedFactor: 0) even when forced', () => {
