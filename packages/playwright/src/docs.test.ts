@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { careful, distracted, fast, type Personality, precise } from '@humanjs/core';
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 
@@ -111,5 +112,34 @@ describe('packages/playwright/README.md', () => {
       (name) => !new RegExp(`\`${name}\\b|\\b${name}: `).test(readme),
     );
     expect(missing).toEqual([]);
+  });
+});
+
+describe('packages/core/README.md', () => {
+  const readme = readFileSync(join(ROOT, 'packages/core/README.md'), 'utf8');
+
+  /** `{ speed: 1, 'mouse.curvature': 0.4, … }` */
+  function settingsOf(personality: Personality): Record<string, number> {
+    const { name: _, speed, ...facets } = personality;
+    const settings: Record<string, number> = { speed };
+    for (const [facet, profile] of Object.entries(facets)) {
+      for (const [key, value] of Object.entries(profile)) settings[`${facet}.${key}`] = value;
+    }
+    return settings;
+  }
+
+  it('lists every setting with the value each preset gives it', () => {
+    const rows = readme
+      .split('\n')
+      .map((line) => line.split('|').map((cell) => cell.trim()))
+      .filter((cells) => cells.length === 8);
+    const documented = [careful, fast, distracted, precise].map((preset) => {
+      const column = rows[0]?.indexOf(`\`${preset.name}\``) ?? -1;
+      return Object.fromEntries(
+        rows.slice(2).map((cells) => [cells[1]?.replaceAll('`', ''), Number(cells[column])]),
+      );
+    });
+
+    expect(documented).toEqual([careful, fast, distracted, precise].map(settingsOf));
   });
 });
