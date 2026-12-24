@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CaptureResult } from './capture';
-import { Recording, type RecordingTimelineSource } from './index';
+import { buildConcatFile, Recording, type RecordingTimelineSource } from './index';
 
 const EMPTY_TIMELINE: RecordingTimelineSource = {
   personality: 'careful',
@@ -277,5 +277,37 @@ describe('Recording', () => {
         await rm(dir, { recursive: true, force: true });
       }
     });
+  });
+});
+
+describe('buildConcatFile', () => {
+  it('holds each frame until the next one, and the last until the end', () => {
+    const frames = [
+      { path: '/t/a.jpg', tMs: 0 },
+      { path: '/t/b.jpg', tMs: 40 },
+      // Nothing changed for two seconds, so nothing was stored in between.
+      { path: '/t/c.jpg', tMs: 2040 },
+    ];
+    expect(buildConcatFile(frames, 2500).trimEnd().split('\n')).toEqual([
+      "file '/t/a.jpg'",
+      'duration 0.040000',
+      "file '/t/b.jpg'",
+      'duration 2.000000',
+      "file '/t/c.jpg'",
+      'duration 0.460000',
+      // Repeated because ffmpeg ignores the duration of the final entry.
+      "file '/t/c.jpg'",
+    ]);
+  });
+
+  it('never gives a frame no time at all, and quotes awkward paths', () => {
+    const frames = [
+      { path: "/t/it's.jpg", tMs: 10 },
+      { path: '/t/b.jpg', tMs: 10 },
+    ];
+    const lines = buildConcatFile(frames, 5).split('\n');
+    expect(lines[0]).toBe("file '/t/it'\\''s.jpg'");
+    expect(lines[1]).toBe('duration 0.001000');
+    expect(lines[3]).toBe('duration 0.001000');
   });
 });

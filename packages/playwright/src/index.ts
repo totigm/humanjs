@@ -658,8 +658,8 @@ export interface HumanRecordOptions {
   readonly video?: boolean;
   /**
    * Capture quality preset. Controls per-frame JPEG quality (or PNG for
-   * lossless) AND the ffmpeg encode settings used by `toVideo()`.
-   * Defaults to `'high'`. Ignored when `video: false`.
+   * lossless) AND the ffmpeg encode settings `toVideo()` uses unless it is
+   * given its own. Defaults to `'high'`. Ignored when `video: false`.
    */
   readonly quality?: RecordingQuality;
   /**
@@ -1101,7 +1101,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       let captureSession: Awaited<ReturnType<typeof startCapture>> | null = null;
       if (captureEnabled) {
         const { format, quality, fps } = getCaptureSettingsForQuality(captureQuality);
-        captureSession = await startCapture(page, { format, quality, fps });
+        captureSession = await startCapture(page, { format, quality, fps, preset: captureQuality });
       }
 
       // Arm the timeline buffer. `performAction` pushes a TimelineEvent for

@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { sleep } from '@humanjs/core';
 import type { Page } from 'playwright';
 import { createFramesDir, removeFramesDir, sweepAbandonedFrames } from './frames-dir';
+import type { RecordingQuality } from './index';
 
 /**
  * Consecutive screenshot failures tolerated before the capture loop gives
@@ -73,6 +74,8 @@ export interface CaptureResult {
   readonly stoppedAtMs: number;
   readonly format: 'jpeg' | 'png';
   readonly fps: number;
+  /** The quality preset the capture was made with, if it came from one. */
+  readonly preset?: RecordingQuality;
   /**
    * Frames the loop tried to take and lost, to a failed screenshot or a
    * failed write. `stop()` has already reported the count once on stderr;
@@ -106,6 +109,11 @@ export interface StartCaptureOptions {
    * Defaults to 30.
    */
   readonly fps?: number;
+  /**
+   * The quality preset these settings were taken from. Not used here: it is
+   * handed on with the result, so that an export can match it by default.
+   */
+  readonly preset?: RecordingQuality;
 }
 
 /** Live handle returned by {@link startCapture}. */
@@ -276,6 +284,7 @@ export async function startCapture(
         stoppedAtMs,
         format,
         fps,
+        ...(options.preset !== undefined ? { preset: options.preset } : {}),
         droppedFrames,
         cleanup: () => removeFramesDir(dir),
       };
