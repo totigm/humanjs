@@ -42,36 +42,45 @@ const ANSWER_WAIT_MS = 1000;
  * unnecessary blank is the cheap mistake.
  */
 export async function watchInput(locator: Locator): Promise<EndWatch> {
-  let watch: JSHandle<PageWatch>;
-  try {
-    watch = await locator.evaluateHandle(startWatch, SECRET_FIELDS, { timeout: ANSWER_WAIT_MS });
-  } catch {
-    return async () => 'secret';
-  }
-  const ask = async (
-    question: (started: PageWatch) => InputSeen | Promise<InputSeen>,
-  ): Promise<InputSeen> => {
-    let timer: NodeJS.Timeout | undefined;
-    const tooLate = new Promise<InputSeen>((resolve) => {
-      timer = setTimeout(resolve, ANSWER_WAIT_MS, 'lost');
-    });
-    try {
-      return await Promise.race([watch.evaluate(question), tooLate]);
-    } catch {
-      return 'lost';
-    } finally {
-      clearTimeout(timer);
-    }
-  };
+  // In two steps: Playwright 1.49 has no time limit on `locator.evaluateHandle`.
+  const element = await locator.elementHandle({ timeout: ANSWER_WAIT_MS }).catch(() => null);
+  const watch = element && (await inTime(element.evaluateHandle(startWatch, SECRET_FIELDS), null));
+  dispose(element);
+  if (watch === null) return async () => 'secret';
 
   // Known before any text goes in. Entering it may well take the page away, as
   // submitting a sign-in form does, and there would be nobody left to ask.
-  const first = await ask((started) => started.seen());
+  const first = await inTime(
+    watch.evaluate((started) => started.seen()),
+    'lost',
+  );
   return async () => {
-    const seen = await ask((started) => started.end());
-    void watch.dispose().catch(() => undefined);
+    const seen = await inTime(
+      watch.evaluate((started) => started.end()),
+      'lost',
+    );
+    dispose(watch);
     return first === 'plain' ? seen : 'secret';
   };
+}
+
+/** What the page answers, or `otherwise` when it fails to, or takes too long. */
+async function inTime<T, const F>(answer: Promise<T>, otherwise: F): Promise<T | F> {
+  let timer: NodeJS.Timeout | undefined;
+  const tooLate = new Promise<F>((resolve) => {
+    timer = setTimeout(resolve, ANSWER_WAIT_MS, otherwise);
+  });
+  try {
+    return await Promise.race([answer, tooLate]);
+  } catch {
+    return otherwise;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function dispose(handle: JSHandle | null): void {
+  void handle?.dispose().catch(() => undefined);
 }
 
 interface PageWatch {
