@@ -285,4 +285,20 @@ describe('golden trace', () => {
     expect(hurried[2]?.calls).toEqual(slow[2]?.calls);
     expect(hurried[2]?.ms).toBeCloseTo(slow[2]?.ms ?? 0, 6);
   });
+
+  it('is the same run around an overshoot', async () => {
+    const withOvershoot = (overshootProbability: number) =>
+      run({ extends: 'careful', mouse: { overshootProbability } });
+    const without = await withOvershoot(0);
+    const always = await withOvershoot(1);
+    const commits = (calls: string[]) => calls.filter((call) => !call.startsWith('move'));
+    for (const [index, { name, calls }] of always.entries()) {
+      const plain = without[index]?.calls ?? [];
+      // Same clicks at the same points, same keys, same turns of the wheel.
+      expect(commits(calls), name).toEqual(commits(plain));
+      expect(calls.at(-1), name).toBe(plain.at(-1));
+    }
+    const lengths = (steps: typeof always) => steps.map(({ calls }) => calls.length);
+    expect(lengths(always)).not.toEqual(lengths(without));
+  });
 });

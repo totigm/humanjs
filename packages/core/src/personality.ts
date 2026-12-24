@@ -36,7 +36,20 @@ export interface MouseProfile {
    * takes `travelTimeMs × [0.8, 1.2]`. Range: `[0, 1]`; `0` disables variation.
    */
   readonly travelTimeJitter: number;
-  /** Probability of overshooting a target and correcting (0..1). */
+  /**
+   * Probability of overshooting a target and correcting (0..1): the cursor
+   * passes the point it was headed for by a few pixels, further after a longer
+   * reach, stops, and comes back to it.
+   *
+   * Applies to every approach that ends with the button up: `click` and the
+   * actions built on it, `hover`, `move`, and the grab of a `drag`. Not to its
+   * drop, not to moves too short to build up any momentum, and never on a
+   * touch pointer, which has no approach.
+   *
+   * Like a misclick it is motion only. The action lands on the same point, and
+   * whether an approach overshoots does not change anything else in a seeded
+   * session.
+   */
   readonly overshootProbability: number;
   /**
    * Probability per click-shaped action of producing the visible "near-miss"
@@ -72,7 +85,7 @@ export interface MouseProfile {
    *     from a button they're already hovering. If the cursor sits inside
    *     the target's bounding box (or within a few pixels of a raw-Point
    *     target) when the action starts, the near-miss beat is suppressed
-   *     — there's no approach to overshoot.
+   *     — there's no approach to miss.
    *  2. **Target at the viewport edge** with no room for the candidate
    *     near-miss off-screen — better to commit cleanly than fake a
    *     "miss" that clamps back onto the target.

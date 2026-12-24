@@ -8,6 +8,11 @@ import type { TouchGestures } from '../touch/gestures';
 /** Runtime dependencies for a humanized mouse action. */
 export interface MouseContext extends CursorContext {
   /**
+   * What decides about overshoots, derived from the seed. A stream of its own,
+   * so that rolling for one leaves every other draw of the session alone.
+   */
+  readonly overshootRng: Rng;
+  /**
    * Called each time the cursor has to re-aim because its target moved
    * during the approach. Optional: the action is corrected either way, this
    * only lets the host report it.
@@ -99,7 +104,8 @@ export interface ClickOptions {
  *     dead-center, which is itself a bot signal. (Raw `Point` is used as-is.)
  *  3. Generate a Bezier path from the current mouse position to the target.
  *  4. Apply velocity profile + micro-jitter via `humanizePath`.
- *  5. Walk the mouse along the path with timing scaled by personality + speed.
+ *  5. Walk the mouse along the path with timing scaled by personality + speed,
+ *     now and then a little too far and back ({@link walkToTarget}).
  *  6. Hover dwell — a real user briefly settles on the target before clicking.
  *  7. Look again. Steps 3–6 take most of a second, and the page may have
  *     reflowed underneath: if the target moved, walk the cursor to where it
@@ -172,7 +178,7 @@ async function clickWithMouse(
   // raw coordinates.
   const { point: aimedPoint, box } = await resolveTargetPointAndBox(target, ctx, 'click');
   await maybeMisclickBeat(ctx, box, aimedPoint);
-  await walkCursorTo(aimedPoint, ctx);
+  await walkToTarget(aimedPoint, ctx);
   // Commit the position as soon as the cursor arrives, before anything that
   // can throw. Whatever happens next — the page closes, the target is
   // removed, the click is refused — the following action starts from where
@@ -291,7 +297,7 @@ async function approach(
 ): Promise<Aim> {
   const box = await readBoxWithAutoScroll(target, ctx, 'hover', options);
   const point = pickClickPoint(box, ctx.rng, ctx.personality.mouse.clickSpread);
-  await walkCursorTo(point, ctx);
+  await walkToTarget(point, ctx);
   ctx.setMousePosition(point);
 
   // Use the pre-click dwell as the "settle on the hover target" beat —
@@ -442,7 +448,7 @@ export async function executeDrag(
   await maybeMisclickBeat(ctx, fromBox, fromPoint);
 
   // 2. Move to the start of the drag.
-  await walkCursorTo(fromPoint, ctx);
+  await walkToTarget(fromPoint, ctx);
   ctx.setMousePosition(fromPoint);
 
   // 3. Press down. Beat between settling on the source and starting to drag
@@ -538,7 +544,7 @@ export async function executeMove(target: MouseTarget, ctx: MouseContext): Promi
     return { target: point };
   }
 
-  await walkCursorTo(point, ctx);
+  await walkToTarget(point, ctx);
   ctx.setMousePosition(point);
   if (isPoint(target) || !box) return { target: point };
 
@@ -546,6 +552,83 @@ export async function executeMove(target: MouseTarget, ctx: MouseContext): Promi
   // this element" should still end on the element, wherever it is by then.
   const aim = await followTarget(toLocator(target, ctx), { box, point }, ctx);
   return { target: aim.point };
+}
+
+/** A reach shorter than this has no momentum to carry the cursor past its end. */
+const OVERSHOOT_MIN_REACH_PX = 100;
+
+/** How far past the end it goes: a share of the reach, within what reads as a slip. */
+const OVERSHOOT_RATIO_MIN = 0.03;
+const OVERSHOOT_RATIO_MAX = 0.08;
+const OVERSHOOT_MIN_PX = 6;
+const OVERSHOOT_MAX_PX = 30;
+
+/** How far to either side of straight ahead, in radians. */
+const OVERSHOOT_SWERVE = 0.35;
+
+/**
+ * Walks the cursor to the point an action is aimed at — the approach. With
+ * probability `personality.mouse.overshootProbability` it goes a little too
+ * far, stops, and comes back.
+ *
+ * The approach itself is drawn from the session's own stream, whichever of the
+ * two points it ends at, and always takes the same draws. Everything about the
+ * overshoot (whether, how far, the way back) comes from `overshootRng`. So a
+ * run without one is the run it always was, and one with it goes back to that
+ * run as soon as the cursor is on the target.
+ *
+ * Ends at `to` exactly. An element that moved in the meantime is the business
+ * of {@link followTarget}, which looks once the approach is over; the way back
+ * is part of the approach.
+ */
+async function walkToTarget(to: Point, ctx: MouseContext): Promise<void> {
+  const past = maybeOvershoot(ctx.getMousePosition(), to, ctx);
+  await walkCursorTo(past ?? to, ctx);
+  if (!past) return;
+
+  ctx.setMousePosition(past);
+  // Shorter than the beat of a misclick: this is a hand correcting itself, not
+  // someone noticing they are in the wrong place.
+  const noticeMs = computeDwellTime(
+    ctx.personality.dwell.preClickMs / 2,
+    ctx.personality.dwell.preClickJitter,
+    ctx.personality,
+    ctx.speed,
+    ctx.overshootRng,
+  );
+  if (noticeMs > 0) await sleep(noticeMs);
+  await walkCursorTo(to, ctx, ctx.overshootRng);
+}
+
+/**
+ * Where an approach from `from` to `to` ends up when it overshoots, or `null`
+ * when it does not: the roll said no, the reach is too short, or the target
+ * is against the edge of the viewport and there is nowhere to go.
+ */
+function maybeOvershoot(from: Point, to: Point, ctx: MouseContext): Point | null {
+  // The roll comes first, so that each approach makes one whatever follows.
+  if (!ctx.overshootRng.chance(ctx.personality.mouse.overshootProbability)) return null;
+  const reach = Math.hypot(to.x - from.x, to.y - from.y);
+  if (reach < OVERSHOOT_MIN_REACH_PX) return null;
+
+  const share = ctx.overshootRng.nextFloat(OVERSHOOT_RATIO_MIN, OVERSHOOT_RATIO_MAX);
+  const distance = clamp(reach * share, OVERSHOOT_MIN_PX, OVERSHOOT_MAX_PX);
+  const heading =
+    Math.atan2(to.y - from.y, to.x - from.x) +
+    ctx.overshootRng.nextFloat(-OVERSHOOT_SWERVE, OVERSHOOT_SWERVE);
+  const past = {
+    x: to.x + Math.cos(heading) * distance,
+    y: to.y + Math.sin(heading) * distance,
+  };
+
+  const viewport = ctx.page.viewportSize();
+  if (!viewport) return past;
+  const reachable = {
+    x: clamp(past.x, 0, viewport.width - 1),
+    y: clamp(past.y, 0, viewport.height - 1),
+  };
+  const room = Math.hypot(reachable.x - to.x, reachable.y - to.y);
+  return room < OVERSHOOT_MIN_PX ? null : reachable;
 }
 
 /** Element-bound actions take a selector or a ready-made `Locator`. */

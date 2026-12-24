@@ -786,6 +786,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     createRng(options.seed === undefined ? undefined : `${options.seed}/${purpose}`);
   const sideRng = streamFor('side');
   const scanRng = streamFor('scan');
+  const overshootRng = streamFor('overshoot');
   const speed = options.speed ?? 'human';
   const plugins = options.plugins ?? [];
   const pointer = await resolvePointer(page, options.pointer ?? 'auto');
@@ -907,6 +908,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     personality,
     rng,
     sideRng,
+    overshootRng,
     speed,
     getMousePosition: () => lastMousePosition,
     setMousePosition: (point: Point) => {
