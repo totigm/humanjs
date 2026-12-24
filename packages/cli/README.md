@@ -46,7 +46,7 @@ recording the HumanJS lane (careful)…
 combining…
 
   before-after.mp4
-  Playwright 1.9s · HumanJS 8.6s (4.4× longer, and that is the point)
+  Playwright 3.5s · HumanJS 11.4s (3.3× longer, and that is the point)
 ```
 
 The robotic lane is not a caricature: it is `speed: 'instant'`, the documented mode that bypasses humanization and runs as plain Playwright. Both lanes execute the identical tour, so the only variable on screen is the motion.
@@ -62,7 +62,7 @@ npx @humanjs/cli check https://tu-app.com
 ```
 
 ```
-checked https://example.com at 1280×800
+checked https://tu-app.com at 1280×800
 
   baseline       humanjs-check/baseline.png
   dark           humanjs-check/dark.png
@@ -94,10 +94,12 @@ replaying flow.json — 6 steps (careful, human)
 
   ✓  1  goto
   ✓  2  sleep
-  ✗  3  hover
-        locator.boundingBox: Timeout 3000ms exceeded.
+  ✓  3  read
+  ✓  4  sleep
+  ✗  5  hover
+        locator.waitFor: Timeout 3000ms exceeded.
 
-  FAIL  step 3 of 6 (hover) · 5.3s
+  FAIL  step 5 of 6 (hover) · 4.7s
 ```
 
 **It exits 1 on the first failed step**, which is the whole point — it drops into a CI job with no test framework and no code. A clean run exits 0.
