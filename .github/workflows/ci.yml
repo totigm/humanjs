@@ -55,7 +55,12 @@ jobs:
       # The script runs the changesets CLI as the release's actions do, but not
       # the actions. This one needs no permission, and makes the check that has
       # broken a release before: that the action supports the installed CLI.
+      #
+      # Only on pull requests. When there is something to publish this action
+      # uploads the plan under a fixed name, and a workflow run accepts a name
+      # once: called from release.yml, it would take the one `plan` needs.
       - name: Check the changesets action against the CLI
+        if: github.event_name == 'pull_request'
         uses: changesets/action/select-mode@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
 
   ci:
