@@ -1,3 +1,4 @@
+import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
 import { generateHumanJS, generatePlaywrightTest } from './codegen';
 import type { Timeline, TimelineEvent } from './index';
@@ -303,5 +304,120 @@ describe('generatePlaywrightTest', () => {
     expect(out).toContain("await human.goto('https://a.example.com/x');");
     expect(out).toContain("await human.goto('https://b.example.com/y');");
     expect(out).not.toContain('use.baseURL');
+  });
+});
+
+describe('text from outside the script', () => {
+  // Recorded strings come from the page, from a dashboard, or from a JSON file
+  // someone else wrote. Whatever they hold, they must stay text: the generated
+  // program has to have the same shape as one recorded from harmless input.
+  // biome-ignore lint/suspicious/noTemplateCurlyInString: the placeholder is part of the hostile text
+  const HOSTILE = 'a\'"`${b}*/\\\n\r\u2028\u2029\u0085stray()';
+
+  /** The program's syntax tree with the text taken out, and proof it parses. */
+  function shape(code: string): string {
+    const { diagnostics = [] } = ts.transpileModule(code, {
+      reportDiagnostics: true,
+      compilerOptions: { target: ts.ScriptTarget.ESNext, module: ts.ModuleKind.ESNext },
+    });
+    expect(diagnostics.map((d) => ts.flattenDiagnosticMessageText(d.messageText, ' '))).toEqual([]);
+    const kinds: string[] = [];
+    const visit = (node: ts.Node): void => {
+      kinds.push(ts.SyntaxKind[node.kind]);
+      node.forEachChild(visit);
+    };
+    visit(ts.createSourceFile('out.ts', code, ts.ScriptTarget.ESNext));
+    return kinds.join(' ');
+  }
+
+  const FIELDS: readonly [string, (text: string) => TimelineEvent][] = [
+    ['goto url', (t) => ev('goto', { url: t })],
+    ['click target', (t) => ev('click', { target: t })],
+    ['drag endpoints', (t) => ev('drag', { from: t, to: t })],
+    ['typed value', (t) => ev('type', { target: '#a' }, { inputValue: t })],
+    ['pasted value', (t) => ev('paste', { target: '#a' }, { inputValue: t })],
+    ['secret name', (t) => ev('type', { target: '#a', secret: t })],
+    ['selected text', (t) => ev('selectText', { target: '#a', text: t })],
+    ['option values', (t) => ev('selectOption', { target: '#a', values: [t] })],
+    ['option label', (t) => ev('selectOption', { target: '#a', values: { label: t } })],
+    ['upload path', (t) => ev('upload', { target: '#a', files: [t] })],
+    ['pressed key', (t) => ev('press', { key: t })],
+    ['scroll target', (t) => ev('scroll', { target: t })],
+    ['read target', (t) => ev('read', { target: t })],
+    ['assert text', (t) => ev('assert', { kind: 'text', target: t, value: t })],
+    ['assert url', (t) => ev('assert', { kind: 'url', value: t })],
+    ['step label', (t) => ev('click', { target: '#a', label: t })],
+    ['unknown action type', (t) => ev(t)],
+  ];
+
+  for (const [name, build] of FIELDS) {
+    it(`keeps a ${name} as text in both exports`, () => {
+      for (const generate of [
+        generateHumanJS,
+        generatePlaywrightTest,
+        (t: Timeline) => generatePlaywrightTest(t, { steps: true, baseUrl: true }),
+      ]) {
+        const harmless = generate(timeline([ev('click', { target: '#x' }), build('x')]));
+        const hostile = generate(timeline([ev('click', { target: '#x' }), build(HOSTILE)]));
+        expect(shape(hostile)).toBe(shape(harmless));
+      }
+    });
+  }
+
+  it('keeps the recording name, personality and seed as text', () => {
+    const events = [ev('click', { target: '#x' })];
+    const wild = { name: HOSTILE, personality: HOSTILE, seed: HOSTILE, speed: HOSTILE };
+    const plain = { name: 'x', personality: 'x', seed: 'x', speed: 'x' };
+    for (const generate of [generateHumanJS, generatePlaywrightTest]) {
+      expect(shape(generate(timeline(events, wild)))).toBe(
+        shape(generate(timeline(events, plain))),
+      );
+    }
+  });
+});
+
+describe('step labels', () => {
+  it('become a comment above the step', () => {
+    const out = generatePlaywrightTest(
+      timeline([ev('click', { target: '#pay', label: 'Pay with the saved card' })]),
+    );
+    expect(out).toContain("  // Pay with the saved card\n  await human.click('#pay');");
+  });
+
+  it('name the test.step they open', () => {
+    const out = generatePlaywrightTest(
+      timeline([ev('click', { target: '#pay', label: 'Pay with the saved card' })]),
+      { steps: true },
+    );
+    expect(out).toContain("await test.step('Pay with the saved card', async () => {");
+  });
+
+  it('add nothing when blank', () => {
+    const plain = generateHumanJS(timeline([ev('click', { target: '#pay' })]));
+    expect(generateHumanJS(timeline([ev('click', { target: '#pay', label: '  ' })]))).toBe(plain);
+  });
+});
+
+describe('secrets', () => {
+  const secret = ev('type', { target: '#pw', secret: 'APP_PASSWORD' }, { inputValue: 'hunter2' });
+
+  it('are read from the environment, and the captured value is left out', () => {
+    for (const generate of [generateHumanJS, generatePlaywrightTest]) {
+      const out = generate(timeline([secret]));
+      expect(out).toContain("await human.type('#pw', fromEnv('APP_PASSWORD'));");
+      expect(out).toContain('function fromEnv(name: string): string {');
+      expect(out).not.toContain('hunter2');
+    }
+  });
+
+  it('get no value assertion, which would print the secret when it fails', () => {
+    expect(generatePlaywrightTest(timeline([secret]))).not.toContain('toHaveValue');
+  });
+
+  it('bring no helper into a flow that has none', () => {
+    const out = generatePlaywrightTest(
+      timeline([ev('type', { target: '#a' }, { inputValue: 'b' })]),
+    );
+    expect(out).not.toContain('fromEnv');
   });
 });
