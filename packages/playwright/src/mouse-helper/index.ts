@@ -368,12 +368,18 @@ function installScript(config: HelperConfig) {
     );
 
     // Entering an embedded document is the last this one hears of the pointer.
-    // The cursor in there takes over.
+    // The cursor in there takes over, and hands it back.
+    //
+    // The pointer does not have to move for that: a dialog with a document in
+    // it can open under one that is resting, and close again. All that either
+    // side gets then is this event, with where the pointer is.
     document.addEventListener(
       'mouseover',
       (e: MouseEvent) => {
         if (e.target instanceof Element && /^i?frame$/i.test(e.target.tagName)) {
           cursor.style.opacity = '0';
+        } else if (!touchMode && cursor.style.opacity === '0') {
+          onMove(e);
         }
       },
       { capture: true, passive: true },

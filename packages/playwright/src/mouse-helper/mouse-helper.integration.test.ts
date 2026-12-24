@@ -237,6 +237,41 @@ describe('installMouseHelper (integration)', () => {
           await context.close();
         }
       });
+
+      it(`hands the cursor over when a frame opens and closes under it (iframe from ${origin} origin)`, async () => {
+        const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+        try {
+          await context.route('**/*', (route) =>
+            route.fulfill({
+              contentType: 'text/html',
+              body: '<!doctype html><body style="margin:0;height:200px">text</body>',
+            }),
+          );
+          await installMouseHelper(context);
+          const page = await context.newPage();
+          await page.goto('http://site.test/');
+          await page.mouse.move(300, 300, { steps: 5 });
+
+          await page.evaluate((url) => {
+            const frame = document.createElement('iframe');
+            frame.src = url;
+            frame.style.cssText =
+              'position:absolute;left:200px;top:200px;width:300px;height:200px;border:0';
+            document.body.append(frame);
+          }, src);
+          // Nothing moves the mouse from here on.
+          await expect.poll(() => showing(page)).toEqual(['iframe']);
+          const inside = page.frames()[1]?.locator(CURSOR_SELECTOR);
+          expect(await inside?.evaluate((el) => el.style.transform)).toBe(
+            'translate(100px, 100px)',
+          );
+
+          await page.evaluate(() => document.querySelector('iframe')?.remove());
+          await expect.poll(() => showing(page)).toEqual(['page']);
+        } finally {
+          await context.close();
+        }
+      });
     }
   });
 });
