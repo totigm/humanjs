@@ -96,8 +96,9 @@ describe('human.outline() and passwords', () => {
       <label>Name on card <input autocomplete="cc-name" value="Ada"></label>`);
     const outline = await human.outline();
     for (const field of ['spinbutton "Code"', 'textbox "Card"', 'textbox "CVC"', 'textbox "Key"']) {
-      // In quotes where the value was a number.
-      expect(outline).toMatch(new RegExp(`${field}: "?${HIDDEN}"?$`, 'm'));
+      // In quotes where the value was a number, and twice where Playwright
+      // 1.49 gives the content of a text area besides its value.
+      expect(outline).toMatch(new RegExp(`${field}: "?${HIDDEN}( ${HIDDEN})?"?$`, 'm'));
     }
     expect(outline).not.toMatch(/493|9010|812|first line/);
     expect(outline).toContain('textbox "Name on card": Ada');
