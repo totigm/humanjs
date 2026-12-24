@@ -5,7 +5,7 @@ const m = vi.hoisted(() => {
   const fakePage = { goto: vi.fn() };
   const fakeContext = { newPage: vi.fn(), pages: vi.fn(), close: vi.fn() };
   const fakeBrowser = { newContext: vi.fn(), contexts: vi.fn(), close: vi.fn() };
-  const fakeRecording = { toVideo: vi.fn(), toGif: vi.fn(), toTimeline: vi.fn() };
+  const fakeRecording = { save: vi.fn(), dispose: vi.fn() };
   const fakeHuman = { record: vi.fn() };
   return {
     fakePage,
@@ -18,10 +18,13 @@ const m = vi.hoisted(() => {
     connectOverCDP: vi.fn(),
     createHuman: vi.fn(),
     installMouseHelper: vi.fn(),
+    resolveFfmpeg: vi.fn(),
   };
 });
 
-vi.mock('@humanjs/playwright', () => ({
+vi.mock('@humanjs/playwright', async (importOriginal) => ({
+  // What a filename means is the library's to say; only the browser is faked.
+  ...(await importOriginal<typeof import('@humanjs/playwright')>()),
   chromium: {
     launch: m.launch,
     launchPersistentContext: m.launchPersistentContext,
@@ -29,6 +32,7 @@ vi.mock('@humanjs/playwright', () => ({
   },
   createHuman: m.createHuman,
   installMouseHelper: m.installMouseHelper,
+  resolveFfmpeg: m.resolveFfmpeg,
 }));
 
 import { record } from './index';
@@ -46,6 +50,9 @@ beforeEach(() => {
   m.launchPersistentContext.mockResolvedValue(m.fakeContext);
   m.connectOverCDP.mockResolvedValue(m.fakeBrowser);
   m.installMouseHelper.mockResolvedValue(undefined);
+  m.resolveFfmpeg.mockResolvedValue('/usr/bin/ffmpeg');
+  m.fakeRecording.save.mockImplementation(async (path: string) => path);
+  m.fakeRecording.dispose.mockResolvedValue(undefined);
   // human.record runs the callback (so the user's fn is exercised) and
   // resolves with the fake Recording.
   m.fakeHuman.record.mockImplementation(async (_opts: unknown, cb: () => Promise<void>) => {
@@ -79,22 +86,42 @@ describe('record — ephemeral (default)', () => {
     await record({ cursor: false }, vi.fn().mockResolvedValue(undefined));
     expect(m.installMouseHelper).not.toHaveBeenCalled();
   });
+});
 
-  it('exports to the output path (video vs gif by extension)', async () => {
-    await record({ output: 'demo.mp4' }, vi.fn().mockResolvedValue(undefined));
-    expect(m.fakeRecording.toVideo).toHaveBeenCalledWith('demo.mp4', { quality: 'high' });
+describe('record — output', () => {
+  const recordOptions = () => m.fakeHuman.record.mock.calls[0]?.[0];
 
-    vi.clearAllMocks();
-    m.fakeHuman.record.mockImplementation(async (_o: unknown, cb: () => Promise<void>) => {
-      await cb();
-      return m.fakeRecording;
-    });
-    m.createHuman.mockResolvedValue(m.fakeHuman);
-    m.launch.mockResolvedValue(m.fakeBrowser);
-    m.fakeBrowser.newContext.mockResolvedValue(m.fakeContext);
-    m.fakeContext.newPage.mockResolvedValue(m.fakePage);
-    await record({ output: 'demo.gif' }, vi.fn().mockResolvedValue(undefined));
-    expect(m.fakeRecording.toGif).toHaveBeenCalledWith('demo.gif');
+  it.each(['demo.mp4', 'demo.webm', 'demo.gif'])('captures frames for %s', async (output) => {
+    await record({ output }, vi.fn().mockResolvedValue(undefined));
+    expect(recordOptions()).toMatchObject({ video: true, quality: 'high' });
+    expect(m.fakeRecording.save).toHaveBeenCalledWith(output);
+  });
+
+  it.each(['flow.json', 'flow.spec.ts', 'flow.ts'])(
+    'saves %s without capturing frames, or needing ffmpeg',
+    async (output) => {
+      m.resolveFfmpeg.mockRejectedValue(new Error('no ffmpeg'));
+      await record({ output }, vi.fn().mockResolvedValue(undefined));
+      expect(recordOptions()).toMatchObject({ video: false });
+      expect(m.fakeRecording.save).toHaveBeenCalledWith(output);
+    },
+  );
+
+  it('saves nothing when no output was asked for', async () => {
+    await record(vi.fn().mockResolvedValue(undefined));
+    expect(recordOptions()).toMatchObject({ video: false });
+    expect(m.fakeRecording.save).not.toHaveBeenCalled();
+  });
+
+  it('refuses an unsupported extension before opening a browser', async () => {
+    await expect(record({ output: 'demo.avi' }, vi.fn())).rejects.toThrowError(/not supported/);
+    expect(m.launch).not.toHaveBeenCalled();
+  });
+
+  it('finds out that ffmpeg is missing before opening a browser', async () => {
+    m.resolveFfmpeg.mockRejectedValue(new Error('no ffmpeg'));
+    await expect(record({ output: 'demo.mp4' }, vi.fn())).rejects.toThrowError('no ffmpeg');
+    expect(m.launch).not.toHaveBeenCalled();
   });
 });
 

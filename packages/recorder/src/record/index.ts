@@ -1,4 +1,3 @@
-import { extname } from 'node:path';
 import {
   type BrowserContext,
   type BrowserContextOptions,
@@ -12,6 +11,9 @@ import {
   type Page,
   type Recording,
   type RecordingQuality,
+  recordingNeedsFrames,
+  resolveFfmpeg,
+  resolveRecordingFormat,
 } from '@humanjs/playwright';
 
 interface QualityBrowserPreset {
@@ -37,10 +39,15 @@ const QUALITY_BROWSER_PRESETS: Record<RecordingQuality, QualityBrowserPreset> = 
  */
 export interface RecordOptions extends CreateHumanOptions {
   /**
-   * Output path. Extension determines format — `.mp4` / `.webm` for video,
-   * or `.gif` for an animated GIF (palette-optimized, defaults to 15fps).
-   * Omit to skip capture entirely; the returned {@link Recording} still has
-   * the structured action timeline via `.toTimeline()` / `.timeline`.
+   * Output path. The extension picks the format: `.mp4` / `.webm` for video,
+   * `.gif` for an animated GIF (palette-optimized, defaults to 15fps), `.json`
+   * for the action timeline, `.spec.ts` / `.test.ts` for a Playwright test,
+   * `.ts` for a HumanJS script. Anything else is refused before a browser is
+   * opened.
+   *
+   * Frames are captured only for video and GIF. For the other formats, and
+   * when this is omitted, the returned {@link Recording} has the timeline and
+   * the exporters built from it, but no video.
    */
   readonly output?: string;
   /**
@@ -142,12 +149,12 @@ export type RecordCallback = (human: Human, page: Page) => Promise<void>;
  * - `cdpUrl` — attach to a browser you launched yourself (real logins/tabs);
  *   never closed on finish, only released.
  *
- * If `options.output` is set, the output file is written to that path before
- * `record()` resolves — extension dispatches to `toVideo` (`.mp4` / `.webm`)
- * or `toGif` (`.gif`). The returned Recording is still useful for additional
- * exports via `toVideo` / `toGif` / `toTimeline` (all repeatable). If
- * `output` is omitted, frame capture is skipped entirely (no encoding
- * overhead) and only the timeline is captured.
+ * If `options.output` is set, the recording is saved there (with
+ * `Recording.save()`, so the extension picks the format) before `record()`
+ * resolves. The returned Recording is still useful for additional exports via
+ * `toVideo` / `toGif` / `toTimeline` (all repeatable). Frames are captured
+ * only when `output` is a video or a GIF; otherwise there is no screenshot or
+ * encoding overhead and only the timeline is recorded.
  *
  * @example
  * ```ts
@@ -201,7 +208,11 @@ export async function record(
   const resolvedQuality: RecordingQuality = quality ?? 'high';
   const browserPreset = QUALITY_BROWSER_PRESETS[resolvedQuality];
   const resolvedViewport = viewport ?? contextOptions?.viewport ?? browserPreset.viewport;
-  const wantsCapture = output !== undefined;
+
+  // Everything that can already be known to go wrong with the export is
+  // settled here, while it still costs nothing. Later it costs the take.
+  const wantsCapture = output !== undefined && recordingNeedsFrames(resolveRecordingFormat(output));
+  if (wantsCapture) await resolveFfmpeg();
 
   const { page, dispose } = await acquireRecordingContext({
     cdpUrl,
@@ -224,24 +235,14 @@ export async function record(
     // back on the very page `cursor: false` asked to keep clean.
     const human = await createHuman(page, { ...createHumanOptions, cursor: false });
 
-    // Capture runs only when the caller asked for an output file — saves
-    // the screenshot + disk-write overhead for timeline-only recordings.
+    // Capture runs only when the caller asked for a video or GIF — saves
+    // the screenshot + disk-write overhead for everything else.
     const recording = await human.record(
       { name, video: wantsCapture, quality: resolvedQuality, captureInputs },
       () => fn(human, page),
     );
 
-    if (wantsCapture && output) {
-      // Dispatch by extension: .gif goes through the GIF exporter (which
-      // ignores `quality` — GIF doesn't have a CRF concept), everything
-      // else flows into the mp4/webm encoder with the chosen preset.
-      const ext = extname(output).toLowerCase();
-      if (ext === '.gif') {
-        await recording.toGif(output);
-      } else {
-        await recording.toVideo(output, { quality: resolvedQuality });
-      }
-    }
+    if (output !== undefined) await recording.save(output);
 
     return recording;
   } finally {
