@@ -137,6 +137,18 @@ describe('keyboard (integration)', () => {
       }
     });
 
+    it('takes Enter after a date for one more key', async () => {
+      const human = await open('human', {
+        personality: 'careful',
+        html: `<input id="due" type="date" oninput="window.set = performance.now()"
+          onkeydown="window.entered = performance.now()">`,
+      });
+      await human.type('#due', '2026-02-02');
+      await human.press('Enter');
+      const least = careful.typing.baseDelayMs * (1 - careful.typing.delayJitter);
+      expect(await page.evaluate('window.entered - window.set')).toBeGreaterThanOrEqual(least - 1);
+    });
+
     it('rejects a chord without a key', async () => {
       const human = await open();
       await expect(human.press('++' as KeyOrChord)).rejects.toThrow(/Invalid key/);
