@@ -44,6 +44,7 @@ import {
 } from '@humanjs/recorder';
 import type { Browser } from 'playwright';
 import { parseArgs } from './args';
+import { onEarlyExit } from './exit';
 
 /**
  * Raised when the machine, rather than the command, is what needs fixing.
@@ -207,8 +208,12 @@ function download(cli: string): Promise<void> {
     const child = spawn(process.execPath, [cli, 'install', 'chromium'], {
       stdio: ['ignore', 2, 2],
     });
+    // Ctrl-C in a terminal reaches it too, but `kill` or a cancelled CI job
+    // only reaches this process, and it would go on downloading by itself.
+    const settled = onEarlyExit(() => child.kill());
     child.on('error', reject);
     child.on('exit', (code, signal) => {
+      settled();
       if (code === 0) resolve();
       else reject(new Error(`playwright install exited with ${signal ?? `code ${code}`}`));
     });

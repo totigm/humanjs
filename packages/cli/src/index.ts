@@ -24,6 +24,7 @@ import { runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
 import { runReplay } from './commands/replay';
 import { runScript } from './commands/run';
+import { exitOnSignals } from './exit';
 import { suffixFilename, viewportSuffix } from './export';
 import { explainPageError, PageError } from './page-error';
 
@@ -170,6 +171,7 @@ async function runOnce(
 }
 
 async function main(): Promise<void> {
+  exitOnSignals();
   const { command, target, options, viewports } = parseArgs(process.argv.slice(2));
 
   if (command === 'help') {
