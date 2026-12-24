@@ -68,8 +68,8 @@ A runnable example lives in [`examples/personality-grandma.ts`](https://github.c
 ## Writing a plugin
 
 A `HumanPlugin` is a plain object with optional lifecycle hooks the host calls
-around every action. Hooks are observation-only in v1 (they can't transform
-actions) and run in registration order; each may be sync or async.
+around every action. Hooks observe: they can't transform or stop an action, and
+run in registration order; each may be sync or async.
 
 ```ts
 import type { HumanPlugin } from '@humanjs/core';
@@ -85,8 +85,15 @@ const logger: HumanPlugin = {
 const human = await createHuman(page, { plugins: [logger] });
 ```
 
-`install` receives a `PluginContext` (the resolved `personality` and the
-session's seeded `rng`). A runnable example lives in
+A hook that throws never changes the outcome of an action, and does not keep the
+other plugins from being called. It is reported once per plugin and hook, as a
+console warning. An error in `install` does fail the creation of the session.
+
+`install` receives a `PluginContext` (the resolved `personality`, the session's
+seeded `rng`, and its `pointer`). `afterAction` receives an `ActionResult`: the
+`type`, its `durationMs`, any `targetShifts`, and for a scroll, read or click
+the adapter's own result as `value`. Text that was typed or read is never in it.
+A runnable example lives in
 [`examples/plugin-logger.ts`](https://github.com/totigm/humanjs/blob/main/examples/plugin-logger.ts).
 
 ## License

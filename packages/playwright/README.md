@@ -358,7 +358,7 @@ const { words, durationMs, kind } = await human.read('main');
 
 Useful for test assertions or surfacing reading metadata in a UI.
 
-**Privacy**: the read text is never echoed to plugin params. `read` actions surface only `{ target, kind }` plus inert length metadata — the content itself stays out of telemetry by design, same posture as `human.type()`.
+**Privacy**: the read text is never echoed to plugin params. `read` actions surface only `{ target, kind }`, and the `ReadResult` afterwards — the content itself stays out of telemetry by design, same posture as `human.type()`.
 
 ### Scrolling
 
@@ -575,7 +575,7 @@ await rec.toTimeline('session.json');   // works
 - `Recording.toVideo()` / `Recording.toGif()` are repeatable and interleavable. Frames live until `rec.dispose()` (or `await using` goes out of scope, or the process exits — a sweep-on-exit handler covers forgotten disposes).
 - For a one-call API that owns the entire lifecycle (launch → record → close), use [`@humanjs/recorder`](../recorder)'s `record(options, fn)` instead.
 
-Every recording is a regular plugin action — `beforeAction` and `afterAction` observe `{ type: 'record' }` exactly like `'click'` or `'scroll'`.
+Every recording is a regular plugin action — `beforeAction` and `afterAction` observe `{ type: 'record' }` exactly like `'click'` or `'scroll'`. A plugin that throws does not affect it: hooks observe, and an error in one is reported as a console warning, once per plugin and hook. See [Writing a plugin](https://github.com/totigm/humanjs/tree/main/packages/core#writing-a-plugin).
 
 ## Replacing a session on the same page
 

@@ -63,6 +63,8 @@ await createHuman(page, { plugins: [...] });
 
 Without it, every future feature requires core API churn. With it, the community can extend behavior cleanly, and HumanJS evolves without breaking changes.
 
+In v1 plugins observe. A hook learns what an action is about to do and how it went; it cannot change the action, add a primitive, or make one fail, and that holds when the hook itself throws. An agent or a test has to be able to trust that a click which landed is reported as a click that landed, whatever logger is installed. Hooks that transform actions are left until something real needs them: the contract can grow, and it could not take that promise back.
+
 ### Personalities as a first-class, exported type
 
 The `Personality` type is published from `@humanjs/core` with a stable contract from v1. Anyone can ship `@anything/personality-*`. This is a compounding distribution vector: each community personality is a small surface that points back at the core.

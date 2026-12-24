@@ -29,7 +29,14 @@ import {
   type KeyOrChord,
   prepareFocusingClick,
 } from './keyboard';
-import { executeClick, executeDrag, executeHover, executeMove, type MouseTarget } from './mouse';
+import {
+  type ClickResult,
+  executeClick,
+  executeDrag,
+  executeHover,
+  executeMove,
+  type MouseTarget,
+} from './mouse';
 import { type InstallMouseHelperOptions, installMouseHelper } from './mouse-helper';
 import { executeRead, type ReadOptions, type ReadResult, type ReadTarget } from './reading';
 import {
@@ -40,6 +47,7 @@ import {
 } from './recording';
 import { startCapture } from './recording/capture';
 import { executeScroll, type ScrollOptions, type ScrollResult, type ScrollTarget } from './scroll';
+import { createHookRunner } from './session-hooks';
 import { createTouchPointer, isTouchContext } from './touch';
 
 export type {
@@ -109,7 +117,7 @@ export {
 } from 'playwright';
 export type { SelectOptionValues, UploadFiles } from './forms';
 export type { KeyModifier, KeyName, KeyOrChord, PressResult } from './keyboard';
-export type { MouseTarget } from './mouse';
+export type { ClickResult, MouseTarget } from './mouse';
 export type { InstallMouseHelperOptions } from './mouse-helper';
 export { installMouseHelper } from './mouse-helper';
 export type { ReadOptions, ReadResult, ReadTarget } from './reading';
@@ -135,6 +143,15 @@ export {
 } from './recording';
 export type { ScrollOptions, ScrollResult, ScrollTarget } from './scroll';
 export { describeTargetShifts, targetShiftReporter } from './target-shift';
+
+/**
+ * The actions whose outcome plugins get as `ActionResult.value`: what the
+ * action returned, or where its click landed. Lists of what is shared, not of
+ * what is held back: a value here is a position or a count, and nothing that
+ * was typed or read off a page may be added.
+ */
+const SHARES_RESULT: ReadonlySet<string> = new Set(['read', 'scroll']);
+const SHARES_CLICK: ReadonlySet<string> = new Set(['click', 'doubleClick', 'rightClick']);
 
 /** Options for {@link Human.selectText}. */
 export interface SelectTextOptions {
@@ -470,8 +487,9 @@ export interface Human {
    *    everything else falls back to `'prose'`. Explicit `kind` always wins.
    *  - `scrollIntoView: false` — most flows already scrolled to the content.
    *
-   * Plugins observe `'read'` actions with `{ target, words, kind }` in params.
-   * The text content itself is never echoed — passwords, tokens, and other
+   * Plugins observe `'read'` actions with `{ target, kind }` in params, and get
+   * the {@link ReadResult} as `result.value` in `afterAction`. The text content
+   * itself is never echoed — passwords, tokens, and other
    * sensitive strings stay out of telemetry by default.
    *
    * In `speed: 'instant'`, dwell collapses to 0 ms but the action still fires
@@ -505,7 +523,7 @@ export interface Human {
    * Plugins observe `'scroll'` actions with `{ target }` in
    * `beforeAction`'s params (a human-readable description of the target).
    * The full {@link ScrollResult} (`from` / `to` / `distance` /
-   * `durationMs`) is available via `afterAction`'s `result` argument.
+   * `durationMs`) is `result.value` in `afterAction`.
    *
    * In `speed: 'instant'`, the page (or container) is moved with a single
    * `scrollTo` call. No wheel events, no segments — but the action still
@@ -519,9 +537,10 @@ export interface Human {
    * `@humanjs/playwright` and calling it — exposed on the Human instance
    * so users who already have `human` in scope don't need an extra import.
    *
-   * Not a humanized action: this is a raw `setTimeout` wait, not scaled
-   * by personality or speed mode, and no plugin events fire. Use it for
-   * generic pacing between humanized actions.
+   * Not humanized: this is a raw `setTimeout` wait, not scaled by personality
+   * or speed mode. Use it for generic pacing between humanized actions.
+   * Plugins observe it as a `'sleep'` action with `{ ms }`, and a recording
+   * keeps it, so an exported script pauses where this one did.
    */
   sleep(ms: number): Promise<void>;
   /**
@@ -773,6 +792,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   // The finger's implementation of the pointer primitives; absent for a mouse.
   const touch = pointer === 'touch' ? createTouchPointer(page) : undefined;
 
+  const runHooks = createHookRunner(plugins);
   const context: PluginContext = { personality, rng, pointer };
   for (const plugin of plugins) {
     await plugin.install?.(context);
@@ -812,6 +832,8 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   // Points at the list of whichever action is currently running; null between
   // actions.
   let activeTargetShifts: TargetShift[] | null = null;
+  // The last click the mouse primitives reported, for the action that is one.
+  let lastClick: ClickResult | undefined;
 
   // `recordMeta` is recording-only: it reaches the timeline event but is never
   // passed to plugin hooks, so captured input values don't leak through
@@ -821,9 +843,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     actionFn: () => Promise<T>,
     recordMeta?: { readonly inputValue?: string },
   ): Promise<T> {
-    for (const plugin of plugins) {
-      await plugin.beforeAction?.(action);
-    }
+    await runHooks('beforeAction', (plugin) => plugin.beforeAction?.(action));
     // Shifts reported by the mouse primitives while this action runs. Saved
     // and restored around it because actions nest: `record` wraps the
     // actions inside its callback, and each owns its own list.
@@ -832,10 +852,18 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     activeTargetShifts = targetShifts;
     const shifted = () => (targetShifts.length > 0 ? { targetShifts: [...targetShifts] } : {});
     const startedAt = Date.now();
+    let value: T;
+    let result: ActionResult;
     try {
-      const value = await actionFn();
+      value = await actionFn();
       const durationMs = Date.now() - startedAt;
-      const result: ActionResult = { type: action.type, durationMs, ...shifted() };
+      result = {
+        type: action.type,
+        durationMs,
+        ...(SHARES_RESULT.has(action.type) ? { value } : {}),
+        ...(SHARES_CLICK.has(action.type) ? { value: lastClick } : {}),
+        ...shifted(),
+      };
       if (activeRecordingEvents !== null && action.type !== 'record') {
         activeRecordingEvents.push({
           type: action.type,
@@ -846,10 +874,6 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           ...shifted(),
         });
       }
-      for (const plugin of plugins) {
-        await plugin.afterAction?.(action, result);
-      }
-      return value;
     } catch (error) {
       if (activeRecordingEvents !== null && action.type !== 'record') {
         activeRecordingEvents.push({
@@ -862,13 +886,15 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           ...shifted(),
         });
       }
-      for (const plugin of plugins) {
-        await plugin.onError?.(action, error);
-      }
+      await runHooks('onError', (plugin) => plugin.onError?.(action, error));
       throw error;
     } finally {
       activeTargetShifts = outerTargetShifts;
     }
+    // The action is over and written down. Nothing a plugin does from here on
+    // can change that.
+    await runHooks('afterAction', (plugin) => plugin.afterAction?.(action, result));
+    return value;
   }
 
   let lastMousePosition: Point = options.initialMousePosition ?? { x: 0, y: 0 };
@@ -888,6 +914,9 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     },
     onTargetShift: (shift: TargetShift) => {
       activeTargetShifts?.push(shift);
+    },
+    onClick: (click: ClickResult) => {
+      lastClick = click;
     },
     ...(touch ? { touch } : {}),
   });

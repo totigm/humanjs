@@ -13,6 +13,8 @@ export interface MouseContext extends CursorContext {
    * only lets the host report it.
    */
   readonly onTargetShift?: (shift: TargetShift) => void;
+  /** Called with where a click landed. Optional, for the host to report too. */
+  readonly onClick?: (click: ClickResult) => void;
   /**
    * Set when the session's pointer is a finger rather than a cursor. Every
    * primitive below hands over to it first thing, so the rest of this file
@@ -126,7 +128,18 @@ export async function executeClick(
   ctx: MouseContext,
   options: ClickOptions = {},
 ): Promise<ClickResult> {
-  if (ctx.touch) return ctx.touch.click(target, ctx, options);
+  const click = ctx.touch
+    ? await ctx.touch.click(target, ctx, options)
+    : await clickWithMouse(target, ctx, options);
+  ctx.onClick?.(click);
+  return click;
+}
+
+async function clickWithMouse(
+  target: MouseTarget,
+  ctx: MouseContext,
+  options: ClickOptions,
+): Promise<ClickResult> {
   const button = options.button ?? 'left';
   const clickCount = options.clickCount ?? 1;
   // Only surface `clickCount` when it's a double-click — keeps the common
