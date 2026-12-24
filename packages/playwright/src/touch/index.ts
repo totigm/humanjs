@@ -2,6 +2,7 @@ import { bezierPath, humanizePath, type Point } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
 import { computeTravelTime } from '../internal/mouse-walk';
 import { computeDwellTime, sleep, speedModeFactor } from '../internal/timing';
+import { readViewport, type Size } from '../internal/viewport';
 import {
   type ClickOptions,
   type ClickResult,
@@ -21,7 +22,6 @@ import {
   pickAim,
   type Rested,
   readBoxWithAutoScroll,
-  readViewport,
   resolveTargetPointAndBox,
   restOn,
   type TouchPointer,
@@ -343,7 +343,7 @@ async function executeTouchDrag(
   let { point: toPoint } = ends.to;
   const viewport = await readViewport(ctx);
   const assertDropInReach = async () => {
-    if (isPoint(to) || !viewport) return;
+    if (isPoint(to)) return;
     if (isInViewport(toPoint, viewport) && !(await findHidingPanel(toLocator(to, ctx)))) return;
     throw new Error(
       'Cannot drag: the source and the drop target do not fit on the screen together, ' +
@@ -446,7 +446,7 @@ async function slide(
   gestures: TouchGestures,
   path: readonly Point[],
   durationMs: number,
-  viewport: { readonly width: number; readonly height: number } | null,
+  viewport: Size,
 ): Promise<void> {
   // Thin a dense path to about one point per frame; every point is a
   // round-trip to the browser and a `touchmove` in the page.
@@ -455,14 +455,10 @@ async function slide(
   const points = path.filter((_, index) => index % stride === 0);
   const stepMs = durationMs > 0 && points.length > 1 ? durationMs / (points.length - 1) : 0;
   for (const [index, point] of points.entries()) {
-    await gestures.move(
-      viewport
-        ? {
-            x: Math.max(1, Math.min(viewport.width - 1, point.x)),
-            y: Math.max(1, Math.min(viewport.height - 1, point.y)),
-          }
-        : point,
-    );
+    await gestures.move({
+      x: Math.max(1, Math.min(viewport.width - 1, point.x)),
+      y: Math.max(1, Math.min(viewport.height - 1, point.y)),
+    });
     if (stepMs > 0 && index < points.length - 1) await sleep(stepMs);
   }
 }

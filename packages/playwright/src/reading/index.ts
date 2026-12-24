@@ -14,6 +14,7 @@ import type { Locator, Page } from 'playwright';
 import type { Speed } from '../index';
 import { walkMouseAlongPath } from '../internal/mouse-walk';
 import { sleep, speedModeFactor } from '../internal/timing';
+import { readViewport, type Size } from '../internal/viewport';
 
 /** Runtime dependencies for a humanized reading dwell. */
 export interface ReadingContext {
@@ -210,7 +211,7 @@ async function planScan(
   // Per-line rects make sweeps land on actual text edges, not the
   // element's full width — important for `<pre>` / `<code>` blocks
   // where individual lines are far narrower than the container.
-  const lines = await getLineRects(locator, { box, viewport: ctx.page.viewportSize() });
+  const lines = await getLineRects(locator, { box, viewport: await readViewport(ctx) });
   const start = ctx.getMousePosition();
   const whole = planReadingScan(box, ctx.rng, {
     start,
@@ -277,7 +278,7 @@ interface TextLines {
  */
 async function getLineRects(
   locator: Locator,
-  onPage: { box: BoundingBox; viewport: { width: number; height: number } | null },
+  onPage: { box: BoundingBox; viewport: Size },
 ): Promise<TextLines> {
   return locator.evaluate((el, seen) => {
     type Rect = { x: number; y: number; width: number; height: number };
@@ -327,10 +328,8 @@ async function getLineRects(
       // Of a frame, only what is on screen in the page.
       left = Math.max(left, -offset.x);
       top = Math.max(top, -offset.y);
-      if (seen.viewport) {
-        right = Math.min(right, seen.viewport.width - offset.x);
-        bottom = Math.min(bottom, seen.viewport.height - offset.y);
-      }
+      right = Math.min(right, seen.viewport.width - offset.x);
+      bottom = Math.min(bottom, seen.viewport.height - offset.y);
     }
     for (let node: Element | null = el; node; node = node.parentElement) {
       if (node === doc.body || node === doc.documentElement) break;
