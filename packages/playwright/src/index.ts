@@ -23,6 +23,7 @@ import { selectSubstringInElement } from './internal/select-substring';
 import { executeClear, executePaste, executePress, executeType, type KeyOrChord } from './keyboard';
 import { executeClick, executeDrag, executeHover, executeMove, type MouseTarget } from './mouse';
 import { type InstallMouseHelperOptions, installMouseHelper } from './mouse-helper';
+import { executeOutline } from './outline';
 import { executeRead, type ReadOptions, type ReadResult, type ReadTarget } from './reading';
 import {
   getCaptureSettingsForQuality,
@@ -542,6 +543,9 @@ export interface Human {
    * Prefer this over {@link Human.content} when the question is "what can I
    * click / fill"; reach for {@link Human.screenshot} when you need the
    * visual layout. Pass `target` to scope the outline to a region.
+   *
+   * Field values are part of the outline, except passwords, which read
+   * `••••••••` as they do on screen.
    *
    * Not a humanized action: no plugin events fire. Requires Playwright ≥ 1.49
    * (when `ariaSnapshot` landed).
@@ -1163,7 +1167,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           : typeof target === 'string'
             ? page.locator(target)
             : target;
-      return locator.ariaSnapshot();
+      return executeOutline(locator);
     },
     url() {
       return page.url();
