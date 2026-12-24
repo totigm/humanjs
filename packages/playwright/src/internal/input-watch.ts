@@ -1,6 +1,7 @@
 /// <reference lib="dom" />
 
 import type { JSHandle, Locator } from 'playwright';
+import { SECRET_FIELDS } from './secret-fields';
 
 /** What is known about the fields that a piece of text went into. */
 export type InputSeen =
@@ -43,7 +44,7 @@ const ANSWER_WAIT_MS = 1000;
 export async function watchInput(locator: Locator): Promise<EndWatch> {
   let watch: JSHandle<PageWatch>;
   try {
-    watch = await locator.evaluateHandle(startWatch, undefined, { timeout: ANSWER_WAIT_MS });
+    watch = await locator.evaluateHandle(startWatch, SECRET_FIELDS, { timeout: ANSWER_WAIT_MS });
   } catch {
     return async () => 'secret';
   }
@@ -80,21 +81,17 @@ interface PageWatch {
 }
 
 /** Runs in the page, so it can use nothing from outside. */
-function startWatch(element: Element): PageWatch {
-  // The same list as the generator's recorder, in its `sensitive.ts`.
-  const secrets = ['current-password', 'new-password', 'one-time-code', 'cc-number', 'cc-csc'];
+function startWatch(element: Element, secretFields: string): PageWatch {
   const isSecret = (node: unknown): boolean => {
-    if (!(node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement)) {
-      // A component that keeps its fields to itself: nobody can say what they are.
-      return (
-        node instanceof HTMLElement &&
-        node.localName.includes('-') &&
-        !node.shadowRoot &&
-        !node.isContentEditable
-      );
-    }
-    const declared = (node.getAttribute('autocomplete') ?? '').toLowerCase().split(/\s+/);
-    return node.type === 'password' || declared.some((token) => secrets.includes(token));
+    if (!(node instanceof Element)) return false;
+    if (node.matches(secretFields)) return true;
+    // A component that keeps its fields to itself: nobody can say what they are.
+    return (
+      node instanceof HTMLElement &&
+      node.localName.includes('-') &&
+      !node.shadowRoot &&
+      !node.isContentEditable
+    );
   };
 
   const page = element.ownerDocument;
