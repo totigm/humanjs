@@ -184,6 +184,25 @@ describe('exported video (integration)', { timeout: 60_000 }, () => {
     await rec.dispose();
   });
 
+  it('starts on the page it was asked to open, and says where that is', async () => {
+    const page = await browser.newPage();
+    const human = await createHuman(page, { cursor: false });
+    const url = 'data:text/html,<body style="background:rgb(220,0,0)"></body>';
+    const rec = await human.record({ url, quality: 'fast' }, () => human.sleep(400));
+    await page.close();
+
+    const path = join(dir, 'opened.mp4');
+    await rec.toVideo(path);
+    expect(await colorAt(path, 0)).toBe('red');
+    expect(rec.timeline.events[0]).toEqual({
+      type: 'goto',
+      params: { url },
+      tMs: 0,
+      durationMs: 0,
+    });
+    await rec.dispose();
+  });
+
   it('replaces a file only with a finished one', async () => {
     const { rec } = await recordRedThenBlue();
     const folder = join(dir, 'replaced');

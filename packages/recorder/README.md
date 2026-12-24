@@ -85,7 +85,7 @@ await record(
     output: 'demo.mp4',          // .mp4 / .webm / .gif / .json / .spec.ts / .ts — omit to save nothing
     quality: 'high',             // 'fast' | 'standard' | 'high' (default) | 'lossless'
     captureInputs: true,         // capture typed/pasted text for code export (default; passwords masked)
-    url: 'https://example.com',  // optional — navigate before the callback
+    url: 'https://example.com',  // optional — open this first; the video starts once it has loaded
     personality: 'careful',      // any PersonalityConfig
     seed: 'session-42',          // deterministic when set
     viewport: { width: 1920, height: 1080 }, // ephemeral/persistent only — CDP uses the real window

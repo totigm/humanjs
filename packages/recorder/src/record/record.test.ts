@@ -87,6 +87,15 @@ describe('record — ephemeral (default)', () => {
     expect(m.installMouseHelper).not.toHaveBeenCalled();
   });
 
+  it('leaves opening the url to the recording, which writes it down', async () => {
+    await record({ url: 'https://a.test/' }, vi.fn().mockResolvedValue(undefined));
+    expect(m.fakeHuman.record).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://a.test/' }),
+      expect.any(Function),
+    );
+    expect(m.fakePage.goto).not.toHaveBeenCalled();
+  });
+
   it('closes the browser when the page never opened', async () => {
     m.fakeBrowser.newContext.mockRejectedValue(new Error('storageState file is missing'));
     m.fakeBrowser.contexts.mockReturnValue([]);

@@ -682,6 +682,12 @@ export interface HumanRecordOptions {
    */
   readonly name?: string;
   /**
+   * The address to open first. It is the first step of the timeline, so a
+   * replay and the exported code start where this does, and the video starts
+   * with the page already there. A `goto` in the callback shows it loading.
+   */
+  readonly url?: string;
+  /**
    * Whether to capture frames for video output. Defaults to `true`.
    * Set to `false` for timeline-only recordings (no capture loop, no
    * temp files, no encoding overhead — `toTimeline()` still works).
@@ -1143,6 +1149,13 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       const captureEnabled = recordOptions.video !== false;
       const captureQuality = recordOptions.quality ?? 'high';
 
+      const { url } = recordOptions;
+      if (url !== undefined) {
+        await performAction({ type: 'goto', params: { url } }, async () => {
+          await page.goto(url);
+        });
+      }
+
       // Start frame capture before any action runs so the first action's
       // motion is in the recording.
       let captureSession: Awaited<ReturnType<typeof startCapture>> | null = null;
@@ -1154,7 +1167,8 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       // Arm the timeline buffer. `performAction` pushes a TimelineEvent for
       // every child action while this is non-null; the wrapper `record` action
       // is filtered out there.
-      const events: TimelineEvent[] = [];
+      const events: TimelineEvent[] =
+        url === undefined ? [] : [{ type: 'goto', params: { url }, tMs: 0, durationMs: 0 }];
       const windowStartMs = Date.now();
       activeRecordingEvents = events;
       activeRecordingStartMs = windowStartMs;

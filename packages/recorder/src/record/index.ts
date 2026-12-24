@@ -73,7 +73,10 @@ export interface RecordOptions extends CreateHumanOptions {
    * `HumanRecordOptions.captureInputs`.
    */
   readonly captureInputs?: boolean;
-  /** Optional URL to navigate to before the callback runs. */
+  /**
+   * Optional URL to navigate to before the callback runs. The first step of the
+   * timeline and of exported code; the video starts with the page loaded.
+   */
   readonly url?: string;
   /**
    * Viewport dimensions. Overrides the quality preset's viewport. Applies to
@@ -226,8 +229,6 @@ export async function record(
   });
 
   try {
-    if (url) await page.goto(url);
-
     // The overlay is the context's business here: `acquireRecordingContext`
     // installed it above (or did not, for `cursor: false`), which also covers
     // popups and pages opened later. `createHuman` installs one of its own by
@@ -238,7 +239,13 @@ export async function record(
     // Capture runs only when the caller asked for a video or GIF — saves
     // the screenshot + disk-write overhead for everything else.
     const recording = await human.record(
-      { name, video: wantsCapture, quality: resolvedQuality, captureInputs },
+      {
+        name,
+        video: wantsCapture,
+        quality: resolvedQuality,
+        captureInputs,
+        ...(url ? { url } : {}),
+      },
       () => fn(human, page),
     );
 
