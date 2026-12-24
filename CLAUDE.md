@@ -8,7 +8,7 @@ Humanized browser automation for AI agents, QA tests, and demos. Playwright-firs
 ## Project status
 
 Shipped and published on npm: `@humanjs/core`, `@humanjs/playwright`, `@humanjs/recorder`,
-`@humanjs/mcp`, `@humanjs/skill`, `@humanjs/generator`. `@humanjs/cli` is in flight.
+`@humanjs/mcp`, `@humanjs/skill`, `@humanjs/generator`, `@humanjs/cli`.
 See [`ROADMAP.md`](./ROADMAP.md) for what comes next.
 
 No version numbers here on purpose — they rot. `npm view @humanjs/<pkg> version` is the authority,

@@ -29,7 +29,12 @@ await browser.close();`;
 
 const mcpCommand = 'claude mcp add humanjs -- npx -y @humanjs/mcp';
 
-export function GetStarted() {
+interface GetStartedProps {
+  /** Point to the CLI section, which is on the page only once the CLI is on npm. */
+  showCli: boolean;
+}
+
+export function GetStarted({ showCli }: GetStartedProps) {
   return (
     <Section id="install" density="loose">
       <Container width="lg">
@@ -44,10 +49,12 @@ export function GetStarted() {
               HumanJS wraps Playwright. Same selectors, same locator API. The only thing that
               changes is what happens between two points.
             </p>
-            <p className="mt-4 max-w-xl text-pretty text-sm text-muted">
-              Not ready to start a project? <Link href="#cli">Run it on your own app first</Link> —
-              one command, no setup.
-            </p>
+            {showCli && (
+              <p className="mt-4 max-w-xl text-pretty text-sm text-muted">
+                Not ready to start a project? <Link href="#cli">Run it on your own app first</Link>{' '}
+                — one command, no setup.
+              </p>
+            )}
           </div>
         </ScrollReveal>
 

@@ -23,11 +23,12 @@ interface CliCommand {
   name: string;
   command: string;
   /**
-   * What the terminal shows after the command. These are the CLI's real
-   * output formats, not paraphrases — if a message changes in
-   * `packages/cli`, change it here too. The `demo` and `compare` numbers
-   * are from running them against this landing page; `check` and `replay`
-   * show one of each verdict, so both outcomes are on screen.
+   * What the terminal shows after the command, copied from real runs with
+   * only the address changed. If a message changes in `packages/cli`, run it
+   * again and copy it here. `demo` and `compare` ran against this landing
+   * page (without the note `compare` adds when a busy machine drops a frame),
+   * `check` against a page with only a light theme, and `replay` against a
+   * page whose link was removed after the recording.
    */
   transcript: readonly string[];
   /**
@@ -44,13 +45,13 @@ const commands: readonly CliCommand[] = [
     name: 'demo',
     command: `npx ${PACKAGE} demo ${SITE}`,
     transcript: [
-      `toured ${SITE} at 1280×800 in 17.4s`,
+      `toured ${SITE} at 1280×800 in 13.4s`,
       '',
       `$ npx ${PACKAGE} demo ${SITE} --record tour.gif`,
       'Recorded 12 actions to tour.gif',
       '',
       `$ npx ${PACKAGE} demo ${SITE} --personality fast`,
-      `toured ${SITE} at 1280×800 in 12.1s`,
+      `toured ${SITE} at 1280×800 in 8.6s`,
     ],
     about: (
       <>
@@ -69,7 +70,7 @@ const commands: readonly CliCommand[] = [
       'combining…',
       '',
       '  humanjs-compare.mp4',
-      '  Playwright 3.2s · HumanJS 17.1s (5.3× longer, and that is the point)',
+      '  Playwright 3.5s · HumanJS 11.4s (3.3× longer, and that is the point)',
     ],
     about: (
       <>
@@ -88,16 +89,18 @@ const commands: readonly CliCommand[] = [
       '',
       '  baseline       humanjs-check/baseline.png',
       '  dark           humanjs-check/dark.png',
-      '                 renders differently from baseline',
-      '  …',
-      '  forced-colors  humanjs-check/forced-colors.png',
       '                 identical to baseline — the page may have no branch for it',
+      '  forced-colors  humanjs-check/forced-colors.png',
+      '                 renders differently from baseline',
+      '  reduced-motion humanjs-check/reduced-motion.png',
+      '                 a still cannot show this — record under it instead:',
+      '                 humanjs demo <url> --reduced-motion --record motion.mp4',
     ],
     about: (
       <>
-        Renders the page under dark, light, forced-colors, and reduced-motion, screenshots each, and
-        reports which ones it actually responds to. A still cannot prove reduced motion, and the
-        command says so instead of guessing.
+        Renders the page under dark, forced-colors, and reduced-motion, screenshots each, and
+        reports which ones it responds to, against a light baseline. A still cannot prove reduced
+        motion, and the command says so instead of guessing.
       </>
     ),
   },
@@ -110,10 +113,12 @@ const commands: readonly CliCommand[] = [
       '',
       '  ✓  1  goto',
       '  ✓  2  sleep',
-      '  ✗  3  hover',
-      '        locator.boundingBox: Timeout 3000ms exceeded.',
+      '  ✓  3  read',
+      '  ✓  4  sleep',
+      '  ✗  5  hover',
+      '        locator.waitFor: Timeout 3000ms exceeded.',
       '',
-      '  FAIL  step 3 of 6 (hover) · 5.3s',
+      '  FAIL  step 5 of 6 (hover) · 4.7s',
     ],
     about: (
       <>

@@ -9,10 +9,12 @@
     "build": "next build",
     "start": "next start",
     "lint": "biome check .",
+    "test:integration": "vitest run -c vitest.integration.config.ts",
     "typecheck": "tsc --noEmit",
     "clean": "rm -rf .next .turbo"
   },
   "dependencies": {
+    "@humanjs/cli": "workspace:^",
     "@humanjs/core": "workspace:^",
     "@humanjs/playwright": "workspace:^",
     "@vercel/analytics": "^2.0.1",
