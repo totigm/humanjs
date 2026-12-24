@@ -29,6 +29,12 @@ describe('planTypeKeystrokes', () => {
     expect(plan.map((k) => k.key)).toEqual(['a', 'Enter', 'b', 'Enter', 'c']);
   });
 
+  it('plans one keystroke per character a reader sees', () => {
+    const text = 'a🎉👩‍🚀🇦🇷e\u0301z';
+    const plan = planTypeKeystrokes(text, NO_RANDOMNESS, createRng('graphemes'));
+    expect(plan.map((k) => k.key)).toEqual(['a', '🎉', '👩‍🚀', '🇦🇷', 'e\u0301', 'z']);
+  });
+
   it('returns an empty plan for an empty string', () => {
     const plan = planTypeKeystrokes('', careful.typing, createRng('empty'));
     expect(plan).toEqual([]);

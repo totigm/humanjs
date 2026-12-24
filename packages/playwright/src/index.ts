@@ -304,6 +304,10 @@ export interface Human {
    * Per-key `keydown`/`press`/`up` events fire for each character, so
    * handlers like autocomplete dropdowns still receive every keystroke.
    *
+   * A line break is one press of Enter, and a tab is the Tab key: the focus
+   * moves on and the rest of `value` goes to the next field. Both hold at
+   * every speed.
+   *
    * In `speed: 'instant'`, falls back to `locator.pressSequentially` with
    * zero inter-key delay — events still fire, but humanization is skipped.
    */
@@ -419,7 +423,12 @@ export interface Human {
    * - `Alt`, `Option`, `Opt` — literal Alt.
    * - `Shift` — literal Shift.
    *
-   * Case-insensitive. Throws on unknown modifiers. The `KeyOrChord` type
+   * On its own a letter is the character it is: `press('a')` types `a`,
+   * `press('A')` types `A`. In a chord it names a key, and the page sees what a
+   * keyboard sends: a lower-case `event.key` unless `Shift` is held. The plus
+   * key is `'+'`, or `'Mod++'` in a chord.
+   *
+   * Modifiers are case-insensitive. Throws on unknown ones. The `KeyOrChord` type
    * is a template-literal union of every modifier × key combination (up to
    * two literal modifiers + a key), so IDEs autocomplete common bare keys
    * and chords as you type. Less common keys (`BracketLeft`, `NumpadAdd`,

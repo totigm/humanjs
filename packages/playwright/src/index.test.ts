@@ -755,7 +755,7 @@ describe('createHuman', () => {
         const { page, pressedKeys } = makeKeyboardMockPage();
         const human = await createHuman(page);
         await human.press('Mod+S');
-        expect(pressedKeys).toEqual(['Meta+S']);
+        expect(pressedKeys).toEqual(['Meta+s']);
       } finally {
         Object.defineProperty(process, 'platform', {
           value: originalPlatform,
@@ -1714,7 +1714,7 @@ describe('human.clear', () => {
     expect(mouseClick).toHaveBeenCalledTimes(1); // implicit focus click
     expect(locator.focus).toHaveBeenCalled();
     const chords = press.mock.calls.map((c) => c[0]);
-    expect(chords[0]).toMatch(/^(Meta|Control)\+A$/); // platform select-all
+    expect(chords[0]).toMatch(/^(Meta|Control)\+a$/); // platform select-all
     expect(chords[chords.length - 1]).toBe('Delete');
     expect(locator.clear).not.toHaveBeenCalled();
   });

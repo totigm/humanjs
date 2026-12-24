@@ -38,11 +38,8 @@ describe('resolveChord', () => {
   });
 
   describe('plain key (no modifier)', () => {
-    it('returns single-letter keys upper-cased', () => {
-      // Lowercase 's' isn't a valid `KeyOrChord` literal (canonical is 'S'),
-      // but the runtime parser still upper-cases it — so we cast for the
-      // test. Real callers should write 'S'.
-      expect(resolveChord(asChord('s'))).toBe('S');
+    it('keeps a letter in the case it was written in', () => {
+      expect(resolveChord('s')).toBe('s');
       expect(resolveChord('S')).toBe('S');
     });
 
@@ -84,24 +81,24 @@ describe('resolveChord', () => {
   describe('Mod (cross-platform magic token)', () => {
     it('maps to Meta on macOS', () => {
       setPlatform('darwin');
-      expect(resolveChord('Mod+S')).toBe('Meta+S');
+      expect(resolveChord('Mod+S')).toBe('Meta+s');
     });
 
     it('maps to Control on Windows', () => {
       setPlatform('win32');
-      expect(resolveChord('Mod+S')).toBe('Control+S');
+      expect(resolveChord('Mod+S')).toBe('Control+s');
     });
 
     it('maps to Control on Linux', () => {
       setPlatform('linux');
-      expect(resolveChord('Mod+S')).toBe('Control+S');
+      expect(resolveChord('Mod+S')).toBe('Control+s');
     });
 
     it('CmdOrCtrl behaves identically to Mod', () => {
       setPlatform('darwin');
-      expect(resolveChord('CmdOrCtrl+S')).toBe('Meta+S');
+      expect(resolveChord('CmdOrCtrl+S')).toBe('Meta+s');
       setPlatform('linux');
-      expect(resolveChord('CmdOrCtrl+S')).toBe('Control+S');
+      expect(resolveChord('CmdOrCtrl+S')).toBe('Control+s');
     });
   });
 
@@ -110,21 +107,21 @@ describe('resolveChord', () => {
       // Test on Windows to prove these do NOT auto-translate to Control —
       // they're literal Meta keycodes (= Win key on Windows).
       setPlatform('win32');
-      expect(resolveChord('Cmd+S')).toBe('Meta+S');
-      expect(resolveChord('Command+S')).toBe('Meta+S');
-      expect(resolveChord('Meta+S')).toBe('Meta+S');
-      expect(resolveChord('Win+S')).toBe('Meta+S');
-      expect(resolveChord('Super+S')).toBe('Meta+S');
+      expect(resolveChord('Cmd+S')).toBe('Meta+s');
+      expect(resolveChord('Command+S')).toBe('Meta+s');
+      expect(resolveChord('Meta+S')).toBe('Meta+s');
+      expect(resolveChord('Win+S')).toBe('Meta+s');
+      expect(resolveChord('Super+S')).toBe('Meta+s');
     });
   });
 
   describe('literal Control', () => {
     it('Ctrl and Control resolve to Control on every platform', () => {
       setPlatform('darwin');
-      expect(resolveChord('Ctrl+C')).toBe('Control+C');
-      expect(resolveChord('Control+C')).toBe('Control+C');
+      expect(resolveChord('Ctrl+C')).toBe('Control+c');
+      expect(resolveChord('Control+C')).toBe('Control+c');
       setPlatform('win32');
-      expect(resolveChord('Ctrl+C')).toBe('Control+C');
+      expect(resolveChord('Ctrl+C')).toBe('Control+c');
     });
   });
 
@@ -143,14 +140,18 @@ describe('resolveChord', () => {
       // — but the parser handles them. Casting here verifies the runtime
       // forgiveness; production code should write canonical case.
       setPlatform('darwin');
-      expect(resolveChord(asChord('mod+s'))).toBe('Meta+S');
-      expect(resolveChord(asChord('MOD+S'))).toBe('Meta+S');
-      expect(resolveChord(asChord('Mod+s'))).toBe('Meta+S');
+      expect(resolveChord(asChord('mod+s'))).toBe('Meta+s');
+      expect(resolveChord(asChord('MOD+S'))).toBe('Meta+s');
+      expect(resolveChord(asChord('Mod+s'))).toBe('Meta+s');
     });
 
-    it('single-letter keys are case-insensitive (always uppercased)', () => {
+    it('a letter in a chord is upper-case with Shift and lower-case without', () => {
+      setPlatform('linux');
       expect(resolveChord(asChord('Shift+a'))).toBe('Shift+A');
       expect(resolveChord('Shift+A')).toBe('Shift+A');
+      expect(resolveChord('Mod+S')).toBe('Control+s');
+      expect(resolveChord(asChord('Mod+s'))).toBe('Control+s');
+      expect(resolveChord('Mod+Shift+P')).toBe('Control+Shift+P');
     });
   });
 
@@ -170,6 +171,16 @@ describe('resolveChord', () => {
       // so users opt in with `as KeyOrChord`.
       setPlatform('darwin');
       expect(resolveChord(asChord('Mod+Shift+Alt+K'))).toBe('Meta+Shift+Alt+K');
+    });
+  });
+
+  describe('the plus key', () => {
+    it('is a key on its own and at the end of a chord', () => {
+      setPlatform('linux');
+      expect(resolveChord('+')).toBe('+');
+      expect(resolveChord('Mod++')).toBe('Control++');
+      expect(resolveChord('Mod+Shift++')).toBe('Control+Shift++');
+      expect(resolveChord(asChord('Mod + +'))).toBe('Control++');
     });
   });
 
@@ -204,8 +215,8 @@ describe('resolveChord', () => {
       // expects exact 'Mod+S' form), but the runtime parser trims tokens —
       // useful for config files or user input. Casting to exercise that path.
       setPlatform('darwin');
-      expect(resolveChord(asChord('Mod + S'))).toBe('Meta+S');
-      expect(resolveChord(asChord(' Mod+S '))).toBe('Meta+S');
+      expect(resolveChord(asChord('Mod + S'))).toBe('Meta+s');
+      expect(resolveChord(asChord(' Mod+S '))).toBe('Meta+s');
     });
   });
 });

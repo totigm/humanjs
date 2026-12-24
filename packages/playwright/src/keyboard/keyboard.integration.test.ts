@@ -1,0 +1,118 @@
+import { type Browser, chromium, type Page } from 'playwright';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
+import { createHuman, type Human, type KeyOrChord, type Speed } from '../index';
+
+/**
+ * Real-browser tests for what the page receives from the keyboard: the events
+ * a shortcut handler looks at, and the text that ends up in a field.
+ */
+
+const PAGE = `<!doctype html><body>
+  <textarea id="first" style="width:300px;height:120px"></textarea>
+  <input id="second">
+  <script>
+    window.keys = [];
+    window.inserted = [];
+    document.addEventListener('keydown', (e) => {
+      window.keys.push([e.key, e.ctrlKey || e.metaKey, e.shiftKey]);
+      if ((e.ctrlKey || e.metaKey) && 'sP+'.includes(e.key)) e.preventDefault();
+    }, true);
+    document.addEventListener('input', (e) => window.inserted.push(e.data), true);
+  </script>
+</body>`;
+
+describe('keyboard (integration)', () => {
+  let browser: Browser;
+  let page: Page;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true });
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+  afterEach(async () => {
+    await page?.context().close();
+  });
+
+  const open = async (speed: Speed = 'fast'): Promise<Human> => {
+    const context = await browser.newContext();
+    page = await context.newPage();
+    await page.setContent(PAGE);
+    return createHuman(page, { personality: 'fast', seed: 'keyboard', speed });
+  };
+  // The page keeps the shortcuts under test to itself, as an app would, so the
+  // browser does not act on them too.
+  const keys = () => page.evaluate('window.keys') as Promise<Array<[string, boolean, boolean]>>;
+  const pressed = async () => (await keys()).filter(([key]) => !/^(Control|Meta|Shift)$/.test(key));
+
+  describe('press', () => {
+    it('types a letter in the case it was given', async () => {
+      const human = await open();
+      await page.focus('#second');
+      await human.press('a');
+      await human.press('A');
+      await human.press('+');
+      expect(await page.inputValue('#second')).toBe('aA+');
+    });
+
+    it('sends what a keyboard sends for a shortcut', async () => {
+      const human = await open();
+      await page.focus('#second');
+      await human.press('Mod+S');
+      await human.press('Mod+Shift+P');
+      await human.press('Mod++');
+      expect(await pressed()).toEqual([
+        ['s', true, false],
+        ['P', true, true],
+        ['+', true, false],
+      ]);
+    });
+
+    it('still selects all for clear', async () => {
+      const human = await open();
+      await page.fill('#second', 'something');
+      await human.clear('#second');
+      expect(await page.inputValue('#second')).toBe('');
+    });
+
+    it('rejects a chord without a key', async () => {
+      const human = await open();
+      await expect(human.press('++' as KeyOrChord)).rejects.toThrow(/Invalid key/);
+    });
+  });
+
+  describe('type', () => {
+    it('types an emoji as one character', async () => {
+      const human = await open();
+      await human.type('#second', 'ok 🎉👩‍🚀🇦🇷 é');
+      expect(await page.inputValue('#second')).toBe('ok 🎉👩‍🚀🇦🇷 é');
+      expect(await page.evaluate('window.inserted')).toEqual([
+        'o',
+        'k',
+        ' ',
+        '🎉',
+        '👩‍🚀',
+        '🇦🇷',
+        ' ',
+        'é',
+      ]);
+    });
+
+    for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
+      it(`presses Enter once per line break (${speed})`, async () => {
+        const human = await open(speed);
+        await human.type('#first', 'one\r\ntwo\nthree\rfour');
+        expect(await page.inputValue('#first')).toBe('one\ntwo\nthree\nfour');
+      });
+
+      it(`moves to the next field at a tab (${speed})`, async () => {
+        const human = await open(speed);
+        await human.type('#first', 'one\ttwo');
+        expect(await page.inputValue('#first')).toBe('one');
+        expect(await page.inputValue('#second')).toBe('two');
+        expect((await keys()).filter(([key]) => key === 'Tab')).toHaveLength(1);
+      });
+    }
+  });
+});

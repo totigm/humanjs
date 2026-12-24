@@ -31,33 +31,46 @@ export interface TypeResult {
  *
  *  - Named keys (`Enter`, `Backspace`, `Tab`) and ASCII chars: `keyboard.press`
  *    — fires keydown/press/up, so handlers (autocomplete, validation) run.
- *  - Non-ASCII characters: `keyboard.insertText` — fires `input` events but
+ *  - Other characters: `keyboard.insertText` — fires `input` events but
  *    not keyboard events, since `keyboard.press` is keyboard-layout-aware
  *    and can't reliably synthesize characters like `é` or `🎉` on every layout.
  *
  * In `speed: 'instant'`, the whole humanized loop is bypassed in favor of
  * `locator.pressSequentially(value, { delay: 0 })` — events still fire,
  * humanization is skipped.
+ *
+ * What the text means does not depend on the speed. A line break is one press
+ * of Enter, however it is written, and a tab is the Tab key: it moves the
+ * focus, and the rest of the text goes wherever that lands.
  */
 export async function executeType(
   target: Locator | string,
-  value: string,
+  text: string,
   ctx: KeyboardContext,
 ): Promise<TypeResult> {
   const locator = typeof target === 'string' ? ctx.page.locator(target) : target;
 
-  if (value.length === 0) {
+  if (text.length === 0) {
     return { characters: 0, typos: 0, corrections: 0 };
   }
 
+  // Up to the first tab the text belongs to this field; after it, to whatever
+  // the tab moves on to. `pressSequentially` would insert the tab instead, and
+  // press Enter twice for a `\r\n`.
+  const [value = '', ...nextFields] = text.replace(/\r\n?/g, '\n').split('\t');
+
   if (ctx.speed === 'instant') {
     await locator.pressSequentially(value, { delay: 0 });
-    return { characters: value.length, typos: 0, corrections: 0 };
+    for (const next of nextFields) {
+      await ctx.page.keyboard.press('Tab');
+      await ctx.page.keyboard.type(next);
+    }
+    return { characters: text.length, typos: 0, corrections: 0 };
   }
 
   await locator.focus();
 
-  const plan = planTypeKeystrokes(value, ctx.personality.typing, ctx.rng, {
+  const plan = planTypeKeystrokes(text, ctx.personality.typing, ctx.rng, {
     personalitySpeed: ctx.personality.speed,
     speedFactor: speedModeFactor(ctx.speed),
   });
@@ -73,17 +86,17 @@ export async function executeType(
     if (step.isCorrection) corrections++;
   }
 
-  return { characters: value.length, typos, corrections };
+  return { characters: text.length, typos, corrections };
 }
 
 /**
- * Dispatches a single planned key. Multi-char strings are treated as named
- * keys (`Enter`, `Backspace`). Single ASCII chars use the layout-aware
- * `keyboard.press`. Single non-ASCII chars fall back to `insertText` so the
- * adapter works on any keyboard layout, at the cost of skipping per-key events.
+ * Dispatches a single planned key. Printable ASCII — a character, or the name
+ * of a key (`Enter`, `Backspace`) — uses the layout-aware `keyboard.press`.
+ * Anything else falls back to `insertText`, whole, so the adapter works on any
+ * keyboard layout, at the cost of skipping per-key events.
  */
 async function dispatchKey(page: Page, key: string): Promise<void> {
-  if (key.length > 1 || key.charCodeAt(0) < 128) {
+  if (/^[ -~]+$/.test(key)) {
     await page.keyboard.press(key);
   } else {
     await page.keyboard.insertText(key);
@@ -188,22 +201,8 @@ export type KeyModifier =
   | 'Opt'
   | 'Shift';
 
-/**
- * The canonical key names that autocomplete in a `KeyOrChord`. Mirrors
- * Playwright's accepted key vocabulary, plus a few common synonyms.
- * CamelCase names (`ArrowDown`, `PageUp`) are listed in their canonical
- * form — `normalizeKey` preserves case from the input, so what you type is
- * what gets dispatched.
- *
- * Not exhaustive: every other Playwright key (less-common Numpad keys,
- * `BracketLeft`, locale-specific keys, etc.) is outside the typed union
- * and needs a cast at the call site (`'BracketLeft' as KeyOrChord`). The
- * runtime parser handles them — the type just doesn't enumerate them,
- * because adding a `(string & {})` escape hatch would collapse TypeScript's
- * template-literal IntelliSense for the chord autocompletes.
- */
-export type KeyName =
-  // Letters
+/** The letter keys, named the way shortcuts are written. */
+type Letter =
   | 'A'
   | 'B'
   | 'C'
@@ -229,7 +228,24 @@ export type KeyName =
   | 'W'
   | 'X'
   | 'Y'
-  | 'Z'
+  | 'Z';
+
+/**
+ * The canonical key names that autocomplete in a `KeyOrChord`. Mirrors
+ * Playwright's accepted key vocabulary, plus a few common synonyms.
+ * CamelCase names (`ArrowDown`, `PageUp`) are listed in their canonical
+ * form — `normalizeKey` preserves case from the input, so what you type is
+ * what gets dispatched.
+ *
+ * Not exhaustive: every other Playwright key (less-common Numpad keys,
+ * `BracketLeft`, locale-specific keys, etc.) is outside the typed union
+ * and needs a cast at the call site (`'BracketLeft' as KeyOrChord`). The
+ * runtime parser handles them — the type just doesn't enumerate them,
+ * because adding a `(string & {})` escape hatch would collapse TypeScript's
+ * template-literal IntelliSense for the chord autocompletes.
+ */
+export type KeyName =
+  | Letter
   // Digits
   | '0'
   | '1'
@@ -241,6 +257,8 @@ export type KeyName =
   | '7'
   | '8'
   | '9'
+  // Symbols
+  | '+'
   // Function keys
   | 'F1'
   | 'F2'
@@ -282,6 +300,9 @@ export type KeyName =
  * Strings accepted by `human.press(key)`:
  *
  *  - A bare known key: `'Enter'`, `'F4'`, `'ArrowDown'`, `'S'`, …
+ *  - A lower-case letter, on its own: `'s'`. On its own a letter is a
+ *    character, so `'s'` and `'S'` type different things; in a chord it names
+ *    a key, and the canonical spelling is the capital.
  *  - One known modifier + a known key: `'Mod+S'`, `'Shift+ArrowDown'`, …
  *  - Two known modifiers + a known key: `'Mod+Shift+P'`, `'Ctrl+Alt+Tab'`, …
  *
@@ -317,6 +338,7 @@ export type KeyName =
  */
 export type KeyOrChord =
   | KeyName
+  | Lowercase<Letter>
   | `${KeyModifier}+${KeyName}`
   | `${KeyModifier}+${KeyModifier}+${KeyName}`;
 
@@ -348,7 +370,17 @@ export interface PressResult {
  *  - `Alt` / `Option` / `Opt` → literal Alt.
  *  - `Shift` → literal Shift.
  *
- * Modifier names and key names are case-insensitive.
+ * Modifier names are case-insensitive.
+ *
+ * Letters:
+ *
+ *  - On its own, a letter is the character it is: `'a'` types `a`, `'A'` types
+ *    `A`.
+ *  - In a chord it names a key, whatever its case, and the page sees what a
+ *    keyboard would send: `event.key` is `'s'` for `Mod+S`, and `'S'` only
+ *    when `Shift` is part of the chord.
+ *
+ * The plus key is written as it is: `'+'`, `'Mod++'`.
  *
  * @example
  * ```ts
@@ -357,6 +389,7 @@ export interface PressResult {
  * await human.press('Mod+S');              // cross-platform save
  * await human.press('Cmd+Shift+P');        // literal Meta+Shift+P
  * await human.press('Control+C');          // literal Ctrl+C
+ * await human.press('Mod++');              // zoom in
  * ```
  */
 export async function executePress(key: KeyOrChord, ctx: KeyboardContext): Promise<PressResult> {
@@ -376,22 +409,23 @@ export function resolveChord(key: KeyOrChord): string {
   // Narrow to plain string for the parser — `KeyOrChord` is a wide template
   // literal union and TS can't always infer the callbacks' parameter type
   // from `.split()` when the input is the full union shape.
-  const parts = (key as string)
+  const chord = (key as string).trim();
+  // `+` separates keys and is one: alone, or last and right after a separator,
+  // it is the key.
+  const isPlus = /^\+$|[^+\s]\s*\+\s*\+$/.test(chord);
+  const parts = (isPlus ? chord.slice(0, -1) : chord)
     .split('+')
     .map((p) => p.trim())
     .filter((p) => p.length > 0);
-  if (parts.length === 0) {
+  if (isPlus) parts.push('+');
+
+  const keyToken = parts.pop();
+  if (keyToken === undefined) {
     throw new Error(`Invalid key: ${JSON.stringify(key)} — empty or only separators`);
   }
 
-  const keyToken = parts[parts.length - 1];
-  if (keyToken === undefined) {
-    throw new Error(`Invalid key: ${JSON.stringify(key)} — missing key`);
-  }
-  const modifierTokens = parts.slice(0, -1);
-
   const modifiers: string[] = [];
-  for (const token of modifierTokens) {
+  for (const token of parts) {
     const resolved = resolveModifier(token);
     if (resolved === null) {
       throw new Error(
@@ -402,7 +436,7 @@ export function resolveChord(key: KeyOrChord): string {
     modifiers.push(resolved);
   }
 
-  return [...modifiers, normalizeKey(keyToken)].join('+');
+  return [...modifiers, normalizeKey(keyToken, modifiers)].join('+');
 }
 
 /**
@@ -438,8 +472,14 @@ function resolveModifier(token: string): string | null {
 }
 
 /**
- * Normalizes the final key in a chord. Single-letter keys are upper-cased
- * (Playwright expects `'S'`, not `'s'`, for the `S` key in chord form).
+ * Normalizes the final key in a chord.
+ *
+ * A single character on its own is left as it is: Playwright takes `'a'` and
+ * `'A'` as the characters to type. Held with a modifier it is a key, and a
+ * keyboard sends the lower-case letter unless Shift is one of them — a page
+ * that compares `event.key` with `'s'` has to see `'s'`, however the shortcut
+ * was spelled.
+ *
  * Multi-character keys get their first letter upper-cased but **keep the
  * rest of their case** — Playwright's canonical key names are CamelCase
  * (`ArrowDown`, `PageUp`, `KeyA`, `BracketLeft`, `NumpadAdd`), and
@@ -450,8 +490,11 @@ function resolveModifier(token: string): string | null {
  * with this rule: their tail is already lowercase, so preserving it is
  * the same as lowercasing it.
  */
-function normalizeKey(key: string): string {
-  if (key.length === 1) return key.toUpperCase();
+function normalizeKey(key: string, modifiers: readonly string[]): string {
+  if (key.length === 1) {
+    if (modifiers.length === 0) return key;
+    return modifiers.includes('Shift') ? key.toUpperCase() : key.toLowerCase();
+  }
   return key.charAt(0).toUpperCase() + key.slice(1);
 }
 

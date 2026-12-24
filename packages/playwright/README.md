@@ -224,7 +224,14 @@ await human.press('Shift+ArrowDown');   // extend selection down
 | `Alt` / `Option` / `Opt` | `Alt` keycode | Literal. |
 | `Shift` | `Shift` keycode | Literal. |
 
-Case-insensitive at runtime. Modifier typos (`'Mosd+S'`) are caught at compile time — the modifier union is closed.
+Modifiers are case-insensitive at runtime. Letters follow the keyboard:
+
+- On its own, a letter is the character it is: `press('a')` types `a`, `press('A')` types `A`.
+- In a chord it names a key, and the page sees what a keyboard would send: `event.key` is `'s'` for `Mod+S`, and `'S'` only with `Shift` held.
+
+The plus key is written as it is: `press('+')`, `press('Mod++')`.
+
+Modifier typos (`'Mosd+S'`) are caught at compile time — the modifier union is closed.
 
 **Escape hatch for uncommon keys.** Uncommon keys (`'BracketLeft'`, `'NumpadAdd'`, locale-specific keys) and 3+ modifier chords aren't in the typed `KeyOrChord` union. Cast at the call site — the runtime parser handles them:
 
@@ -245,7 +252,9 @@ Why a cast? Including a `(string & {})` escape hatch in the type collapses TypeS
 await human.type('input[name="email"]', 'gonzalo@example.com');
 ```
 
-`type` simulates a real keyboard. Per-key delays scale with the personality's typing speed (with jitter); the `distracted` personality occasionally injects QWERTY typos and recovers them with `Backspace`. Single ASCII characters route through Playwright's `keyboard.press` so per-key handlers (autocomplete, validation) fire; non-ASCII characters fall back to `keyboard.insertText` since `press` is keyboard-layout-aware and can't reliably synthesize `é` or `🎉` on every layout.
+`type` simulates a real keyboard. Per-key delays scale with the personality's typing speed (with jitter); the `distracted` personality occasionally injects QWERTY typos and recovers them with `Backspace`. Single ASCII characters route through Playwright's `keyboard.press` so per-key handlers (autocomplete, validation) fire; non-ASCII characters fall back to `keyboard.insertText` since `press` is keyboard-layout-aware and can't reliably synthesize `é` or `🎉` on every layout. An emoji is one keystroke, however many code units it takes.
+
+A line break in the text (`\n`, `\r\n`) is one press of Enter. A tab is the Tab key: it moves the focus, and the rest of the text goes to the next field. Both hold at every speed, `'instant'` included.
 
 Like every other element-bound primitive, `type` clicks the field first to focus it — a real user moves the cursor to the input and clicks; they don't teleport-focus a field. The implicit click is a sub-step of the `'type'` action, not its own timeline event.
 

@@ -5,8 +5,10 @@ import type { Rng } from '../rng';
  * One planned keystroke. Adapters dispatch `key` after sleeping `delayBeforeMs`.
  *
  * `key` is either a single character (e.g. `'a'`) or a named key
- * (e.g. `'Enter'`, `'Backspace'`, `'Tab'`). The two flags let plugins and
- * UI surface error/recovery events without re-deriving them from the stream.
+ * (e.g. `'Enter'`, `'Backspace'`, `'Tab'`). A character is what a reader sees
+ * as one: an emoji or an accented letter is one keystroke, however many code
+ * units it takes. The two flags let plugins and UI surface error/recovery
+ * events without re-deriving them from the stream.
  */
 export interface Keystroke {
   readonly key: string;
@@ -47,6 +49,8 @@ export interface PlanTypingOptions {
  *  - Optional Backspace recovery (`typoCorrectionProbability`) with a
  *    bimodal perception delay — most typos get noticed fast, some really
  *    do warrant a stare
+ *  - Splitting `value` into characters as a reader sees them, so an emoji is
+ *    never typed in halves
  *  - Line-ending normalization (`\r` and `\r\n` collapse to `\n`)
  *  - Mapping `\n` → `'Enter'` and `\t` → `'Tab'`
  *
@@ -63,8 +67,8 @@ export function planTypeKeystrokes(
   const speedFactor = options.speedFactor ?? 1;
   const scaling = personalitySpeed * speedFactor;
 
-  // Normalize line endings first — keeps the planning loop straightforward.
-  const normalized = value.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  // Line endings first: one line break is one press of Enter.
+  const characters = splitCharacters(value.replace(/\r\n?/g, '\n'));
 
   const delay = (mean: number): number => {
     if (mean <= 0) return 0;
@@ -75,10 +79,7 @@ export function planTypeKeystrokes(
 
   const keystrokes: Keystroke[] = [];
 
-  for (let i = 0; i < normalized.length; i++) {
-    const char = normalized[i];
-    if (char === undefined) continue;
-
+  for (const [i, char] of characters.entries()) {
     // Inter-key rhythm between the previous keystroke and this one.
     // For i === 0 there's no previous keystroke, so no rhythm wait.
     const interKey = i > 0 ? delay(profile.baseDelayMs) : 0;
@@ -140,6 +141,12 @@ export function planTypeKeystrokes(
 }
 
 // ───────── helpers ─────────
+
+/** Splits text into the characters a reader sees (grapheme clusters). */
+function splitCharacters(text: string): string[] {
+  const segmenter = new Intl.Segmenter('en', { granularity: 'grapheme' });
+  return Array.from(segmenter.segment(text), ({ segment }) => segment);
+}
 
 /**
  * Maps a literal character to a Playwright-style key name. Most chars are
