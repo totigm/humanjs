@@ -117,9 +117,6 @@ importers:
       '@humanjs/playwright':
         specifier: workspace:*
         version: link:../playwright
-      '@humanjs/recorder':
-        specifier: workspace:*
-        version: link:../recorder
       ffmpeg-static:
         specifier: ^5.2.0
         version: 5.3.0

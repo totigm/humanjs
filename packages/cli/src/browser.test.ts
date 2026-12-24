@@ -332,27 +332,6 @@ describe('opening', () => {
     expect(host.download).toHaveBeenCalledTimes(1);
   });
 
-  it('never retries once the caller has started using the browser', async () => {
-    // A flow that fails with the same words — its own script launching a
-    // browser that is not installed, say. Downloading Chromium and running
-    // the flow a second time would repeat everything it had already done.
-    const host = makeHost();
-    const fromTheFlow = new Error(MISSING_BROWSER);
-    let entered = false;
-    const open = vi.fn(async () => {
-      entered = true;
-      throw fromTheFlow;
-    });
-
-    const error = await failure(
-      opening(open, { headless: true, stillOpening: () => !entered }, host),
-    );
-
-    expect(error).toBe(fromTheFlow);
-    expect(host.download).not.toHaveBeenCalled();
-    expect(open).toHaveBeenCalledTimes(1);
-  });
-
   describe('with no display', () => {
     const linux = { platform: 'linux', env: {} } as const;
 

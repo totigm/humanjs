@@ -64,7 +64,6 @@
   "dependencies": {
     "@humanjs/core": "workspace:*",
     "@humanjs/playwright": "workspace:*",
-    "@humanjs/recorder": "workspace:*",
     "ffmpeg-static": "^5.2.0",
     "playwright": "^1.65.0",
     "tsx": "^4.23.15"
