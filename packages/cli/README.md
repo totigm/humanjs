@@ -85,7 +85,7 @@ Four screenshots on their own are four screenshots you have to compare by eye. T
 
 The baseline is light with no accessibility preference set — what a fresh browser reports — whatever your own machine is set to. Each condition changes one thing from there.
 
-Animation does not count as a difference. Each screenshot is taken with time held still: CSS animations and transitions finished, timers and `requestAnimationFrame` on a paused clock, the text caret hidden. Whatever still moves (a canvas, a video) is measured by loading the baseline twice, and a condition has to differ by clearly more than that. When a page does move on its own, the report says how much.
+Animation does not count as a difference. Each screenshot is taken with time held still: CSS animations and transitions finished, timers and `requestAnimationFrame` on a paused clock, the text caret hidden. Whatever still changes from one load to the next (a video, a background drawn at random) is found by loading the baseline again, and left out of the comparison. The report says how much of the page that is, and calls a condition identical only when all of the page was compared.
 
 Reduced motion is the honest exception, and the command says so rather than implying a verdict it cannot support. The difference there is in movement, not layout, so proving it needs a recording — see below.
 
