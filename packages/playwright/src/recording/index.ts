@@ -2,6 +2,7 @@ import { spawn } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
+import type { TargetShift } from '@humanjs/core';
 import ffmpegStatic from 'ffmpeg-static';
 import type { CaptureResult } from './capture';
 import { generateHumanJS, generatePlaywrightTest, type PlaywrightTestOptions } from './codegen';
@@ -188,6 +189,12 @@ export interface TimelineEvent {
    * target is a password field (always masked). Flows into exported code.
    */
   readonly inputValue?: string;
+  /**
+   * Present only when the action's target moved while the cursor was on its
+   * way to it — one entry per re-aim. The action still landed on the right
+   * element; a person making the same reach would not have.
+   */
+  readonly targetShifts?: readonly TargetShift[];
 }
 
 /** Structured action timeline of a recording. */

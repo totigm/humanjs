@@ -45,6 +45,72 @@ async function firstVisible(page: Page, selectors: readonly string[]): Promise<s
   return null;
 }
 
+/** How many matches of one selector to look at before moving on to the next. */
+const HOVER_CANDIDATES = 30;
+
+/**
+ * How many on-screen candidates may turn out to be un-hoverable before the
+ * search gives up. Each costs a short wait, and a page where six in a row
+ * are covered is a page behind a modal — there is nothing to point at.
+ */
+const HOVER_MISSES = 6;
+
+/**
+ * First element a person looking at the page *right now* could put their
+ * cursor on: fully on screen, and actually receiving pointer events there.
+ *
+ * "The first link in the document" is not that. On most real sites it is a
+ * skip-to-content anchor parked off-screen, or a logo in a header that
+ * scrolled away three passes ago. Pointing at one of those is not something
+ * a visitor does, and a hover that is checked — as humanized hovers are —
+ * rightly refuses to.
+ *
+ * Whether an element can be hovered is Playwright's call, so it is asked
+ * directly with a trial hover: every actionability check, no mouse movement.
+ * Candidates are filtered to the viewport first, which also keeps the trial
+ * from scrolling the page.
+ *
+ * Returned as a narrowed selector string for the same reason as
+ * {@link firstVisible}: it has to survive the trip through a timeline.
+ */
+async function firstHoverable(page: Page, selectors: readonly string[]): Promise<string | null> {
+  const viewport = page.viewportSize();
+  if (!viewport) return null;
+
+  let misses = 0;
+  for (const selector of selectors) {
+    let count = 0;
+    try {
+      count = Math.min(await page.locator(selector).count(), HOVER_CANDIDATES);
+    } catch {
+      continue; // an invalid or unsupported selector on an exotic page
+    }
+
+    for (let index = 0; index < count; index += 1) {
+      const narrowed = `${selector} >> nth=${index}`;
+      const locator = page.locator(narrowed);
+      try {
+        const box = await locator.boundingBox({ timeout: 300 });
+        if (!box || box.width < 1 || box.height < 1) continue;
+        const onScreen =
+          box.x >= 0 &&
+          box.y >= 0 &&
+          box.x + box.width <= viewport.width &&
+          box.y + box.height <= viewport.height;
+        if (!onScreen) continue;
+
+        await locator.hover({ trial: true, timeout: 300 });
+        return narrowed;
+      } catch {
+        // On screen but covered, detached, or still moving.
+        misses += 1;
+        if (misses >= HOVER_MISSES) return null;
+      }
+    }
+  }
+  return null;
+}
+
 /**
  * Whether the document is tall enough that scrolling means anything.
  *
@@ -68,17 +134,38 @@ async function isScrollable(page: Page): Promise<boolean> {
  * both sides — a comparison where the two lanes do different things proves
  * nothing about the motion.
  *
- * `afterLoad` runs once the page is up, before any humanized action, which
- * is where `compare` paints its lane label.
+ * For the same reason the tour reports which element it ended up hovering,
+ * and can be told which one to hover: the second lane is handed the first
+ * lane's pick instead of choosing again from wherever its own scrolling
+ * happened to leave the page.
  */
+export interface TourOptions {
+  /**
+   * Runs once the page is up, before any humanized action — where `compare`
+   * paints its lane label.
+   */
+  readonly afterLoad?: (page: Page) => Promise<void>;
+  /**
+   * The element to hover at the end. Omit to let the tour pick one; pass
+   * `null` to skip the hover (a previous run found nothing to point at).
+   */
+  readonly hoverTarget?: string | null;
+}
+
+/** What a tour did that a second, matching tour needs to know. */
+export interface TourResult {
+  /** The narrowed selector that was hovered, or `null` if nothing was. */
+  readonly hoverTarget: string | null;
+}
+
 export async function tour(
   human: Human,
   page: Page,
   url: string,
-  afterLoad?: (page: Page) => Promise<void>,
-): Promise<void> {
+  options: TourOptions = {},
+): Promise<TourResult> {
   await human.goto(url);
-  if (afterLoad) await afterLoad(page);
+  if (options.afterLoad) await options.afterLoad(page);
   await human.sleep(600);
 
   const heading = await firstVisible(page, ['h1', 'h2', 'main p', 'article p', 'p']);
@@ -96,13 +183,17 @@ export async function tour(
     }
   }
 
-  const clickable = await firstVisible(page, ['a[href]', 'button', '[role="button"]']);
-  if (clickable) {
+  const hoverTarget =
+    options.hoverTarget === undefined
+      ? await firstHoverable(page, ['a[href]', 'button', '[role="button"]'])
+      : options.hoverTarget;
+  if (hoverTarget) {
     // Hover, never click: this runs on someone else's site and must not
     // navigate away, submit anything, or trigger a side effect.
-    await human.hover(clickable);
+    await human.hover(hoverTarget);
     await human.sleep(700);
   }
+  return { hoverTarget };
 }
 
 export async function runDemo(url: string, options: CliOptions): Promise<void> {
