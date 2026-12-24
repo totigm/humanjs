@@ -341,11 +341,18 @@ describe('scroll (integration)', () => {
         await human.scroll({ to: 300 });
         await expect(human.scroll({ by: Number.NaN })).rejects.toThrow(/`by`.*not NaN/);
         await expect(human.scroll({ to: Number.NaN })).rejects.toThrow(/`to`.*not NaN/);
-        await expect(human.scroll({ to: Number.POSITIVE_INFINITY })).rejects.toThrow(/'end'/);
         await expect(
           human.scroll({ by: undefined as unknown as number }, { within: '#list' }),
         ).rejects.toThrow(/`by`.*not undefined/);
         expect(await pageY()).toBe(300);
+      });
+
+      it(`goes as far as there is for an infinite one (${speed})`, async () => {
+        const human = await open(PAGE, { speed });
+        const down = await human.scroll({ to: Number.POSITIVE_INFINITY });
+        expect(down.to).toBe(PAGE_MAX);
+        const up = await human.scroll({ by: Number.NEGATIVE_INFINITY });
+        expect(up.to).toBe(0);
       });
     }
   });

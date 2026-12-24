@@ -430,7 +430,7 @@ const { from, to, distance, durationMs } = await human.scroll('end');
 
 A page that does not scroll for whoever is using it, as behind an open dialog that sets `overflow: hidden`, does not scroll here either, at any speed, and `to` is where it was. The humanized speeds still turn the wheel, for pages that listen to it.
 
-Positions are the browser's own. They are negative where the content starts at the far edge: a chat thread laid out with `column-reverse`, a row that runs from right to left. `'top'` and `'end'` still mean the top and the bottom there, or the left and the right. `{ by }` and `{ to }` take finite numbers and throw on anything else.
+Positions are the browser's own. They are negative where the content starts at the far edge: a chat thread laid out with `column-reverse`, a row that runs from right to left. `'top'` and `'end'` still mean the top and the bottom there, or the left and the right. `{ by }` and `{ to }` take a number, `Infinity` included, and throw on anything else.
 
 A target or container that is missing, or that matches several elements, fails with Playwright's own error. An element that is on the page but not rendered (`display: none`) has nowhere to scroll to, and the scroll stays put.
 
