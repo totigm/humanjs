@@ -63,6 +63,7 @@ describe('the spot an action lands on (integration)', () => {
       rng: createRng('spot'),
       sideRng: createRng('spot/side'),
       reaimRng: createRng('spot/reaim'),
+      overshootRng: createRng('spot/overshoot'),
       getMousePosition: () => known,
       setMousePosition: (point) => {
         known = point;

@@ -45,7 +45,7 @@ Verified available on npm at project start: `@humanjs/core`, `@humanjs/playwrigh
 
 - **Monorepo** (pnpm workspaces, optionally Turborepo). Each package independently versioned.
 - **Playwright-first.** Puppeteer adapter is roadmap, not v1.
-- **Plugin system from day one.** Even if v1 ships no plugins, the architecture supports extending personalities, primitives, and behaviors via plugins. Non-negotiable architectural decision.
+- **Plugin system from day one.** The contract exists even if v1 ships no plugins, and in v1 plugins observe: they see every action and cannot change one or add a primitive (see `docs/DESIGN.md`). Non-negotiable architectural decision.
 - **TypeScript strict.** ESM-first with CJS dual-publish where needed.
 - **MIT licensed.**
 

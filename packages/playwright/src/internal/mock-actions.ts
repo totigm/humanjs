@@ -55,6 +55,18 @@ interface MockLocatorLike {
   evaluate?: Mock;
 }
 
+/**
+ * What a mock element says about the spot an action is aimed at: it fills its
+ * box, has no border, nothing covers it, and it is not inside a panel.
+ */
+export const PLAIN_SPOT = {
+  moved: null,
+  border: { left: 0, top: 0 },
+  isOnElement: true,
+  isCovered: false,
+  isEmbedded: false,
+};
+
 const wired = new WeakSet<object>();
 
 /** The box the locator most recently reported, without asking it again. */
@@ -75,18 +87,8 @@ export function actionable<T extends MockLocatorLike>(locator: T, mouse: MockMou
   wired.add(locator);
 
   locator.waitFor ??= vi.fn().mockResolvedValue(undefined);
-  // Asked about the spot an action is aimed at: a mock element fills its box,
-  // has no border, nothing covers it, and it is not inside a panel.
   locator.evaluate ??= vi.fn(async (question: unknown) =>
-    question === findHidingPanelInPage
-      ? null
-      : {
-          moved: null,
-          border: { left: 0, top: 0 },
-          isOnElement: true,
-          isCovered: false,
-          isEmbedded: false,
-        },
+    question === findHidingPanelInPage ? null : PLAIN_SPOT,
   );
 
   locator.click ??= vi.fn();
