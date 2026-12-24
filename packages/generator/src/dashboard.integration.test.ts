@@ -56,6 +56,15 @@ describe('dashboard', () => {
     expect(await details()).toEqual([]);
   });
 
+  it('opens from the single-use link, and from the printed one after that', async () => {
+    click('#a');
+    await page.goto(server.singleUseUrl);
+    await expect.poll(details).toEqual(['#a']);
+    // The address it ends up at is the full link, so reloading works.
+    await page.reload();
+    await expect.poll(details).toEqual(['#a']);
+  });
+
   it('sends one reorder per drag, when the row is let go', async () => {
     for (const target of ['#a', '#b', '#c']) click(target);
     await page.goto(server.url);

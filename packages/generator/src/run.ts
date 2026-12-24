@@ -21,6 +21,8 @@ export interface OpenOptions {
 export interface OpenSession {
   /** The dashboard link, token included. */
   readonly url: string;
+  /** The one to hand to another program. It leads to the dashboard once. */
+  readonly singleUseUrl: string;
   /** The page being recorded. */
   readonly page: Page;
   close(): Promise<void>;
@@ -195,6 +197,7 @@ export async function openSession(
 
   return {
     url: server.url,
+    singleUseUrl: server.singleUseUrl,
     page,
     async close() {
       recordingClosed = true; // closing the session is not the person closing the window
@@ -231,7 +234,7 @@ export async function start(targetUrl: string): Promise<void> {
     process.on(signal, () => void shutdown());
   }
 
-  openInBrowser(session.url);
+  openInBrowser(session.singleUseUrl);
 
   try {
     await session.page.goto(targetUrl);

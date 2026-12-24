@@ -40,6 +40,12 @@ export interface DashboardServer {
    * for a page or an asset.
    */
   readonly url: string;
+  /**
+   * A link that leads to `url` once. The program that opens a browser is given
+   * this one: what it is started with can be read by everyone on the machine,
+   * for as long as it runs.
+   */
+  readonly singleUseUrl: string;
   /** Underlying WebSocket server — attach `connection` handlers for the live channel. */
   readonly wss: WebSocketServer;
   /** Send a message to every connected dashboard client. */
@@ -69,12 +75,18 @@ export async function createDashboardServer(
 ): Promise<DashboardServer> {
   const dashboardDir = options.dashboardDir ?? DASHBOARD_DIR;
   const token = randomBytes(32).toString('base64url');
+  let singleUsePath: string | null = `/open/${randomBytes(32).toString('base64url')}`;
   // Known once the port is, which is before the first request can arrive.
   let host = '';
 
   const http = createServer((req, res) => {
     if (!isOwnAddress(req, host)) {
       res.writeHead(403).end('Unexpected host or origin');
+      return;
+    }
+    if (singleUsePath !== null && req.url === singleUsePath) {
+      singleUsePath = null;
+      res.writeHead(303, { location: `/#${token}`, 'cache-control': 'no-store' }).end();
       return;
     }
     void serve(dashboardDir, req.url ?? '/', res);
@@ -115,6 +127,7 @@ export async function createDashboardServer(
 
   return {
     url: `http://${host}/#${token}`,
+    singleUseUrl: `http://${host}${singleUsePath}`,
     wss,
     broadcast(message) {
       const data = JSON.stringify(message);
