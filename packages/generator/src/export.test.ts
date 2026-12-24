@@ -54,21 +54,19 @@ describe('generateCode', () => {
     expect(out).toContain("personality: 'distracted',");
   });
 
-  it('substitutes process.env for a secret-flagged field (unquoted)', () => {
+  it('reads a secret-flagged field from the environment', () => {
     const out = generateCode([ev('type', { target: '#token', secret: 'API_TOKEN' }, 'shhh')], {
       format: 'spec',
     });
-    expect(out).toContain('process.env.API_TOKEN');
+    expect(out).toContain("await human.type('#token', fromEnv('API_TOKEN'));");
     expect(out).not.toContain('shhh');
-    expect(out).not.toContain('__HUMANJS_ENV__');
-    expect(out).not.toContain("'process.env.API_TOKEN'");
   });
 
-  it('substitutes env even when the password value was masked', () => {
+  it('does so even when the password value was masked', () => {
     const out = generateCode([ev('type', { target: '#pw', secret: 'APP_PASSWORD' })], {
       format: 'spec',
     });
-    expect(out).toContain('process.env.APP_PASSWORD');
+    expect(out).toContain("fromEnv('APP_PASSWORD')");
   });
 
   it('renders user assertions through the shared codegen', () => {
