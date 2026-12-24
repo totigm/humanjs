@@ -138,13 +138,18 @@ describe('keyboard (integration)', () => {
 
     for (const [type, first, second] of VALUES) {
       for (const speed of ['fast', 'instant'] as const satisfies readonly Speed[]) {
-        it(`sets a ${type}, and fails when it cannot (${speed})`, async () => {
+        it(`sets a ${type}, and refuses what it cannot take (${speed})`, async () => {
           const human = await open(speed, { html: `<input id="field" type="${type}">` });
           await human.type('#field', first);
           expect(await page.inputValue('#field')).toBe(first);
           await human.paste('#field', second);
           expect(await page.inputValue('#field')).toBe(second);
-          await expect(human.type('#field', 'whenever')).rejects.toThrow(/Malformed value/);
+          for (const act of ['type', 'paste'] as const) {
+            await expect(human[act]('#field', 'whenever')).rejects.toThrow(
+              `Malformed value for a ${type} input`,
+            );
+          }
+          expect(await page.inputValue('#field')).toBe(second);
         });
       }
     }

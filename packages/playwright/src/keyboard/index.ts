@@ -50,7 +50,7 @@ export interface TypeResult {
  * already holds stays in front of it; see {@link prepareFocusingClick}.
  *
  * Fields that take a value and not text, like a date, are filled instead; see
- * {@link takesWholeValue}.
+ * {@link fillWholeValue}.
  */
 export async function executeType(
   target: Locator | string,
@@ -63,8 +63,9 @@ export async function executeType(
     return { characters: 0, typos: 0, corrections: 0 };
   }
 
-  if (await takesWholeValue(locator)) {
-    await fillWholeValue(locator, text, ctx);
+  const pickedType = await wholeValueType(locator);
+  if (pickedType) {
+    await fillWholeValue(locator, pickedType, text, ctx);
     return { characters: text.length, typos: 0, corrections: 0 };
   }
 
@@ -120,39 +121,63 @@ async function dispatchKey(page: Page, key: string): Promise<void> {
   }
 }
 
-/** The `<input>` types whose value is picked, not written. */
-const PICKED_TYPES: ReadonlySet<string> = new Set([
-  'date',
-  'time',
-  'month',
-  'week',
-  'datetime-local',
-  'color',
+/** The `<input>` types whose value is picked, not written, and how HTML writes one. */
+const PICKED_TYPES: ReadonlyMap<string, string> = new Map([
+  ['date', '2026-02-02'],
+  ['time', '13:45'],
+  ['month', '2026-02'],
+  ['week', '2026-W06'],
+  ['datetime-local', '2026-02-02T13:45'],
+  ['color', '#ff8800'],
 ]);
 
 /**
- * Whether a field takes its value whole. The browser draws a date as separate
+ * The type of a field that takes its value whole, or `null`. The browser draws a date as separate
  * day, month and year parts, in the order of its own locale, and hands typed
  * keys to one part at a time: `2026-02-02` comes out as another date. A color
  * has nowhere to type at all.
  */
-async function takesWholeValue(locator: Locator): Promise<boolean> {
+async function wholeValueType(locator: Locator): Promise<string | null> {
   const type = await locator.evaluate((el) =>
     el.localName === 'input' ? (el as HTMLInputElement).type : '',
   );
-  return PICKED_TYPES.has(type);
+  return PICKED_TYPES.has(type) ? type : null;
 }
 
 /**
- * Gives a field its value in one go, replacing the one it has. The value is
- * written the way HTML writes it (`2026-02-02`, `13:45`, `#ff8800`); Playwright
- * throws on one the field cannot take.
+ * Gives a field its value in one go, replacing the one it has.
+ *
+ * A browser given a value the field cannot take drops it, and leaves the field
+ * empty. Playwright used to throw on that and since 1.66 does not. So it is
+ * tried out first, on a field of the same type that is not on the page. The
+ * error does not repeat the value: errors reach plugins and recordings, and
+ * typed text does not.
  */
 async function fillWholeValue(
   locator: Locator,
+  type: string,
   value: string,
   ctx: KeyboardContext,
 ): Promise<void> {
+  const isTaken = await locator.evaluate(
+    (el, trial) => {
+      const field = el.ownerDocument.createElement('input');
+      field.type = trial.type;
+      field.value = trial.value;
+      // A color is never empty; one it cannot read becomes black.
+      return trial.type === 'color'
+        ? field.value !== '#000000' || trial.value === '#000000'
+        : field.value !== '';
+    },
+    { type, value },
+  );
+  if (!isTaken) {
+    throw new Error(
+      `Malformed value for a ${type} input. Write it the way HTML does, like ` +
+        `${PICKED_TYPES.get(type)}. The field was left as it was.`,
+    );
+  }
+
   await locator.focus();
   await ctx.beforeInput?.(locator);
   await locator.fill(value);
@@ -199,8 +224,9 @@ export async function executePaste(
 ): Promise<PasteResult> {
   if (value.length === 0) return { characters: 0 };
   const locator = typeof target === 'string' ? ctx.page.locator(target) : target;
-  if (await takesWholeValue(locator)) {
-    await fillWholeValue(locator, value, ctx);
+  const pickedType = await wholeValueType(locator);
+  if (pickedType) {
+    await fillWholeValue(locator, pickedType, value, ctx);
     return { characters: value.length };
   }
   if (ctx.speed === 'instant') await locator.evaluate(caretToEnd, false);
