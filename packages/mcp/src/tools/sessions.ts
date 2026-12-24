@@ -47,7 +47,9 @@ export function registerSessionTools(server: McpServer, { sessions }: ToolContex
           .int()
           .positive()
           .optional()
-          .describe('Viewport width in CSS px. Defaults to HUMANJS_VIEWPORT. Requires height.'),
+          .describe(
+            "Viewport width in CSS px. Defaults to HUMANJS_VIEWPORT. Requires height. Does not apply in the user's own browser, where a window keeps its size.",
+          ),
         height: z
           .number()
           .int()

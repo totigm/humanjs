@@ -9,6 +9,7 @@ import { blend } from '@humanjs/core';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
+import { KEEPS_ITS_SIZE } from '../my-browser';
 import { CONFIGURES, sessionTools } from './define';
 
 const preset = z.enum(['careful', 'fast', 'distracted', 'precise']);
@@ -98,14 +99,15 @@ export function registerConfigTools(server: McpServer, { sessions }: ToolContext
     {
       title: 'Resize the viewport',
       description:
-        "Resizes a session's browser viewport at runtime. Use for a bigger/crisper recording or to test responsive layouts. The default size for new sessions is set by HUMANJS_VIEWPORT (default 1440×900).",
+        "Resizes a session's browser viewport at runtime. Use for a bigger/crisper recording or to test responsive layouts. The default size for new sessions is set by HUMANJS_VIEWPORT (default 1440×900). Does nothing in the user's own browser, where a window keeps its size.",
       annotations: CONFIGURES,
       inputSchema: {
         width: z.number().int().positive().describe('Viewport width in CSS px.'),
         height: z.number().int().positive().describe('Viewport height in CSS px.'),
       },
     },
-    async ({ human }, { width, height }) => {
+    async ({ human, opened }, { width, height }) => {
+      if (opened.window) return KEEPS_ITS_SIZE;
       await human.setViewportSize({ width, height });
       return `viewport set to ${width}×${height}`;
     },

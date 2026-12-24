@@ -169,14 +169,14 @@ describe('credentials', () => {
     expect(text).toContain('/join?token=s3cret');
   });
 
-  it('are left out of the address of the browser we attach to', async () => {
+  it('are left out of the address of a browser started by hand', async () => {
     const cdpUrl = 'http://ada:pw@127.0.0.1:9/devtools?token=s3cret';
     server = await connect({ browser: { mode: 'cdp', cdpUrl } });
     const { text: info } = await server.call('human_browser_info');
     expect(info).toContain('(http://127.0.0.1:9)');
     const { text, isError } = await server.call('human_page_text');
     expect(isError).toBe(true);
-    expect(text).toContain('Could not attach to a browser at http://127.0.0.1:9 ');
+    expect(text).toContain('HumanJS could not connect to a browser at 127.0.0.1:9.');
     for (const answer of [info, text]) expect(answer).not.toMatch(/s3cret|ada|devtools/);
   });
 });

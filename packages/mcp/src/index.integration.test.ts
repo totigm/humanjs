@@ -1,12 +1,14 @@
 import { type ChildProcessWithoutNullStreams, execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { readdir, readFile, rm } from 'node:fs/promises';
+import { readdir, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { Timeline } from '@humanjs/playwright';
+import { openPersonsBrowser, type PersonsBrowser, type PersonsTab } from '@humanjs/testing';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { chromium } from 'playwright';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import pkg from '../package.json' with { type: 'json' };
 import { type CallTool, serve, type TestSite, temporaryFolder, toolCaller } from './testing';
 
@@ -22,12 +24,17 @@ let outputDir: string;
 let client: Client;
 let transport: StdioClientTransport;
 let call: CallTool;
+let stderr: string;
 
 beforeEach(async () => {
   if (!existsSync(BIN))
     throw new Error('Build the package first: pnpm --filter @humanjs/mcp build');
   site = await serve({ '/': '<title>Home</title><button id="b">Go</button>' });
   outputDir = await temporaryFolder();
+});
+
+/** Starts the server with `env` on top of what every test here wants. */
+async function start(env: Readonly<Record<string, string>> = {}): Promise<void> {
   transport = new StdioClientTransport({
     command: process.execPath,
     args: [BIN],
@@ -36,12 +43,18 @@ beforeEach(async () => {
       HUMANJS_HEADLESS: 'true',
       HUMANJS_SPEED: 'instant',
       HUMANJS_OUTPUT_DIR: outputDir,
+      ...env,
     },
+    stderr: 'pipe',
+  });
+  stderr = '';
+  transport.stderr?.on('data', (chunk: Buffer) => {
+    stderr += chunk.toString();
   });
   client = new Client({ name: 'integration-tests', version: '0.0.0' });
   await client.connect(transport);
   call = toolCaller(client);
-});
+}
 afterEach(async () => {
   for (const pid of server.pids) if (isRunning(pid)) process.kill(pid, 'SIGKILL');
   server.pids = [];
@@ -84,6 +97,8 @@ async function expectAllGone(pids: readonly number[]): Promise<void> {
 }
 
 describe('the built server', () => {
+  beforeEach(() => start());
+
   it('introduces itself with its real version and lists its tools', async () => {
     expect(client.getServerVersion()).toMatchObject({ name: 'humanjs-mcp', version: pkg.version });
     const { tools } = await client.listTools();
@@ -157,6 +172,109 @@ describe('the built server', () => {
       await stopping;
     },
   );
+});
+
+describe('the built server, in the browser that the person has open', () => {
+  let person: PersonsBrowser;
+  let theirs: PersonsTab;
+  let before: { readonly id: string; readonly url: string }[];
+
+  beforeAll(async () => {
+    person = await openPersonsBrowser(chromium.executablePath());
+    theirs = await person.openTab('data:text/html,<title>Theirs</title>');
+  });
+  afterAll(() => person?.quit());
+
+  const tabs = async () => (await person.tabs()).sort((a, b) => a.id.localeCompare(b.id));
+
+  // With this home folder it finds the test browser by itself, and no other.
+  beforeEach(async () => {
+    before = await tabs();
+    await start({ ...person.env, HUMANJS_MY_BROWSER: 'true' });
+  });
+  afterEach(async () => {
+    expect(await tabs()).toEqual(before);
+    expect(await theirs.evaluate('document.querySelectorAll("[data-humanjs-cursor]").length')).toBe(
+      0,
+    );
+  });
+
+  it.each([
+    ['the client closes its stdin', () => pipesOf(transport).stdin.end()],
+    ['it gets SIGTERM', () => process.kill(transport.pid as number, 'SIGTERM')],
+    ['the client crashes', () => pipesOf(transport).stdout.destroy()],
+  ])('works in a window of its own, and closes only that when %s', async (_, leave) => {
+    expect((await call('human_goto', { url: site.url })).isError).toBe(false);
+    expect((await call('human_click', { selector: '#b' })).text).toBe('clicked #b');
+    const { text } = await call('human_browser_info');
+    expect(text).toContain('Mode: a window in your own browser (Chromium), with your logins.');
+    expect(await tabs()).toHaveLength(before.length + 1);
+
+    const family = server.snapshot();
+    expect(family).toHaveLength(1); // No browser of its own.
+    leave();
+    // It hears that the client crashed when it has something to say.
+    client.callTool({ name: 'human_page_info', arguments: {} }).catch(() => undefined);
+    await expectAllGone(family);
+    expect(await tabs()).toEqual(before);
+  });
+
+  describe('when it does not accept connections yet', () => {
+    // The browser writes this file when the checkbox is ticked. There is no
+    // way to tick it from a test, so the file is hidden instead.
+    const profile =
+      process.platform === 'darwin' ? 'Library/Application Support/Chromium' : '.config/chromium';
+    const port = () => join(person.home, profile, 'DevToolsActivePort');
+    const untick = () => rename(port(), `${port()}-hidden`);
+    const tick = () => rename(`${port()}-hidden`, port());
+
+    beforeEach(untick);
+    afterEach(() => tick().catch(() => undefined));
+
+    it('says what to do within 20 seconds, and the next call goes on from there', async () => {
+      const start = performance.now();
+      const answers = await Promise.all([
+        call('human_goto', { url: site.url }),
+        call('human_click', { selector: '#b' }),
+        call('human_page_text'),
+      ]);
+      const seconds = (performance.now() - start) / 1000;
+      expect(seconds).toBeGreaterThan(19);
+      expect(seconds).toBeLessThan(30);
+      for (const { text, isError } of answers) {
+        expect(isError).toBe(true);
+        expect(text).toContain('Chromium is open, but it is not accepting connections yet.');
+        expect(text).toContain('chrome://inspect/#remote-debugging');
+        expect(text).toContain('the next call goes on waiting');
+      }
+      const { text } = await call('human_browser_info');
+      expect(text).toContain('Connected: not yet.\nChromium is open, but');
+
+      const next = call('human_goto', { url: site.url });
+      await tick();
+      expect(await next).toMatchObject({ isError: false, text: `navigated to ${site.url}` });
+      // The person reads neither the log of the server nor its stdout.
+      expect(stderr).toBe('');
+      const family = server.snapshot();
+      pipesOf(transport).stdin.end();
+      await expectAllGone(family);
+    });
+
+    it('opens nothing later if the client leaves meanwhile', async () => {
+      const waiting = call('human_goto', { url: site.url }).catch(() => undefined);
+      await vi.waitFor(async () =>
+        expect((await call('human_browser_info')).text).toContain('Connected: not yet.'),
+      );
+      const family = server.snapshot();
+      pipesOf(transport).stdin.end();
+      await expectAllGone(family);
+      await tick();
+      await client.close();
+      await waiting;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      expect(await tabs()).toEqual(before);
+    });
+  });
 });
 
 /**

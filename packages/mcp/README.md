@@ -73,12 +73,13 @@ The `config` payload is base64 of `{"command":"npx","args":["-y","@humanjs/mcp"]
 | `HUMANJS_OUTPUT_DIR` | path | server's CWD | Where screenshots and recordings are written. |
 | `HUMANJS_UPLOAD_DIR` | path | — | Folder `human_upload` reads files from. Uploads are off until you set it: point it at a folder that holds only files meant for uploading. |
 | `HUMANJS_ALLOW_FILE_URLS` | `true` \| `false` | `false` | Let `human_goto` open `file:` URLs, e.g. local HTML fixtures. The agent can read whatever it opens, so this lets it read the disk. |
-| `HUMANJS_VIEWPORT` | `WIDTHxHEIGHT` | `1440x900` | Default viewport for new sessions. Bump to `1920x1080` for crisper recordings. |
+| `HUMANJS_VIEWPORT` | `WIDTHxHEIGHT` | `1440x900` | Default viewport for new sessions. Bump to `1920x1080` for crisper recordings. Does not apply in your own browser. |
 | `HUMANJS_ACTION_TIMEOUT` | milliseconds | `5000` | How long a click, hover, type… waits for its target to be actionable before failing. Short on purpose: a covered or disabled target fails fast with an error naming the cause, which an agent can act on. Navigation keeps a 30s minimum. `0` waits forever. |
 | `HUMANJS_AUTO_INSTALL` | `true` \| `false` | `true` | Auto-download the Chromium binary on first launch if missing. Set `false` to require a manual `npx playwright install chromium`. |
 | `HUMANJS_PERSIST` | `true` \| `false` | `false` | Persist a profile across runs (logins/cookies survive). Uses `~/.humanjs/profile` unless `HUMANJS_USER_DATA_DIR` is set. See [Browser modes](#browser-modes). |
 | `HUMANJS_USER_DATA_DIR` | path | — | Explicit persistent profile directory (implies persistence). |
-| `HUMANJS_CDP_URL` | URL | — | Attach to an already-running browser over CDP (e.g. `http://localhost:9222`) and use its real logins/tabs. |
+| `HUMANJS_MY_BROWSER` | `true` \| `false` \| a [browser name](#your-own-browser) | `false` | Work in a window of the browser you have open, with your logins. **The agent acts with your accounts.** See [Your own browser](#your-own-browser). |
+| `HUMANJS_CDP_URL` | URL | — | Work in a window of a browser you started with a debugging port (e.g. `http://localhost:9222`), with its logins. |
 | `HUMANJS_CHANNEL` | `chrome` \| `msedge` \| … | bundled Chromium | Launch an installed browser's binary instead of bundled Chromium. Does **not** by itself reuse your profile/logins. |
 
 All of these go in the `env` block of the client config from [Quick start](#quick-start) — for example, a bigger default viewport and headless mode:
@@ -199,7 +200,7 @@ If you close the browser window, or it crashes, the next call opens a new one an
 |---|---|
 | `human_set_personality` | Switch preset or blend two presets at runtime |
 | `human_set_speed` | Switch humanization pace at runtime (`human` / `fast` / `instant`) |
-| `human_set_viewport` | Resize the viewport at runtime (bigger/crisper recording, responsive testing) |
+| `human_set_viewport` | Resize the viewport at runtime (bigger/crisper recording, responsive testing). Not in your own browser |
 | `human_emulate_media` | Emulate `prefers-reduced-motion`, `prefers-color-scheme` and `forced-colors` |
 
 `human_emulate_media` is what makes accessibility paths testable. `reducedMotion: 'reduce'` is normally impossible to check without changing OS settings, so a site's reduced-motion path tends to ship unverified; here it is one call. Same for dark mode and Windows High Contrast. Settings persist across navigations until changed — pass `'system'` to stop emulating.
@@ -210,7 +211,7 @@ With forced colors emulated, take screenshots of the viewport and scroll between
 
 | Tool | What it does |
 |---|---|
-| `human_browser_info` | Report the browser mode (ephemeral / persistent / CDP), channel, and whether logins persist |
+| `human_browser_info` | Report which browser it works in (fresh, saved profile, or your own), and whether logins persist |
 | `human_enable_persistence` | Switch to a persistent profile so logins survive across runs (optionally restart now) |
 | `human_restart_browser` | Restart the browser to apply a change, or recover a wedged one |
 
@@ -239,19 +240,80 @@ Set the default with `HUMANJS_SPEED`, override per session at creation (`human_c
 
 ## Browser modes
 
-By default each run gets a **fresh, empty browser** — predictable and isolated, but with no saved logins. Three ways to change that:
+By default each run gets a **fresh, empty browser** — predictable and isolated, but with no saved logins. Ways to change that:
 
 | You want… | Set | What you get |
 |---|---|---|
-| Stay logged in across runs | `HUMANJS_PERSIST=true` (or `HUMANJS_USER_DATA_DIR=/path`) | A dedicated HumanJS profile. Sign in once *in it*; it persists. Starts empty. |
-| Drive a browser you launched | `HUMANJS_CDP_URL=http://localhost:9222` | Attach to a Chrome you started with `--remote-debugging-port` (see below). Reuses that instance's tabs and whatever you've signed into *there*. |
-| A specific browser binary | `HUMANJS_CHANNEL=chrome` | Launches installed Chrome instead of bundled Chromium. **On its own, still a fresh profile** — combine with persistence or CDP for real logins. |
+| Work with the logins you already have | `HUMANJS_MY_BROWSER=true` | A window in the browser you have open, signed in to everything you are. The agent acts with your accounts. See [Your own browser](#your-own-browser). |
+| Stay logged in across runs, apart from your own browser | `HUMANJS_PERSIST=true` (or `HUMANJS_USER_DATA_DIR=/path`) | A dedicated HumanJS profile. Sign in once *in it*; it persists. Starts empty. |
+| Work in a browser you started by hand | `HUMANJS_CDP_URL=http://localhost:9222` | A window in a browser you started with `--remote-debugging-port`. See [A browser you start by hand](#a-browser-you-start-by-hand). |
+| A specific browser binary | `HUMANJS_CHANNEL=chrome` | Launches installed Chrome instead of bundled Chromium. **On its own, still a fresh profile.** |
 
-Common trap: `HUMANJS_CHANNEL=chrome` alone does **not** give you your existing Chrome cookies/logins — it only swaps the binary. To keep logins, use a persistent profile or CDP attach.
+If several are set, the order is `HUMANJS_CDP_URL`, `HUMANJS_MY_BROWSER`, a saved profile.
 
-### Attaching over CDP
+Common trap: `HUMANJS_CHANNEL=chrome` alone does **not** give you your existing Chrome cookies/logins — it only swaps the binary. To have logins, use your own browser or a saved profile.
 
-`HUMANJS_CDP_URL` connects to a browser **you launch yourself** with a remote-debugging port and a **separate profile dir**:
+You can also turn on a saved profile from chat: `human_enable_persistence` (then `human_restart_browser` to apply now), and `human_browser_info` reports the mode of the browser that is running, plus any change waiting for a restart. It takes an optional profile **name**, to keep separate logins apart, stored under `~/.humanjs/profiles/`. A specific folder is `HUMANJS_USER_DATA_DIR`. That one and your own browser are settings that only you can turn on: reaching a browser you already use is your decision, and there is no tool for it.
+
+Only a fresh browser has named, parallel sessions (`human_create_session`). In the other modes there is one session.
+
+### Your own browser
+
+```jsonc
+{
+  "mcpServers": {
+    "humanjs": {
+      "command": "npx",
+      "args": ["-y", "@humanjs/mcp"],
+      "env": { "HUMANJS_MY_BROWSER": "true" }
+    }
+  }
+}
+```
+
+The agent gets a window of its own in the browser you have open, next to yours, and you go on using yours.
+
+> **The agent acts with your accounts there.** Whatever you are signed in to, it can read and use: your mail, your shop, your admin panel. And the permission your browser gives is for the whole profile, not for one site. Turn this on for tasks that need your logins, watch what it does, and be wary of pages that try to manipulate an agent. See [Security](#security).
+
+What you do:
+
+1. **Once:** open `chrome://inspect/#remote-debugging` in your browser and tick the checkbox that lets programs connect to it. It stays ticked until you untick it.
+2. **Every time the server connects:** your browser asks for permission. Choose Allow. The server connects on its first action and keeps that connection, so this is once each time your client starts it, and again after `human_restart_browser` or after you quit the browser.
+
+If either is missing, the agent is told, and passes it on to you:
+
+```
+Google Chrome is open, but it is not accepting connections yet.
+In Google Chrome, open  chrome://inspect/#remote-debugging  and tick the checkbox.
+```
+
+An action waits 20 seconds for you before it answers with that. The server keeps trying behind it, for two minutes for each step, so you can do it and tell the agent to go on.
+
+It needs Chrome 144 or later, or a browser made from it: that is where the setting is. It looks for these:
+
+| Browser | `HUMANJS_MY_BROWSER` |
+|---|---|
+| Google Chrome | `chrome`, `chrome-beta`, `chrome-dev`, `chrome-canary` |
+| Microsoft Edge | `edge` |
+| Brave | `brave` |
+| Arc and Dia, on macOS | `arc`, `dia` |
+| Vivaldi | `vivaldi` |
+| Opera | `opera` |
+| Chromium | `chromium` |
+
+**So far it has only been tried with Chromium.** The others should work, because they are made from the same browser. Firefox and Safari do not offer this connection. `true` takes the one that accepts connections, or the only one that is open. If that leaves more than one, it asks you to put a name.
+
+What to expect:
+
+- **Your tabs are left alone.** They are not read, changed or closed, the visible cursor is not in them, and nothing of them reaches the agent: neither the console and network tools nor any other sees them. It also does not move your mouse.
+- **It closes only its own window**, with the tabs that were opened from it: when the session is closed, on `human_restart_browser`, and when the server ends. Your browser stays open. If the server is killed or crashes, it cannot do that, and you close the window yourself.
+- **You can close that window at any time.** What the agent was doing in it fails, and its next action opens another one, without asking for permission again.
+- **The window keeps its size.** `human_set_viewport`, a size for `human_create_session` and `HUMANJS_VIEWPORT` do nothing there, and the answer says so. `HUMANJS_HEADLESS` and `HUMANJS_CHANNEL` do not apply either.
+- **What a site's service worker asks for is not in `human_network_requests`.** Downloads go where your browser always saves them.
+
+### A browser you start by hand
+
+`HUMANJS_CDP_URL` is for a browser that you start with a debugging port, for example one that is only for this. It works like your own browser: the agent gets a window of its own, closes only that, and does not touch the other tabs.
 
 ```bash
 # macOS
@@ -264,17 +326,9 @@ google-chrome --remote-debugging-port=9222 --user-data-dir="$HOME/.humanjs-chrom
 & "C:\Program Files\Google\Chrome\Application\chrome.exe" --remote-debugging-port=9222 --user-data-dir="$env:USERPROFILE\.humanjs-chrome"
 ```
 
-Then set `HUMANJS_CDP_URL=http://localhost:9222`. Log into whatever you need in that window once; it lives in the `--user-data-dir` you chose (use a stable path like `~/.humanjs-chrome`, **not** `/tmp`, so it survives reboots).
+Then set `HUMANJS_CDP_URL=http://localhost:9222`. Log into whatever you need in that browser once; it lives in the `--user-data-dir` you chose (use a stable path like `~/.humanjs-chrome`, **not** `/tmp`, so it survives reboots). Since version 136 Chrome ignores the port on the profile you use every day, which is why it needs a folder of its own. For your everyday profile, use `HUMANJS_MY_BROWSER`.
 
-> **You can't attach to your everyday Chrome.** Chrome only exposes a debug port when launched with the flag, and since ~v136 it **refuses `--remote-debugging-port` on your default profile** (a security fix that stopped malware reading your cookies via CDP). So a separate `--user-data-dir` is required — it's a distinct profile, not your normal one. If all you want is "stay logged in," `HUMANJS_PERSIST=true` is simpler and skips this dance entirely.
-
-You can also toggle persistence from chat: `human_enable_persistence` (then `human_restart_browser` to apply now), and `human_browser_info` reports the mode of the browser that is running, plus any change waiting for a restart. It takes an optional profile **name**, to keep separate logins apart, stored under `~/.humanjs/profiles/`. A specific folder is `HUMANJS_USER_DATA_DIR`, and that and CDP stay env-only by design — reaching a browser you already use is a consent decision the agent shouldn't escalate into.
-
-Over CDP, `human_close_session`, `human_restart_browser` and the end of the server only disconnect. Your browser and its tabs stay open, and whatever the agent was still doing in them stops.
-
-Persistent and CDP modes drive a **single shared browser**, so named/parallel sessions (`human_create_session`) aren't available in those modes — which is exactly what you want when the point is one logged-in browser.
-
-> Library users (`@humanjs/playwright` directly) get all of this by creating the page themselves — see that package's "Using your own browser or a persistent profile" section.
+> Library users (`@humanjs/playwright` directly) have the same: see "Use the browser you already have open" and "Using your own browser or a persistent profile" in that package's README.
 
 ## Recordings & dynamic UI
 
@@ -309,7 +363,7 @@ Every pointer and form tool commits through Playwright's actionability checks (s
 - **Files it uploads.** `human_upload` sends a local file to a web page, which is where a page that manages to steer the agent would want one to go. So it is off until you set `HUMANJS_UPLOAD_DIR`, and then takes only regular files inside that folder, by plain name, after following symlinks. There is no default because the server usually runs in your home or project folder.
 - **Addresses it opens.** `human_goto` takes `http`, `https` and `about:blank`. Local files need `HUMANJS_ALLOW_FILE_URLS=true`, because the agent can read whatever a page shows.
 - **No credentials handling.** The server drives the browser; it doesn't manage logins, payment details, or secrets on your behalf.
-- **Attaching to your real browser (CDP) is opt-in and env-only.** When you point `HUMANJS_CDP_URL` at your running browser, the agent acts with *your* live sessions — a bigger blast radius if a page tries to manipulate it. That's why it's a deliberate config choice you make up front, never something a tool can switch on.
+- **In your own browser, the agent acts with your accounts.** With `HUMANJS_MY_BROWSER` or `HUMANJS_CDP_URL` it can do whatever you can do on any site you are signed in to, so a page that manages to manipulate it can do far more harm than in an empty browser. Your browser gives access to the whole profile and offers nothing smaller. The server keeps to its own window and does not look at your tabs, but that is how it behaves, not a limit your browser enforces. So it is off by default, only you can turn it on, in the config, and no tool can; your browser asks for permission on top of that. Untick the checkbox at `chrome://inspect/#remote-debugging` when you do not need it.
 
 ## Honest limits
 
