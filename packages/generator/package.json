@@ -48,7 +48,7 @@
     "test": "vitest run --passWithNoTests",
     "test:integration": "vitest run -c vitest.integration.config.ts",
     "test:watch": "vitest",
-    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.injected.json && tsc --noEmit -p dashboard/tsconfig.json",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.injected.json && tsc --noEmit -p tsconfig.integration.json && tsc --noEmit -p dashboard/tsconfig.json",
     "lint": "biome check .",
     "check:exports": "publint --strict",
     "clean": "rm -rf dist .turbo"

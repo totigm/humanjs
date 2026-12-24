@@ -215,6 +215,11 @@ li.step {
   word-break: break-all;
   font-size: 0.8rem;
 }
+.step-note {
+  color: var(--accent);
+  font-size: 0.75rem;
+  margin: 0.35rem 0 0 1.1rem;
+}
 .step-edit {
   display: flex;
   align-items: center;
