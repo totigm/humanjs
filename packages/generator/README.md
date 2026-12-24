@@ -66,7 +66,7 @@ Export as `.spec.ts` / `.test.ts` for the spec above, or `.ts` for a standalone 
 
 ## Requirements
 
-- Node.js ≥ 20.
+- Node.js ≥ 22.
 - The Playwright Chromium browser. If you don't have it yet: `npx playwright install chromium`.
 
 ## Honest limits

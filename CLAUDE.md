@@ -233,7 +233,9 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 - Copy the sibling's `tsconfig.json` + `tsup.config.ts` and the standard `package.json` shape (`exports`/`main`/`module`/`types`, `files: ["dist", "README.md", "LICENSE"]`, `engines`, the build/test/typecheck/lint scripts).
 - Open the README with the badge row (npm version · downloads · GitHub repo · CI · license · website) — copy from any package README and swap the name.
 - Add a changeset describing the initial release.
-- **Library packages** declare runtime deps as `peerDependencies` (the host app provides them). A **runnable/bin package** (`npx`-launched, like `@humanjs/mcp`) needs them as regular `dependencies` instead — there's no host app to supply a peer.
+- **Playwright is a peer; internal packages are dependencies.** A library declares `playwright` in `peerDependencies`, because the host app owns it, and the `@humanjs/*` packages it imports in `dependencies` as `workspace:^`, so that an app with two of our libraries gets one copy of what they share. A **runnable/bin package** (`npx`-launched, like `@humanjs/mcp`) has no host app: Playwright is a regular dependency too, and its `@humanjs/*` dependencies are exact (`workspace:*`).
+- **A bin package is a program, not a library.** ESM only, with `bin` and the `./package.json` export, and no `main`, `module`, `types` or `"."` export: importing one would run it.
+- `pnpm check:packed` installs the packed tarballs in an empty project and uses them. A bin whose way to start is not `--help` needs its own probe there (`scripts/smoke-packed.ts`).
 - Update the Packages table above, and apply the "consider the MCP surface" rule.
 - **Its first release needs an npm token; every later one must not.** Releases authenticate with npm trusted publishing, and npm accepts a trusted publisher only for a package that already exists. For the release that first publishes the package, set the `NPM_TOKEN` secret (what kind: see the comments in `.github/workflows/release.yml`). Then add the trusted publisher on npmjs.com (owner `totigm`, repository `humanjs`, workflow `release.yml`) and delete the secret. Add it right before a release that publishes the package again: a trusted publisher that has not published within two days of being created expires.
 
@@ -241,7 +243,7 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 
 - TypeScript strict. No `any` without an inline comment justifying it.
 - ESM-first; dual-publish CJS where needed (`tsup` is a good fit).
-- Public API uses **named exports**, never default.
+- Public API uses **named exports**, never default. Each library's API is written down in `packages/<name>/api/*.api.md`; after changing it on purpose, run `pnpm api:update` and commit the report.
 - Internal types prefixed with `_` are unstable; never document.
 - Tests: colocated with the module they test. Each non-trivial module lives in its own folder (`src/<module>/index.ts` + `src/<module>/<module>.test.ts`); pure type-only files can stay flat. Real-browser tests are `*.integration.test.ts`, next to the module, run with `pnpm test:integration`.
 - Imports: use the short form for relative paths — `from './module'`, not `from './module/index.js'` or `from './module.js'`. Our `moduleResolution: "Bundler"` resolves both directory and file forms without explicit extensions, and tsup bundles everything for publishing so the source style doesn't affect output.
