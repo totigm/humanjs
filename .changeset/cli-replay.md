@@ -11,7 +11,7 @@ humanjs demo https://app.example --record flow.json
 humanjs replay flow.json --headless
 ```
 
-The personality, speed and seed the timeline was captured with are reused unless overridden. A run recorded as `distracted` replays differently under `careful`, and `replayTimeline` on its own always starts from `careful`/`human`.
+The personality, speed and seed the timeline was captured with are reused unless overridden. A run recorded as `distracted` replays differently under `careful`.
 
 Two fixes found while building it:
 

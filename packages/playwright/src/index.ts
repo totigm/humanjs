@@ -125,6 +125,7 @@ export {
   type ToGifOptions,
   type ToVideoOptions,
 } from './recording';
+export { parseTimeline } from './recording/parse';
 export type { ScrollOptions, ScrollResult, ScrollTarget } from './scroll';
 
 /** Options for {@link Human.selectText}. */

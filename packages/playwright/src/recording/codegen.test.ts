@@ -1,7 +1,9 @@
 import ts from 'typescript';
 import { describe, expect, it } from 'vitest';
+import { blend, resolvePersonality } from '../index';
 import { generateHumanJS, generatePlaywrightTest } from './codegen';
 import type { Timeline, TimelineEvent } from './index';
+import { asExtension } from './settings';
 
 function timeline(events: TimelineEvent[], overrides: Partial<Timeline> = {}): Timeline {
   return {
@@ -223,7 +225,7 @@ describe('generatePlaywrightTest', () => {
   it('derives toBeVisible from reads and toHaveValue from captured inputs', () => {
     const out = generatePlaywrightTest(
       timeline([
-        ev('type', { target: '#email' }, { inputValue: 'a@b.com' }),
+        ev('type', { target: '#email' }, { inputValue: 'a@b.com', fieldValue: 'a@b.com' }),
         ev('read', { target: '.passage' }),
       ]),
     );
@@ -234,6 +236,20 @@ describe('generatePlaywrightTest', () => {
     expect(out).toContain("await human.read('.passage');");
     expect(out).toContain("await expect(page.locator('.passage')).toBeVisible();");
     expect(out).toContain('TODO: add assertions');
+  });
+
+  it('asserts what the field held, never the text that was typed', () => {
+    const out = generatePlaywrightTest(
+      timeline([
+        ev('type', { target: '#phone' }, { inputValue: '5551234', fieldValue: '(555) 1234' }),
+        ev('type', { target: '#rich' }, { inputValue: 'bold' }),
+      ]),
+    );
+    expect(out).toContain("await human.type('#phone', '5551234');");
+    expect(out).toContain("await expect(page.locator('#phone')).toHaveValue('(555) 1234');");
+    // Nothing is known about what this one held, so nothing is claimed.
+    expect(out).toContain("await human.type('#rich', 'bold');");
+    expect(out).not.toContain("page.locator('#rich')");
   });
 
   it('omits the expect import (and notes it in the TODO) when nothing is assertable', () => {
@@ -293,6 +309,18 @@ describe('generatePlaywrightTest', () => {
     expect(out).toContain("await expect(page).toHaveURL('/dashboard');");
   });
 
+  it('cuts the origin only where a path begins', () => {
+    const out = generatePlaywrightTest(
+      timeline([
+        ev('goto', { url: 'https://app.example.com?tab=1' }),
+        ev('goto', { url: 'https://app.example.com:443/login' }),
+      ]),
+      { baseUrl: true },
+    );
+    expect(out).toContain("await human.goto('?tab=1');");
+    expect(out).toContain("await human.goto('https://app.example.com:443/login');");
+  });
+
   it('keeps absolute gotos when origins differ even with baseUrl', () => {
     const out = generatePlaywrightTest(
       timeline([
@@ -304,6 +332,100 @@ describe('generatePlaywrightTest', () => {
     expect(out).toContain("await human.goto('https://a.example.com/x');");
     expect(out).toContain("await human.goto('https://b.example.com/y');");
     expect(out).not.toContain('use.baseURL');
+  });
+});
+
+describe('what a recording knew', () => {
+  const both = (events: TimelineEvent[], overrides?: Partial<Timeline>): string[] =>
+    [generateHumanJS, generatePlaywrightTest].map((generate) =>
+      generate(timeline(events, overrides)),
+    );
+
+  it('keeps the options of a scroll and a read', () => {
+    for (const out of both([
+      ev('scroll', { target: 'end', within: '#chat', axis: 'x', withPauses: false }),
+      ev('scroll', { target: '#card', block: 'center' }),
+      ev('scroll', { target: 'by:-1e-7' }),
+      ev('scroll', { target: 'to:Infinity' }),
+      ev('read', { target: 'pre', kind: 'code', scrollIntoView: true }),
+    ])) {
+      expect(out).toContain(
+        "await human.scroll('end', { within: '#chat', axis: 'x', withPauses: false });",
+      );
+      expect(out).toContain("await human.scroll('#card', { block: 'center' });");
+      expect(out).toContain('await human.scroll({ by: -1e-7 });');
+      expect(out).toContain('await human.scroll({ to: Infinity });');
+      expect(out).toContain("await human.read('pre', { kind: 'code', scrollIntoView: true });");
+    }
+  });
+
+  it('keeps a numeric seed a number: 42 and "42" are different sessions', () => {
+    for (const out of both([], { seed: 42 })) expect(out).toContain('seed: 42,');
+    for (const out of both([], { seed: '42' })) expect(out).toContain("seed: '42',");
+  });
+
+  it('writes a personality that is not a preset as what it changes', () => {
+    const personalityProfile = resolvePersonality({
+      extends: 'fast',
+      name: 'grandma',
+      typing: { typoProbability: 0.25 },
+    });
+    const [script = ''] = both([], { personality: 'grandma', personalityProfile });
+    expect(script).toContain("personality: { extends: 'careful', name: 'grandma',");
+
+    // Whatever the shortest form is, it has to resolve to the original.
+    const tuned = resolvePersonality({ extends: 'careful', typing: { typoProbability: 0.25 } });
+    const [short = ''] = both([], { personality: 'careful', personalityProfile: tuned });
+    expect(short).toContain(
+      "personality: { extends: 'careful', typing: { typoProbability: 0.25 } },",
+    );
+    for (const profile of [personalityProfile, tuned, blend('careful', 'distracted', 0.3)]) {
+      expect(resolvePersonality(asExtension(profile))).toEqual(profile);
+    }
+  });
+
+  it('says so when only the name of a personality is left', () => {
+    for (const out of both([], { personality: 'careful+fast@0.50' })) {
+      expect(out).toContain('// Recorded as "careful+fast@0.50", whose settings are not in the');
+      expect(out).toContain("personality: 'careful',");
+    }
+  });
+
+  it('leaves out a step that failed while recording, and shows which', () => {
+    const failed = ev('click', { target: '#cookies' }, { error: 'Timeout 500ms exceeded' });
+    for (const out of both([failed, ev('click', { target: '#go' })])) {
+      expect(out).toContain(
+        "// left out, it failed when it was recorded: await human.click('#cookies');",
+      );
+      expect(out).not.toMatch(/^\s*await human\.click\('#cookies'\)/m);
+      expect(out).toContain("  await human.click('#go');");
+    }
+  });
+
+  it('never writes the printed form of a Locator as code', () => {
+    const target = "getByRole('button', { name: 'Go' })";
+    for (const out of both([ev('click', { target, unresolved: ['target'] })])) {
+      expect(out).toContain('// left out: click — no selector was recorded for its target');
+      expect(out).not.toContain('await human.click(');
+    }
+  });
+
+  it('leaves out a step with broken params instead of guessing at them', () => {
+    for (const out of both([ev('click', { selector: '#go' }), ev('sleep', { ms: 'long' })])) {
+      expect(out).toContain('// left out: click — params.target must be a string');
+      expect(out).not.toContain('human.click(');
+    }
+  });
+
+  it('casts a key outside the typed vocabulary, so the file compiles', () => {
+    for (const out of both([ev('press', { key: 'Mod+Shift+P' })])) {
+      expect(out).toContain("await human.press('Mod+Shift+P');");
+      expect(out).not.toContain('KeyOrChord');
+    }
+    for (const out of both([ev('press', { key: 'BracketLeft' })])) {
+      expect(out).toContain("await human.press('BracketLeft' as KeyOrChord);");
+      expect(out).toMatch(/import \{.*type KeyOrChord.* \} from '@humanjs\/playwright';/);
+    }
   });
 });
 
@@ -336,6 +458,7 @@ describe('text from outside the script', () => {
     ['drag endpoints', (t) => ev('drag', { from: t, to: t })],
     ['typed value', (t) => ev('type', { target: '#a' }, { inputValue: t })],
     ['pasted value', (t) => ev('paste', { target: '#a' }, { inputValue: t })],
+    ['field value', (t) => ev('type', { target: '#a' }, { inputValue: 'x', fieldValue: t })],
     ['secret name', (t) => ev('type', { target: '#a', secret: t })],
     ['selected text', (t) => ev('selectText', { target: '#a', text: t })],
     ['option values', (t) => ev('selectOption', { target: '#a', values: [t] })],
@@ -343,6 +466,10 @@ describe('text from outside the script', () => {
     ['upload path', (t) => ev('upload', { target: '#a', files: [t] })],
     ['pressed key', (t) => ev('press', { key: t })],
     ['scroll target', (t) => ev('scroll', { target: t })],
+    ['scroll container', (t) => ev('scroll', { target: 'end', within: t })],
+    ['recorded error', (t) => ev('click', { target: t }, { error: t })],
+    ['printed Locator', (t) => ev('click', { target: t, unresolved: ['target'] })],
+    ['param of the wrong type', (t) => ev('click', { target: [t] })],
     ['read target', (t) => ev('read', { target: t })],
     ['assert text', (t) => ev('assert', { kind: 'text', target: t, value: t })],
     ['assert url', (t) => ev('assert', { kind: 'url', value: t })],
@@ -371,6 +498,10 @@ describe('text from outside the script', () => {
     for (const generate of [generateHumanJS, generatePlaywrightTest]) {
       expect(shape(generate(timeline(events, wild)))).toBe(
         shape(generate(timeline(events, plain))),
+      );
+      const named = (name: string) => ({ ...blend('careful', 'fast', 0.5), name });
+      expect(shape(generate(timeline(events, { personalityProfile: named(HOSTILE) })))).toBe(
+        shape(generate(timeline(events, { personalityProfile: named('x') }))),
       );
     }
   });

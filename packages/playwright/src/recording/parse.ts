@@ -1,0 +1,96 @@
+import { ACTION_TYPES, actionFor } from './actions';
+import type { Timeline, TimelineEvent } from './index';
+import { readProfile, timelinePersonality, timelineSpeed } from './settings';
+
+/** The timeline format this package writes, and the only one it reads. */
+const VERSION = 1;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Checks that parsed JSON is a {@link Timeline} this package can replay and
+ * export, and returns it as one.
+ *
+ * Takes what `Recording.toTimeline()` writes, or a bare array of events, which
+ * is what someone writing one by hand reaches for. Throws on anything a replay
+ * would otherwise trip over with a browser already open, or worse, pass over:
+ * a newer format, an action type that does not exist, params that are missing
+ * or of the wrong type. The message names the event by its index.
+ *
+ * Settings the file leaves out get the values `createHuman` would use.
+ *
+ * @example
+ * ```ts
+ * const timeline = parseTimeline(JSON.parse(await readFile('flow.json', 'utf8')));
+ * await replayTimeline(page, timeline);
+ * ```
+ */
+export function parseTimeline(value: unknown): Timeline {
+  const file = Array.isArray(value) ? { events: value } : value;
+  if (!isRecord(file) || !Array.isArray(file.events)) {
+    throw new Error(
+      'not a HumanJS timeline: expected an object with an "events" array, or an array of events',
+    );
+  }
+  checkVersion(file.version);
+
+  const recorded = {
+    personality: typeof file.personality === 'string' ? file.personality : 'careful',
+    ...(file.personalityProfile === undefined
+      ? {}
+      : { personalityProfile: readProfile(file.personalityProfile) }),
+  };
+  // A name that resolves to nothing reads as what a replay will use instead.
+  const personality = timelinePersonality(recorded);
+
+  return {
+    ...file,
+    version: VERSION,
+    name: typeof file.name === 'string' ? file.name : undefined,
+    ...recorded,
+    ...(typeof personality === 'string' ? { personality } : {}),
+    seed: typeof file.seed === 'string' || typeof file.seed === 'number' ? file.seed : null,
+    speed: timelineSpeed({ speed: String(file.speed) }),
+    durationMs: typeof file.durationMs === 'number' ? file.durationMs : 0,
+    events: file.events.map(parseEvent),
+  };
+}
+
+function checkVersion(version: unknown): void {
+  if (version === undefined || version === VERSION) return;
+  const found = `timeline version ${JSON.stringify(version)}`;
+  throw new Error(
+    typeof version === 'number' && version > VERSION
+      ? `${found} is newer than this package reads (${VERSION}): update @humanjs/playwright`
+      : `${found} is not one this package reads (${VERSION})`,
+  );
+}
+
+function parseEvent(value: unknown, index: number): TimelineEvent {
+  const fail = (problem: string): never => {
+    throw new Error(`event ${index}${label}: ${problem}`);
+  };
+  let label = '';
+  if (!isRecord(value) || typeof value.type !== 'string') {
+    return fail('every event must be an object with a "type"');
+  }
+  const { type, params = {}, tMs = 0, durationMs = 0, inputValue, fieldValue, error } = value;
+
+  const definition = actionFor(type);
+  if (definition === undefined) {
+    return fail(`unknown action type ${JSON.stringify(type)}. Known: ${ACTION_TYPES.join(', ')}`);
+  }
+  label = ` (${type})`;
+
+  const problem = definition.problem(params);
+  if (problem !== null) return fail(problem);
+  if (!Number.isFinite(tMs) || !Number.isFinite(durationMs)) {
+    return fail('tMs and durationMs must be numbers');
+  }
+  for (const [name, text] of Object.entries({ inputValue, fieldValue, error })) {
+    if (text !== undefined && typeof text !== 'string') return fail(`${name} must be a string`);
+  }
+  return { ...value, type, params, tMs, durationMs } as TimelineEvent;
+}

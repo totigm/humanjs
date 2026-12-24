@@ -11,7 +11,7 @@ import type { ScrollTarget } from '../scroll';
 
 /** A number as `String()` writes it, exponents and `Infinity` included. */
 const NUMBER = String.raw`-?(?:\d+(?:\.\d+)?(?:e[+-]?\d+)?|Infinity)`;
-export const POINT_RE = new RegExp(String.raw`^point\((${NUMBER}),\s*(${NUMBER})\)$`);
+const POINT = new RegExp(String.raw`^point\((${NUMBER}),\s*(${NUMBER})\)$`);
 const DISTANCE = new RegExp(`^(by|to):(${NUMBER})$`);
 
 function isPoint(target: MouseTarget): target is Point {
@@ -80,7 +80,7 @@ export function describeScroll(
 
 /** Parse a recorded target description into a {@link Point}, or `null` if it's a selector. */
 export function parsePointTarget(desc: unknown): Point | null {
-  const match = String(desc ?? '').match(POINT_RE);
+  const match = String(desc ?? '').match(POINT);
   return match ? { x: Number(match[1]), y: Number(match[2]) } : null;
 }
 
