@@ -125,6 +125,7 @@ interface CaptureResult {
 interface CapturedFrame {
     readonly path: string;
     readonly tMs: number;
+    readonly size?: ImageSize;
 }
 
 interface CreateHumanOptions {
@@ -187,9 +188,15 @@ interface Human {
 
 interface HumanRecordOptions {
     readonly name?: string;
+    readonly url?: string;
     readonly video?: boolean;
     readonly quality?: RecordingQuality;
     readonly captureInputs?: boolean;
+}
+
+interface ImageSize {
+    readonly width: number;
+    readonly height: number;
 }
 
 interface InstallMouseHelperOptions {

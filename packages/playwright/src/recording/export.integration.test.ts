@@ -149,6 +149,32 @@ describe('exported video (integration)', { timeout: 60_000 }, () => {
     await rec.dispose();
   });
 
+  it('shows all of a page that changes size on the way', async () => {
+    const { page, human, paintBlue } = await redPage();
+    const rec = await human.record({ quality: 'fast' }, async () => {
+      await human.sleep(1000);
+      await page.setViewportSize({ width: 600, height: 300 });
+      await paintBlue();
+      await human.sleep(1000);
+      await page.setViewportSize({ width: 375, height: 667 });
+      await human.sleep(1000);
+    });
+    await page.context().close();
+
+    for (const ext of ['mp4', 'webm', 'gif']) {
+      const path = join(dir, `resized.${ext}`);
+      await rec.save(path);
+      const video = await probe(path);
+      expectDuration(video, rec.durationMs);
+      // Room for the widest and for the tallest, so that nothing is resampled.
+      expect([video.width, video.height], ext).toEqual([600, 668]);
+      expect(await colorAt(path, 500), ext).toBe('red');
+      expect(await colorAt(path, 1600), ext).toBe('blue');
+      expect(await colorAt(path, rec.durationMs - 300), ext).toBe('blue');
+    }
+    await rec.dispose();
+  });
+
   it('scales a GIF to the width asked for', async () => {
     const { rec } = await recordRedThenBlue();
     const path = join(dir, 'scaled.gif');

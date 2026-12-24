@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { sleep } from '@humanjs/core';
 import type { Frame, Page } from 'playwright';
 import { createFramesDir, removeFramesDir, sweepAbandonedFrames } from './frames-dir';
+import { type ImageSize, imageSize } from './image-size';
 import type { RecordingQuality } from './index';
 
 /**
@@ -90,6 +91,8 @@ export function describeDroppedFrames(dropped: number, attempted: number, reason
 export interface CapturedFrame {
   readonly path: string;
   readonly tMs: number;
+  /** The size of the picture, which changes when the viewport does. */
+  readonly size?: ImageSize;
 }
 
 /** Outcome of a finalized capture session. */
@@ -217,7 +220,7 @@ export async function startCapture(
     const path = join(dir, `frame_${String(idx).padStart(6, '0')}.${ext}`);
     try {
       await writeFile(path, buf);
-      frames.push({ path, tMs });
+      frames.push({ path, tMs, size: imageSize(buf) });
     } catch (err) {
       failedWrites += 1;
       firstDropReason ??= headline(err);
