@@ -87,7 +87,7 @@ The full `Human` surface, at a glance. Each one fires real DOM events through Pl
 | `goto(url)` | Navigate the page. |
 | `click(target)` | Bezier path → pre-click hover dwell → click. Occasionally near-misses (cursor wobble outside the target, then corrects) per `personality.mouse.misclickProbability`. |
 | `rightClick(target)` | Same as `click` but with `button: 'right'`. Fires `contextmenu`. Same near-miss behavior. |
-| `drag(from, to)` | Two-phase Bezier (to start → mouse down → curve to end → mouse up). Both endpoints accept `Locator \| string \| Point` — `Point` is essential for canvas / SVG / slider drags. Both endpoints independently near-miss per `misclickProbability` — a drag may wobble on the grab, the drop, both, or neither. |
+| `drag(from, to)` | Two-phase Bezier (to start → mouse down → curve to end → mouse up). A drop target that is off screen is scrolled to, with the button held if both ends do not fit on the screen together. Both endpoints accept `Locator \| string \| Point` — `Point` is essential for canvas / SVG / slider drags. Both endpoints independently near-miss per `misclickProbability` — a drag may wobble on the grab, the drop, both, or neither. |
 | `hover(target)` | Walk to the element and settle. No click. Hover-state UI (tooltips, dropdowns) fires. |
 | `move(target)` | Walk to a `Locator \| string \| Point`. Pure positional motion. No dwell, no element interaction — use this when you want the cursor parked somewhere with no implied click. |
 | `type(target, value)` | Clicks the field for focus, then per-key rhythm with optional typos + Backspace recovery. Date, time, month, week and color inputs get the value whole, as HTML writes it (`'2026-02-02'`, `'13:45'`, `'#ff8800'`), from `paste` as well. |
@@ -98,11 +98,11 @@ The full `Human` surface, at a glance. Each one fires real DOM events through Pl
 | `sleep(ms)` | Re-exported from `@humanjs/core` for convenience. |
 | `record(fn)` | Wrap a block and export as mp4 / gif / JSON. See [Recording](#recording). |
 
-Targets accept a CSS selector string or a Playwright `Locator`. `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`.
+Targets accept a CSS selector string or a Playwright `Locator`. `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`. A target scrolled out of a list, a sidebar or an embedded document is scrolled to in there first, and the page only moves if it still has to.
 
 Near-miss (cursor wobble before committing — see `personality.mouse.misclickProbability`) applies to the primitives that commit a button event at the resolved coordinates: `click`, `rightClick`, both `drag` endpoints, and the implicit focus-acquiring click inside `type` / `paste` (the keystrokes themselves are unaffected). `hover`, `move`, `press`, `read`, and `scroll` never misclick, by design — a wobble would trigger handlers on the wrong element for `hover`, and would contradict the explicit-coordinate contract for `move`. The misclick is also skipped when the cursor is already on the target (no approach means nothing to miss).
 
-Overshoot (`personality.mouse.overshootProbability`) is about arriving: with that probability the cursor passes its aim point by a few pixels, stops, and comes back, the way a quick reach does. It applies to `click` and everything that clicks, `hover`, `move`, the approach of `selectOption` / `upload` / `selectText`, and the grab of a `drag`. Not to its drop, where the button is already down, nor to short moves, which have no momentum. What the action does is the same either way: it lands on the point it would have landed on.
+Overshoot (`personality.mouse.overshootProbability`) is about arriving: with that probability the cursor passes its aim point by a few pixels, stops, and comes back, the way a quick reach does. It applies to `click` and everything that clicks, `hover`, `move`, the approach of `selectOption` / `upload` / `selectText`, and the grab of a `drag`. Not to its drop, where the button is already down, nor to short moves, which have no momentum. A `move` cannot tell that you are holding a button through `page.mouse.down()`: for strokes that have to end exactly, use `drag` or set the probability to `0`. What the action does is the same either way: it lands on the point it would have landed on.
 
 ### What a humanized action guarantees
 
@@ -111,9 +111,9 @@ A plain `locator.click()` is atomic: Playwright checks the element is visible, s
 So the press goes through the locator too. Once the cursor has arrived, the click is dispatched with `locator.click()` at the exact spot the cursor is resting on, which means:
 
 - **It succeeds when the plain click would, and fails with the same error when it would not.** A target covered by a cookie banner, a disabled submit button, an element that never becomes visible: each waits and then throws Playwright's own timeout, naming what got in the way — in `'human'` and `'instant'` alike. A test cannot pass at your desk and fail in CI because the two speeds disagreed about the page.
-- **It lands on the element you asked for.** If the layout shifts during the approach — an image loads, a row is inserted above — the cursor walks the extra distance to where the target went, then clicks it there.
+- **It lands on the element you asked for.** The spot is on the element itself, not only inside its box, which for a link that wraps onto a second line or a rotated card is not the same thing. If the layout shifts during the approach — an image loads, a row is inserted above — the cursor walks the extra distance to where the target went, then clicks it there.
 
-The same holds for everything built on a click (`rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`), for `hover`, and for the grab of a `drag`. The *drop* of a drag is not checked: mid-drag, the thing under the cursor is the element being dragged.
+The same holds for everything built on a click (`rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`), for `hover`, and for the grab of a `drag`. The *drop* of a drag is not checked: mid-drag, the thing under the cursor is the element being dragged. A drag that cannot be finished fails with the button released, and without clicking its source.
 
 Raw `Point` targets have no element to check against. The caller owns the coordinates, and the click goes to whatever is there.
 
@@ -136,7 +136,7 @@ await human.click('#save');
 
 `targetShiftReporter` is a three-line plugin over the underlying data — `ActionResult.targetShifts`, an array of `{ dx, dy }` in CSS pixels, one entry per re-aim, which any plugin's `afterAction` receives. The same array is written to the matching event in a recorded timeline. The [Playwright Test fixture](#playwright-test-fixture) installs the reporter for you and attaches each line to the test as an annotation, so it shows in the HTML report.
 
-A target that keeps moving is followed three times; after that the cursor stops chasing and the click — still element-relative — lands as soon as the element holds still. Nothing is reported on a page that held still, and nothing in `'instant'`, which has no approach to be overtaken during.
+A target that keeps moving is followed three times; after that the cursor stops chasing and the click — still element-relative — lands as soon as the element holds still. Nothing is reported on a page that held still, and nothing in `'instant'`, which has no approach to be overtaken during. A target that moved and is still under the cursor, like a button that lifts on `:hover`, is not reported either: a person pressing there presses it too.
 
 ### Media emulation
 
@@ -188,9 +188,9 @@ What each primitive does with a finger:
 |---|---|
 | `click`, `check`, `uncheck`, the focus press of `type` | A tap through `locator.tap()`. The reach keeps its time but draws no path (a finger has no trail), and the pre-press dwell is kept. Covered, disabled and moving targets behave exactly as with the mouse — see [What a humanized action guarantees](#what-a-humanized-action-guarantees). No misclick: a finger doesn't skid off a target on its way there. |
 | `doubleClick` | Two taps at one spot, which the page receives as one `dblclick`. |
-| `hover`, `move` | The target is brought into view and the finger "looks" at it for the dwell — and nothing is dispatched. A touch screen has no hover, so a page that only reveals something on hover is reporting a real bug. |
+| `hover`, `move` | The target is brought into view and the hand takes its time to reach it, with a dwell at the end for `hover` — and nothing is dispatched. A touch screen has no hover, so a page that only reveals something on hover is reporting a real bug. |
 | `scroll` | A swipe: strokes that start and end at rest (no fling), measured after each one and corrected until the page is within 2px of the goal. |
-| `drag` | Press, a hold, a slide along a humanized path, lift. The grab is checked like a tap first. |
+| `drag` | Press, a hold, a slide along a humanized path, lift. Nothing may be covering the grab. A drag that cannot be finished is cancelled, not lifted, so its source is not tapped. |
 | `rightClick` | The right-button click Playwright sends. See the limits below. |
 
 The overlay follows: with `cursor` on, there is no arrow on a phone — a contact point appears where the finger lands, ripples on a tap, follows a swipe or drag, and fades on lift. It shows in recordings.
@@ -201,6 +201,7 @@ The [Playwright Test fixture](#playwright-test-fixture) needs nothing extra: on 
 
 - Swipes and touch drags are dispatched through the Chrome DevTools Protocol, so they are Chromium-only. On WebKit and Firefox, `scroll` moves the page in the same humanized steps with plain scrolling (no touch events), and `drag` falls back to the mouse drag Playwright would do.
 - A long press is not a context menu in emulated mobile Chromium — a held touch fires no `contextmenu` there — so `rightClick` stays the right-button click plain Playwright sends, rather than pretending to be a gesture the page never sees.
+- Both ends of a `drag` have to fit on the screen together: a finger that is holding something cannot scroll the page, so a drag further than that fails before it starts.
 - There are no multi-touch gestures (pinch, two-finger scroll, rotate). Playwright exposes none to build on.
 - The timeline records `pointer: 'touch'` for information; replaying it uses whatever pointer the replaying page has.
 

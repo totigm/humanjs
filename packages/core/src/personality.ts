@@ -41,10 +41,10 @@ export interface MouseProfile {
    * passes the point it was headed for by a few pixels, further after a longer
    * reach, stops, and comes back to it.
    *
-   * Applies to every approach that ends with the button up: `click` and the
-   * actions built on it, `hover`, `move`, and the grab of a `drag`. Not to its
-   * drop, not to moves too short to build up any momentum, and never on a
-   * touch pointer, which has no approach.
+   * Applies to every approach: `click` and the actions built on it, `hover`,
+   * `move` (whether or not you are holding a button down yourself), and the
+   * grab of a `drag`. Not to its drop, not to moves too short to build up any
+   * momentum, and never on a touch pointer, which has no approach.
    *
    * Like a misclick it is motion only. The action lands on the same point, and
    * whether an approach overshoots does not change anything else in a seeded

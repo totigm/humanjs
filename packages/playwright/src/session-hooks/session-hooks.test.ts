@@ -2,6 +2,7 @@ import type { ActionResult, HumanPlugin } from '@humanjs/core';
 import type { Page } from 'playwright';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { createHuman, type Human } from '../index';
+import { PLAIN_SPOT } from '../internal/mock-actions';
 import { mockScroller } from '../internal/mock-scroll';
 
 /** A page whose only action worth the name is `goto`, which `fails` can make throw. */
@@ -117,7 +118,7 @@ describe('the value a plugin gets', () => {
         focus: async () => undefined,
         pressSequentially: async () => undefined,
         selectOption: async () => ['pro'],
-        evaluate: async () => ({ text: 'a secret in three words', tag: 'p' }),
+        evaluate: async () => ({ text: 'a secret in three words', tag: 'p', ...PLAIN_SPOT }),
       }),
       evaluate: scroller.evaluate,
       keyboard: { insertText: async () => undefined },

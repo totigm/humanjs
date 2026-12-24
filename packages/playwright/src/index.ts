@@ -305,6 +305,11 @@ export interface Human {
    * without implying interaction with what's under it (pre-press
    * placement, canvas painting, cinematic beats).
    *
+   * Like any approach it can go a few pixels too far and come back, also while
+   * a button you pressed yourself is down, where a canvas or a slider sees it.
+   * For strokes that have to end exactly, use {@link Human.drag} or set
+   * `mouse.overshootProbability` to `0`.
+   *
    * In `speed: 'instant'`, dispatches one `mouse.move()` at the resolved
    * coordinates.
    */
@@ -787,6 +792,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   const sideRng = streamFor('side');
   const scanRng = streamFor('scan');
   const overshootRng = streamFor('overshoot');
+  const reaimRng = streamFor('reaim');
   const speed = options.speed ?? 'human';
   const plugins = options.plugins ?? [];
   const pointer = await resolvePointer(page, options.pointer ?? 'auto');
@@ -909,6 +915,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     rng,
     sideRng,
     overshootRng,
+    reaimRng,
     speed,
     getMousePosition: () => lastMousePosition,
     setMousePosition: (point: Point) => {
