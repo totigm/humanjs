@@ -99,6 +99,7 @@ export async function executeType(
     if (step.isTypo) typos++;
     if (step.isCorrection) corrections++;
   }
+  noteKey(ctx.page);
 
   return { characters: text.length, typos, corrections };
 }
@@ -168,6 +169,7 @@ async function fillWholeValue(
   await ctx.beforeInput?.(locator);
   try {
     await locator.fill(value);
+    noteKey(ctx.page);
   } catch (error) {
     // Playwright writes the value into the call log, which its errors carry as
     // a `log` and as part of the message.
@@ -245,6 +247,7 @@ export async function executePaste(
   }
   await ctx.beforeInput?.(locator);
   await ctx.page.keyboard.insertText(value);
+  noteKey(ctx.page);
   return { characters: value.length };
 }
 
@@ -292,6 +295,7 @@ export async function executeClear(target: Locator | string, ctx: KeyboardContex
   if (beatMs > 0) await sleep(beatMs);
   if (isPicked) await locator.clear();
   else await ctx.page.keyboard.press('Delete');
+  noteKey(ctx.page);
 }
 
 /**
@@ -510,11 +514,35 @@ export interface PressResult {
  * await human.press('Control+C');          // literal Ctrl+C
  * await human.press('Mod++');              // zoom in
  * ```
+ *
+ * A key that comes right after another waits for the time the personality takes
+ * between two keys of a word: two in the same instant is something no hand
+ * does, and a page that needs a moment to handle the first misses the second.
+ * The wait counts from the last key, so there is none left after a click or a
+ * pause, and none at all in `speed: 'instant'`.
+ *
+ * `ctx.rng` is a stream of its own for these. One draw per press, whether or
+ * not there is anything to wait for: that depends on the clock.
  */
 export async function executePress(key: KeyOrChord, ctx: KeyboardContext): Promise<PressResult> {
   const dispatched = resolveChord(key);
+  if (ctx.speed !== 'instant') {
+    const { baseDelayMs, delayJitter } = ctx.personality.typing;
+    const gap = computeDwellTime(baseDelayMs, delayJitter, ctx.personality, ctx.speed, ctx.rng);
+    const last = lastKeyAt.get(ctx.page) ?? Number.NEGATIVE_INFINITY;
+    await sleep(last + gap - performance.now());
+  }
   await ctx.page.keyboard.press(dispatched);
+  noteKey(ctx.page);
   return { dispatched };
+}
+
+/** When the last key was sent to each page, for the gap to the next one. */
+const lastKeyAt = new WeakMap<Page, number>();
+
+/** To be called at the end of an action that a person ends on a key. */
+function noteKey(page: Page): void {
+  lastKeyAt.set(page, performance.now());
 }
 
 /**

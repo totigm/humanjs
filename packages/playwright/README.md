@@ -247,6 +247,8 @@ await human.press('Ctrl+Shift+Alt+K' as KeyOrChord);
 
 Why a cast? Including a `(string & {})` escape hatch in the type collapses TypeScript's literal-template IntelliSense, so `'Shift+...'` completions disappear. Autocomplete wins for the 95% case; the cast handles the 5%.
 
+**Keys keep a human distance.** A `press` right after another key, from `press` or at the end of a `type`, waits for as long as the personality takes between two keys of a word. After a click or a pause there is nothing left to wait for, and in `'instant'` there never is.
+
 **Press does NOT move the cursor** — keyboard input dispatches against focus, not cursor position. Compose with `click` / `hover` / `move` when you need both.
 
 ### Typing

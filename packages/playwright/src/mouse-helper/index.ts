@@ -396,11 +396,20 @@ function installScript(config: HelperConfig) {
     // The pointer does not have to move for that: a dialog with a document in
     // it can open under one that is resting, and close again. All that either
     // side gets then is this event, with where the pointer is.
+    //
+    // Chromium sends it with a frame it draws after the one that shows the
+    // change, and a page that holds still may not have another. So as long as
+    // the cursor is in there, anything that changes out here asks for two.
+    const changes = new MutationObserver(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => undefined));
+    });
     document.addEventListener(
       'mouseover',
       (e: MouseEvent) => {
+        changes.disconnect();
         if (e.target instanceof Element && /^i?frame$/i.test(e.target.tagName)) {
           cursor.style.opacity = '0';
+          changes.observe(document, { attributes: true, childList: true, subtree: true });
         } else if (!touchMode && cursor.style.opacity === '0') {
           onMove(e);
         }
