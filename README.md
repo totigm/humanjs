@@ -29,16 +29,12 @@
 
 ## Why
 
-Modern websites are increasingly hostile to all browser automation, and they can't tell the difference between a scraper and an AI agent acting on a user's instructions. Cloudflare, DataDome, PerimeterX read your mouse trajectory and interaction rhythm — and they block on it.
+Playwright drives a page faster than anyone uses it. The cursor teleports, fields fill at once, and nothing waits to be read. For most automation that is what you want. It gets in the way when the pace is part of the job:
 
-If you're building:
-
-- **AI agents** that book flights, fill forms, or monitor accounts on behalf of users
+- **AI agents** whose work somebody watches, reviews, or takes over
 - **QA tests** where race conditions, debounced inputs, or animation states only break at real-user pace
-- **Demos and walkthroughs** that need to look human-paced instead of robotic
-- **Onboarding recordings** or supervised agent monitoring
-
-…then your robotic Playwright runs are the problem.
+- **Demos and walkthroughs** a viewer has to be able to follow
+- **Onboarding recordings** that show the product the way people use it
 
 HumanJS makes interactions feel natural. Curved mouse paths. Typing rhythm with hesitation. Reading dwell time based on word count. Configurable personalities. Drop-in for Playwright.
 
