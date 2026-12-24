@@ -23,7 +23,7 @@
 
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { BrowserContext, Page } from 'playwright';
+import type { Browser, Page } from 'playwright';
 import type { CliOptions } from '../args';
 import { launchBrowser } from '../browser';
 import type { MediaSettings } from '../media';
@@ -158,20 +158,26 @@ export function describeResult(result: ConditionResult, movement: Movement): str
 }
 
 /**
- * Loads the page in a fresh tab under `media` and captures it with time
- * held still. A fresh tab each time, so no state from the previous
- * condition — a scroll position, a dismissed banner — leaks into this one.
+ * Loads the page under `media` and captures it with time held still. In a
+ * profile of its own each time: a page that remembers its first visit (the
+ * theme it picked, a banner it already showed) would otherwise answer every
+ * later condition from memory.
  */
 async function capture(
-  context: BrowserContext,
+  browser: Browser,
   url: string,
   media: MediaSettings | null,
+  options: CliOptions,
 ): Promise<Buffer> {
-  const page = await context.newPage();
+  // On the context, so a page that reads the preference once at boot sees it.
+  const context = await browser.newContext({
+    viewport: options.viewport,
+    ...BASELINE_MEDIA,
+    ...media,
+  });
   try {
-    // Before navigating, so a page that reads the preference once at boot
-    // still sees it. The baseline needs nothing: the context carries it.
-    if (media) await page.emulateMedia(media);
+    if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
+    const page = await context.newPage();
     // Paused before the first script runs, not after load: a clock that
     // runs in real time until the capture puts every timer-driven element
     // somewhere different on each load.
@@ -184,7 +190,7 @@ async function capture(
     await page.clock.runFor(SETTLE_MS);
     return await page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide' });
   } finally {
-    await page.close();
+    await context.close();
   }
 }
 
@@ -299,25 +305,32 @@ export async function runCheck(url: string, options: CliOptions): Promise<void> 
   const outDir = options.outDir ?? DEFAULT_OUT_DIR;
   await mkdir(outDir, { recursive: true });
 
-  const browser = await launchBrowser({ headless: options.headless });
+  const { headless } = options;
+  const browser = await launchBrowser({ headless });
+  const load = async (media: MediaSettings | null): Promise<Buffer> => {
+    if (media?.forcedColors !== 'active') return capture(browser, url, media, options);
+    const highContrast = await launchBrowser({ headless, highContrast: true });
+    try {
+      return await capture(highContrast, url, media, options);
+    } finally {
+      await highContrast.close();
+    }
+  };
+
   const results: ConditionResult[] = [];
   let movement: Movement = { movingPixels: 0, strayPixels: 0, totalPixels: 0 };
   try {
-    const context = await browser.newContext({ viewport: options.viewport, ...BASELINE_MEDIA });
-    if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
     // A blank tab to compare screenshots in, kept apart from the page.
-    const workbench = await context.newPage();
+    const workbench = await browser.newPage();
 
     let baseline: { readonly image: Buffer; readonly again: Buffer } | null = null;
     for (const { name, media, visibleInStill } of CONDITIONS) {
-      const image = await capture(context, url, media);
+      const image = await load(media);
       const file = join(outDir, `${name}.png`);
       await writeFile(file, image);
 
       if (baseline === null) {
-        const measured = await measureMovement(workbench, image, () =>
-          capture(context, url, media),
-        );
+        const measured = await measureMovement(workbench, image, () => load(media));
         movement = measured;
         baseline = { image, again: measured.again };
         results.push({ name, file, verdict: 'same', visibleInStill });

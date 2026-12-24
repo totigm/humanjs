@@ -347,9 +347,21 @@ export async function opening<T>(
   }
 }
 
-/** Launches Chromium for a command that drives the browser itself. */
-export function launchBrowser(options: { readonly headless: boolean }): Promise<Browser> {
-  return opening(() => chromium.launch({ headless: options.headless }), options);
+/**
+ * Launches Chromium for a command that drives the browser itself.
+ *
+ * `highContrast` starts it the way a machine in high contrast mode does.
+ * Emulating forced colors on a page is enough to look at it, and not to take a
+ * full-page screenshot: Chromium paints that one with the colors the browser
+ * was started with, and goes on with those afterwards.
+ */
+export function launchBrowser(options: {
+  readonly headless: boolean;
+  readonly highContrast?: boolean;
+}): Promise<Browser> {
+  const { headless, highContrast } = options;
+  const args = highContrast ? ['--force-high-contrast'] : [];
+  return opening(() => chromium.launch({ headless, args }), options);
 }
 
 /**

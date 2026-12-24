@@ -1,4 +1,9 @@
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { parseArgs } from '../args';
+import { launchBrowser } from '../browser';
 import {
   BASELINE_MEDIA,
   CONDITIONS,
@@ -7,7 +12,10 @@ import {
   describeResult,
   judge,
   measureMovement,
+  runCheck,
 } from './check';
+
+vi.mock('../browser', () => ({ launchBrowser: vi.fn() }));
 
 describe('CONDITIONS', () => {
   it('starts from a baseline with no emulation', () => {
@@ -244,5 +252,83 @@ describe('describeResult', () => {
     expect(line).toContain('a still cannot show this');
     expect(line).toContain('--reduced-motion --record');
     expect(line).not.toContain('identical to baseline');
+  });
+});
+
+describe('runCheck', () => {
+  let outDir: string;
+
+  beforeEach(async () => {
+    outDir = await mkdtemp(join(tmpdir(), 'humanjs-check-'));
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    await rm(outDir, { recursive: true, force: true });
+  });
+
+  interface Media {
+    readonly colorScheme: string;
+    readonly forcedColors: string;
+  }
+
+  /**
+   * Checks a page, given its color for each visit, and returns the report.
+   * `profile` is what the page left in the browser on earlier visits.
+   */
+  async function report(
+    colorFor: (media: Media, profile: Map<string, string>) => number,
+  ): Promise<string> {
+    vi.mocked(launchBrowser).mockImplementation(async ({ highContrast }) => {
+      const newContext = async (media: Media) => {
+        const profile = new Map<string, string>();
+        const newPage = async () => ({
+          ...workbench,
+          clock: { install: async () => {}, pauseAt: async () => {}, runFor: async () => {} },
+          goto: async () => null,
+          // As Chromium does: a full page comes out in the colors the browser
+          // was started with, whatever the page was told to emulate.
+          screenshot: async () =>
+            screenshot(() =>
+              colorFor({ ...media, forcedColors: highContrast ? 'active' : 'none' }, profile),
+            ),
+        });
+        return { newPage, setDefaultTimeout: () => {}, close: async () => {} };
+      };
+      const browser = {
+        newContext,
+        newPage: async () => workbench,
+        close: async () => {},
+      };
+      return browser as unknown as Awaited<ReturnType<typeof launchBrowser>>;
+    });
+
+    const log = vi.spyOn(console, 'log').mockImplementation(() => {});
+    const { options } = parseArgs(['check', 'https://example.test', '--out', outDir]);
+    await runCheck('https://example.test', options);
+    return log.mock.calls.join('\n');
+  }
+
+  /** What the report says about one condition. */
+  const verdictOn = (name: string, text: string): string =>
+    text
+      .slice(text.indexOf(`  ${name}`))
+      .split('\n')
+      .slice(0, 2)
+      .join(' ');
+
+  it('sees forced colors on a full page', async () => {
+    const text = await report(({ forcedColors }) => (forcedColors === 'active' ? BLACK : WHITE));
+    expect(verdictOn('forced-colors', text)).toContain('renders differently');
+    expect(verdictOn('dark', text)).toContain('identical');
+  });
+
+  it('asks a page that remembers its first theme from scratch every time', async () => {
+    const text = await report(({ colorScheme }, profile) => {
+      const theme = profile.get('theme') ?? colorScheme;
+      profile.set('theme', theme);
+      return theme === 'dark' ? BLACK : WHITE;
+    });
+    expect(verdictOn('dark', text)).toContain('renders differently');
   });
 });
