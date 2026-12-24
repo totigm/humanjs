@@ -21,7 +21,7 @@
  * implying a verdict it cannot support.
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright';
 import type { CliOptions } from '../args';
@@ -308,8 +308,6 @@ export async function measureMovement(
 /** Returns false when what answered was an error page. */
 export async function runCheck(url: string, options: CliOptions): Promise<boolean> {
   const outDir = options.outDir ?? DEFAULT_OUT_DIR;
-  await mkdir(outDir, { recursive: true });
-
   const { headless } = options;
   const browser = await launchBrowser({ headless });
   const load = async (media: MediaSettings | null): Promise<Capture> => {

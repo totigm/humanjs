@@ -12,9 +12,9 @@
  * the only variable on screen is the motion.
  */
 
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { type CliOptions, DEFAULT_PERSONALITY, UsageError } from '../args';
 import { assertRecordFormat, recordNeedsFrames } from '../export';
@@ -131,9 +131,6 @@ export async function runCompare(url: string, options: CliOptions): Promise<void
   }
   const personality = options.personality ?? DEFAULT_PERSONALITY;
 
-  // Now rather than when the video is ready: a folder that cannot be created
-  // should not cost two recordings.
-  await mkdir(dirname(output), { recursive: true });
   const dir = await mkdtemp(join(tmpdir(), 'humanjs-compare-'));
   try {
     // The pace is what is being compared, so both lanes set their own and

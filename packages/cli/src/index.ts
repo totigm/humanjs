@@ -19,13 +19,14 @@
 import { inspect, stripVTControlCharacters } from 'node:util';
 import { type CliOptions, normalizeUrl, parseArgs, UsageError } from './args';
 import { SetupError } from './browser';
-import { runCheck } from './commands/check';
+import { DEFAULT_OUT_DIR, runCheck } from './commands/check';
 import { DEFAULT_OUTPUT, runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
 import { runReplay } from './commands/replay';
 import { runScript } from './commands/run';
 import { exitOnSignals } from './exit';
 import { assertRecordFormat, recordNeedsFrames, viewportSuffix } from './export';
+import { prepareFile, prepareFolder } from './output';
 import { explainPageError, PageError } from './page-error';
 import { requireFfmpeg } from './session';
 import { sweep } from './sweep';
@@ -193,6 +194,14 @@ async function main(): Promise<void> {
   if (record !== undefined && recordNeedsFrames(assertRecordFormat(record))) await requireFfmpeg();
 
   const runs = sweep(record === undefined ? options : { ...options, record }, viewports);
+  for (const scoped of runs) {
+    if (scoped.record !== undefined) {
+      const reads = command === 'run' || command === 'replay' ? target : undefined;
+      await prepareFile(scoped.record, reads);
+    }
+    if (command === 'check') await prepareFolder(scoped.outDir ?? DEFAULT_OUT_DIR);
+  }
+
   let allPassed = true;
   for (const scoped of runs) {
     if (runs.length > 1) console.log(`\n── ${viewportSuffix(scoped.viewport)} ──`);
