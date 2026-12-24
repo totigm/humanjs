@@ -22,7 +22,7 @@ import { z } from 'zod';
 import type { ToolContext } from '../context';
 import { assertCanWrite, resolveImageType, resolveOutputPath, writeOutput } from '../output';
 import { pageContent } from '../page-content';
-import { readAttribute, readHtml } from '../page-functions';
+import { hasLostForcedColors, readAttribute, readHtml } from '../page-functions';
 import { shownUrl } from '../redact';
 import {
   HTML_SWEEP_LIMIT,
@@ -126,6 +126,14 @@ export function registerInspectionTools(server: McpServer, { sessions, env }: To
       const buffer = selector
         ? await page.locator(selector).screenshot(options)
         : await human.screenshot({ fullPage: fullPage ?? false, ...options });
+      if (await page.locator(':root').evaluate(hasLostForcedColors)) {
+        // From Chromium 159 on, capturing more than the window ends them, for
+        // this image and for the page. Asking again brings them back.
+        await human.emulateMedia({ forcedColors: 'active' });
+        throw new Error(
+          'No screenshot: this browser drops the emulated forced colors from an image larger than the window, and it would have shown the page in its normal colors. The page is in forced colors again. Capture the viewport instead (no fullPage or selector), and use human_scroll to get to the rest.',
+        );
+      }
 
       // Always pair the image with a line of text. An image-only result is
       // rendered as "Tool ran without output or errors" by MCP clients that
