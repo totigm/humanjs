@@ -36,6 +36,7 @@ Common root scripts (all fan out across the workspace via turbo):
 | `pnpm lint` | Biome check |
 | `pnpm lint:fix` | Biome check + autofix |
 | `pnpm check:exports` | `publint --strict` on every package |
+| `pnpm check:packed` | Pack every package, install the tarballs in an empty project, and use them |
 | `pnpm test:integration` | The `*.integration.test.ts` suites, in a real Chromium |
 
 To work on a single package, scope it: `pnpm --filter @humanjs/playwright build`. The `pnpm demo:*` scripts run the examples in `apps/examples` against a live browser.

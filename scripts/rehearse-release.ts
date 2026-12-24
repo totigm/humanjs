@@ -11,6 +11,7 @@
  *   changeset version       what the "Version Packages" pull request does
  *   install, build          from the lockfile that pull request leaves behind
  *   publish-plan, pack      in the job that has no credentials
+ *   (scripts/smoke-packed.ts tries the tarballs before they go further)
  *   publish --from-pack-dir in the job that has them
  *
  * The registry is a server in this process. It knows no packages, so every
@@ -20,48 +21,20 @@
  * pnpm takes `dry-run` from its environment depends on its version.
  */
 
-import { type SpawnOptions, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { capture, publicPackages, root, run } from './workspace.ts';
 
 const SCOPE = '@humanjs';
-const root = join(import.meta.dirname, '..');
-
-interface Manifest {
-  name: string;
-  version: string;
-  private?: boolean;
-  publishConfig?: Record<string, string>;
-}
 
 /** The part of changesets' `publish-plan.json` this script reads. */
 interface PackedPlan {
   plan: { name: string; version: string; tarball: { path: string; integrity: string } }[][];
 }
-
-function run(command: string, args: string[], options: SpawnOptions = {}): Promise<string> {
-  // Not the sync variants: the registry answers from this same process.
-  return new Promise((resolve, reject) => {
-    const env = { ...process.env, ...options.env, CI: 'true' }; // No prompts, no spinners.
-    const child = spawn(command, args, { stdio: 'inherit', ...options, env });
-    let output = '';
-    child.stdout?.on('data', (chunk) => {
-      output += chunk;
-    });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0) resolve(output);
-      else reject(new Error(`\`${command} ${args.join(' ')}\` exited with code ${code}.`));
-    });
-  });
-}
-
-const capture = (command: string, args: string[], options: SpawnOptions) =>
-  run(command, args, { ...options, stdio: ['ignore', 'pipe', 'inherit'] });
 
 /**
  * Clones HEAD, then lays the working tree over it, so that uncommitted changes
@@ -95,7 +68,11 @@ async function cloneWorkingTree(into: string): Promise<void> {
   await run('git', ['config', 'user.email', 'rehearsal@localhost'], { cwd: into });
 }
 
-/** Knows no packages, accepts every upload, and remembers its sha256. */
+/**
+ * Knows no packages, accepts every upload, and remembers its sha256. It answers
+ * from this process, so whatever talks to it has to be awaited, not run with
+ * `spawnSync`.
+ */
 async function startRegistry() {
   const received = new Map<string, string>();
   const server = createServer((request, response) => {
@@ -118,16 +95,6 @@ async function startRegistry() {
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
   const { port } = server.address() as AddressInfo;
   return { host: `127.0.0.1:${port}`, received, close: () => server.close() };
-}
-
-async function publicPackages(repo: string): Promise<Manifest[]> {
-  const folders = await readdir(join(repo, 'packages'));
-  const manifests = await Promise.all(
-    folders.map(async (folder): Promise<Manifest> => {
-      return JSON.parse(await readFile(join(repo, 'packages', folder, 'package.json'), 'utf8'));
-    }),
-  );
-  return manifests.filter((manifest) => !manifest.private);
 }
 
 /**
@@ -158,7 +125,8 @@ async function assertIsolated(repo: string, env: NodeJS.ProcessEnv, registryHost
   if (configured.trim() !== `http://${registryHost}/`) {
     throw new Error(`pnpm would publish to ${configured.trim()}, not to the rehearsal registry.`);
   }
-  for (const { name, publishConfig } of await publicPackages(repo)) {
+  for (const { manifest } of await publicPackages(repo)) {
+    const { name, publishConfig } = manifest;
     const redirect = Object.keys(publishConfig ?? {}).find((key) => key.endsWith('registry'));
     if (redirect || !name.startsWith(`${SCOPE}/`)) {
       throw new Error(`${name} would not be published to the rehearsal registry.`);
@@ -192,7 +160,9 @@ async function rehearse(workspace: string): Promise<void> {
   await run('pnpm', ['install', '--frozen-lockfile', '--silent'], { cwd: repo });
   await run('pnpm', ['build:packages', '--output-logs=errors-only'], { cwd: repo });
 
-  const expected = (await publicPackages(repo)).map(({ name, version }) => `${name}@${version}`);
+  const expected = (await publicPackages(repo)).map(
+    ({ manifest }) => `${manifest.name}@${manifest.version}`,
+  );
   const registry = await startRegistry();
   try {
     const env = await isolatedEnv(workspace, registry.host);
@@ -201,6 +171,9 @@ async function rehearse(workspace: string): Promise<void> {
     step('Plan and pack');
     await changeset(['publish-plan', '--output', planFile], env);
     await changeset(['pack', '--out-dir', packDir, '--from-publish-plan', planFile], env);
+
+    step('Install the tarballs in an empty project, and use them');
+    await run('node', ['scripts/smoke-packed.ts', join(packDir, 'packages')], { cwd: repo });
 
     step('Publish the tarballs');
     await changeset(['publish', '--from-pack-dir', packDir], {
