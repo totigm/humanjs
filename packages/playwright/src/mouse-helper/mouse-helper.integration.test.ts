@@ -273,5 +273,38 @@ describe('installMouseHelper (integration)', () => {
         }
       });
     }
+
+    // Chromium tells the page with one more frame than it takes to show the
+    // change, which a still page does not always draw. Hence the many times.
+    for (const [how, close] of [
+      ['is removed', (frame: HTMLElement) => frame.remove()],
+      ['is hidden', (frame: HTMLElement) => frame.style.setProperty('display', 'none')],
+    ] as const) {
+      it(`gets the cursor back every time a frame ${how}`, { timeout: 60_000 }, async () => {
+        const context = await browser.newContext({ viewport: { width: 800, height: 600 } });
+        try {
+          await installMouseHelper(context);
+          const closings = async () => {
+            const page = await context.newPage();
+            await page.goto('data:text/html,<body style="margin:0">text</body>');
+            await page.mouse.move(300, 300, { steps: 5 });
+            for (let i = 0; i < 12; i++) {
+              const frame = await page.evaluateHandle(() => {
+                const frame = document.createElement('iframe');
+                frame.style.cssText =
+                  'position:absolute;left:200px;top:200px;width:300px;height:200px;border:0';
+                return document.body.appendChild(frame);
+              });
+              await expect.poll(() => showing(page), { timeout: 5000 }).not.toContain('page');
+              await frame.evaluate(close);
+              await expect.poll(() => showing(page), { timeout: 5000 }).toContain('page');
+            }
+          };
+          await Promise.all(Array.from({ length: 4 }, closings));
+        } finally {
+          await context.close();
+        }
+      });
+    }
   });
 });
