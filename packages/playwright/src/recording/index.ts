@@ -10,6 +10,8 @@ import {
 } from './codegen';
 import { runFfmpeg } from './ffmpeg';
 import { resolveRecordingFormat } from './format';
+import type { ImageSize } from './image-size';
+import { replaceFile } from './output-file';
 
 export type { HumanJSScriptOptions, PlaywrightTestOptions } from './codegen';
 export { generateHumanJS, generatePlaywrightTest } from './codegen';
@@ -322,7 +324,6 @@ export class Recording {
     const ffmpegPreset = options.preset ?? preset.preset;
     const tune = options.tune ?? preset.tune;
 
-    await mkdir(dirname(outputPath), { recursive: true });
     const source = await this.#exportSource(capture);
 
     // Frames arrive unevenly: a busy page is shot less often, and a still one
@@ -331,7 +332,7 @@ export class Recording {
     // next to nothing and is what makes the file last as long as the session.
     // With a variable rate, the final still picture of a recording is cut off
     // in players that trust the header.
-    const filters = [`fps=${capture.fps}`];
+    const filters = [...source.filters, `fps=${capture.fps}`];
     const args: string[] = ['-y', ...source.input];
 
     if (ext === '.mp4') {
@@ -355,7 +356,9 @@ export class Recording {
       );
     }
 
-    await runFfmpeg([...args, ...source.length, outputPath]);
+    await replaceFile(outputPath, (path) =>
+      runFfmpeg([...args, ...source.length, '-f', ext.slice(1), path]),
+    );
     return outputPath;
   }
 
@@ -378,10 +381,9 @@ export class Recording {
     }
 
     const { fps = 15, width } = options;
-    await mkdir(dirname(outputPath), { recursive: true });
     const source = await this.#exportSource(capture);
 
-    const filterSteps: string[] = [`fps=${fps}`];
+    const filterSteps: string[] = [...source.filters, `fps=${fps}`];
     if (width !== undefined) {
       filterSteps.push(`scale=${width}:-1:flags=lanczos`);
     }
@@ -409,18 +411,22 @@ export class Recording {
       '1',
       palettePath,
     ]);
-    await runFfmpeg([
-      '-y',
-      ...source.input,
-      '-i',
-      palettePath,
-      '-filter_complex',
-      `[0:v]${preFilter}[frames];[frames][1:v]paletteuse=dither=bayer:bayer_scale=5`,
-      '-loop',
-      '0',
-      ...source.length,
-      outputPath,
-    ]);
+    await replaceFile(outputPath, (path) =>
+      runFfmpeg([
+        '-y',
+        ...source.input,
+        '-i',
+        palettePath,
+        '-filter_complex',
+        `[0:v]${preFilter}[frames];[frames][1:v]paletteuse=dither=bayer:bayer_scale=5`,
+        '-loop',
+        '0',
+        ...source.length,
+        '-f',
+        'gif',
+        path,
+      ]),
+    );
 
     return outputPath;
   }
@@ -457,6 +463,8 @@ export class Recording {
     /** Where this export can put its own working files; add an extension. */
     readonly name: string;
     readonly input: readonly string[];
+    /** Filters that make every frame the same size. They go before any other. */
+    readonly filters: readonly string[];
     /**
      * Output options that end the file when the recording ended. The list
      * alone does not settle it: how long the final picture stays is something
@@ -469,9 +477,20 @@ export class Recording {
     const list = `${name}.txt`;
     const totalMs = Math.max(1, capture.stoppedAtMs - capture.startedAtMs);
     await writeFile(list, buildConcatFile(capture.frames, totalMs), 'utf8');
+    const canvas = canvasFor(capture.frames);
     return {
       name,
-      input: ['-f', 'concat', '-safe', '0', '-i', list],
+      // ffmpeg starts its filters over when the size of the frames changes, and
+      // `fps` with them, which then forgets what it was in the middle of. The
+      // one filter that gets the frames as they come is told to expect that.
+      input: [
+        ...(canvas === null ? [] : ['-reinit_filter', '0']),
+        ...['-f', 'concat', '-safe', '0', '-i', list],
+      ],
+      filters:
+        canvas === null
+          ? []
+          : [`pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2:eval=frame`],
       length: ['-t', (totalMs / 1000).toFixed(3)],
     };
   }
@@ -559,6 +578,29 @@ export class Recording {
   async [Symbol.asyncDispose](): Promise<void> {
     await this.dispose();
   }
+}
+
+/**
+ * The size of a video of these frames: room for the widest and for the tallest,
+ * so that a page that changed size on the way is shown whole and at its own
+ * scale. Null when they are all alike and there is nothing to do.
+ */
+function canvasFor(frames: CaptureResult['frames']): ImageSize | null {
+  const sizes = frames.flatMap(({ size }) => size ?? []);
+  const canvas = sizes.reduce(
+    (room, { width, height }) => ({
+      width: Math.max(room.width, width),
+      height: Math.max(room.height, height),
+    }),
+    { width: 0, height: 0 },
+  );
+  const fills = ({ width, height }: ImageSize): boolean =>
+    width === canvas.width && height === canvas.height;
+  if (sizes.every(fills)) return null;
+  // Colour is stored for every second pixel, and `pad` would round an odd side
+  // down, to less than the frame it has to hold.
+  const even = (side: number): number => side + (side % 2);
+  return { width: even(canvas.width), height: even(canvas.height) };
 }
 
 /**

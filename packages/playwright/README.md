@@ -441,8 +441,10 @@ await browser.close();
 `human.record(cb)` polls `page.screenshot()` at the target FPS, writes each frame to a temp directory, then assembles them via ffmpeg when you call an exporter:
 
 - `rec.save(path)` — picks the exporter from the extension: `.mp4` `.webm` `.gif` `.json` `.spec.ts` / `.test.ts` `.ts`. Anything else is refused before any work is done.
-- `rec.toVideo(path)` — `.mp4` (H.264 / yuv420p) or `.webm` (VP9). H.264 needs even sides, so an `.mp4` of an odd viewport (375×667, say) loses its last column or row of pixels.
+- `rec.toVideo(path)` — `.mp4` (H.264 / yuv420p) or `.webm` (VP9). H.264 needs even sides, so an `.mp4` of an odd viewport (375×667, say) loses its last column or row of pixels. If the page changes size while you record, the video has room for the largest, and shows each at its own scale.
 - `rec.toGif(path, { fps?, width? })` — palette-optimized animated GIF (`palettegen` + `paletteuse`, Bayer dither). Defaults to 15 fps, source viewport size.
+
+A recording that should begin on a page takes it as an option: `human.record({ url: 'https://example.com' }, fn)`. The video starts once the page has loaded, and opening it is the first step of the timeline and of exported code. A `human.goto()` inside the callback works too, and shows the page loading.
 
 Both exporters are **repeatable and interleavable** — they read the captured frames, they don't consume them. Want an mp4 for the landing page *and* a GIF for the README from the same recording? Just call both:
 

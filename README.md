@@ -148,6 +148,8 @@ await recording.toHumanJS('checkout.ts');         // runnable HumanJS script
 await recording.toPlaywright('checkout.spec.ts'); // @playwright/test spec (humanized)
 ```
 
+Video and GIF need ffmpeg, which `@humanjs/playwright` does not install for you: `npm install ffmpeg-static`, or [another way to provide it](./packages/playwright/README.md#getting-ffmpeg). The other formats need nothing.
+
 Replay a recorded timeline against a live page — driven through the same humanized
 primitives, with per-step pass/fail and stop-at-first-failure (no `@playwright/test` needed):
 

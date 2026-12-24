@@ -1,8 +1,9 @@
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sleep } from '@humanjs/core';
-import type { Page } from 'playwright';
+import type { Frame, Page } from 'playwright';
 import { createFramesDir, removeFramesDir, sweepAbandonedFrames } from './frames-dir';
+import { type ImageSize, imageSize } from './image-size';
 import type { RecordingQuality } from './index';
 
 /**
@@ -25,6 +26,20 @@ const MAX_CONSECUTIVE_SCREENSHOT_FAILURES = 10;
  */
 const MIN_SCREENSHOT_WAIT_MS = 500;
 const MAX_SCREENSHOT_WAIT_MS = 30_000;
+
+/**
+ * How long to wait for the first one. It is taken before the callback starts,
+ * so there is no navigation to lose it to, and a browser that was only just
+ * launched takes its time.
+ */
+const FIRST_SCREENSHOT_WAIT_MS = 5000;
+
+/**
+ * Longest wait for the second. How long the first took says more about the
+ * browser starting than about the page, and the second is the likeliest to be
+ * lost to a navigation, so it is not waited for on that evidence.
+ */
+const SECOND_SCREENSHOT_WAIT_MS = 2000;
 
 /**
  * How many frames may be on their way to disk at once. Past that the loop
@@ -76,6 +91,8 @@ export function describeDroppedFrames(dropped: number, attempted: number, reason
 export interface CapturedFrame {
   readonly path: string;
   readonly tMs: number;
+  /** The size of the picture, which changes when the viewport does. */
+  readonly size?: ImageSize;
 }
 
 /** Outcome of a finalized capture session. */
@@ -91,8 +108,10 @@ export interface CaptureResult {
   readonly preset?: RecordingQuality;
   /**
    * Frames the loop tried to take and lost, to a failed screenshot or a
-   * failed write. `stop()` has already reported the count once on stderr;
-   * it is here so a caller can judge for itself whether the take is usable.
+   * failed write. A shot that a navigation or the end of the recording
+   * overtakes is not one of them: the page it was of is gone. `stop()` has
+   * already reported the count once on stderr; it is here so a caller can
+   * judge for itself whether the take is usable.
    */
   readonly droppedFrames: number;
   /**
@@ -151,6 +170,9 @@ export interface CaptureSession {
  * what the page is doing. A screenshot identical to the last one is not
  * stored again: the frame already on disk simply lasts longer.
  *
+ * Resolves with the first picture taken, so that a recording has one whatever
+ * the page does next, and so that a `goto` right after cannot overtake it.
+ *
  * Caller is responsible for invoking either `stop()` (happy path) or
  * `abort()` (error path) to release resources.
  */
@@ -176,7 +198,7 @@ export async function startCapture(
   let screenshots = 0;
   // The last picture kept, to tell whether the page has changed since.
   let lastKept: Buffer | null = null;
-  let screenshotWaitMs = MIN_SCREENSHOT_WAIT_MS;
+  let screenshotWaitMs = FIRST_SCREENSHOT_WAIT_MS;
   // Reset by every successful screenshot; only an unbroken run counts.
   let consecutiveFailures = 0;
   // Every frame lost over the whole capture, whatever the cause, and why the
@@ -198,7 +220,7 @@ export async function startCapture(
     const path = join(dir, `frame_${String(idx).padStart(6, '0')}.${ext}`);
     try {
       await writeFile(path, buf);
-      frames.push({ path, tMs });
+      frames.push({ path, tMs, size: imageSize(buf) });
     } catch (err) {
       failedWrites += 1;
       firstDropReason ??= headline(err);
@@ -209,64 +231,108 @@ export async function startCapture(
     }
   };
 
-  const startedAtMs = Date.now();
+  // Counts the documents the page has gone through. Chromium drops a shot that
+  // is in flight when the next one arrives, or never answers it.
+  let navigations = 0;
+  const onNavigated = (frame: Frame): void => {
+    if (frame === page.mainFrame()) navigations += 1;
+  };
+  page.on('framenavigated', onNavigated);
+
+  // When the shot was due that the next one stands in for, if any are owed.
+  let missedAtMs: number | null = null;
+
+  /** Takes one shot, and stores it unless the page looks the same. Returns why it could not. */
+  const shoot = async (): Promise<{ readonly error: unknown } | null> => {
+    const shotAt = Date.now();
+    try {
+      const buf = await page.screenshot({
+        type: format,
+        quality: format === 'jpeg' ? quality : undefined,
+        timeout: screenshotWaitMs,
+      });
+      screenshotWaitMs = Math.max(MIN_SCREENSHOT_WAIT_MS, 4 * (Date.now() - shotAt));
+      consecutiveFailures = 0;
+      screenshots += 1;
+      // Once stopped there is no time left to show it in, so it stands for all
+      // of what was missed.
+      const tMs = Math.max(0, (stopped ? (missedAtMs ?? shotAt) : shotAt) - startedAtMs);
+      missedAtMs = null;
+      if (lastKept === null || !buf.equals(lastKept)) {
+        lastKept = buf;
+        while (writes.size >= MAX_PENDING_WRITES) await Promise.race(writes);
+        const write: Promise<void> = save(buf, tMs).finally(() => {
+          writes.delete(write);
+        });
+        writes.add(write);
+      }
+      return null;
+    } catch (error) {
+      missedAtMs ??= shotAt;
+      return { error };
+    }
+  };
+
+  /**
+   * Counts a shot that failed. Treated the way a failed write is: drop the
+   * frame, keep the recording. A single `Page.captureScreenshot` protocol error
+   * is ordinary on a page under load — a heavy animation or a font swap is
+   * enough — and losing the entire take over one missed frame is the wrong
+   * trade.
+   */
+  const countFailure = (error: unknown): void => {
+    consecutiveFailures += 1;
+    failedScreenshots += 1;
+    if (error instanceof Error && error.name === 'TimeoutError') {
+      screenshotWaitMs = Math.min(2 * screenshotWaitMs, MAX_SCREENSHOT_WAIT_MS);
+    }
+    firstDropReason ??= headline(error);
+    // Counted, not printed: one missed frame is nothing the reader can act on,
+    // and its error is a twenty-line Playwright trace. stop() reports the total
+    // in a single line.
+    if (debug) console.warn('humanjs capture: screenshot failed, dropping frame:', error);
+    if (consecutiveFailures < MAX_CONSECUTIVE_SCREENSHOT_FAILURES) return;
+    // This one is different in kind — the take is cut short — so it is said at
+    // once and regardless of the debug switch.
+    console.warn(
+      `humanjs capture: ${consecutiveFailures} consecutive screenshot failures ` +
+        `(${headline(error)}). Capture stops here, so the recording ends early.`,
+    );
+    gaveUp = true;
+    stopped = true;
+  };
+
+  /** One turn of the loop: a shot, and the wait until the next one is due. */
+  const turn = async (): Promise<void> => {
+    const turnStart = Date.now();
+    const document = navigations;
+    const failure = await shoot();
+    // The page going away is terminal — there is nothing left to shoot.
+    if (failure !== null && page.isClosed()) stopped = true;
+    if (stopped) return;
+    const wait = intervalMs - (Date.now() - turnStart);
+    if (wait > 0) await sleep(wait);
+    // Only now, because the shot can fail before the navigation is announced.
+    if (failure !== null && navigations === document && !page.isClosed()) {
+      countFailure(failure.error);
+    }
+  };
+
+  let startedAtMs = Date.now();
+  const first = await shoot();
+  if (first === null) {
+    screenshotWaitMs = Math.min(screenshotWaitMs, SECOND_SCREENSHOT_WAIT_MS);
+  } else {
+    screenshotWaitMs = MIN_SCREENSHOT_WAIT_MS;
+    countFailure(first.error);
+  }
+  // The recording starts here, with that picture on screen.
+  startedAtMs = Date.now();
+  if (missedAtMs !== null) missedAtMs = startedAtMs;
 
   const captureLoop = async (): Promise<void> => {
-    while (!stopped) {
-      const loopStart = Date.now();
-      try {
-        const buf = await page.screenshot({
-          type: format,
-          quality: format === 'jpeg' ? quality : undefined,
-          timeout: screenshotWaitMs,
-        });
-        if (stopped) return;
-        screenshotWaitMs = Math.max(MIN_SCREENSHOT_WAIT_MS, 4 * (Date.now() - loopStart));
-        consecutiveFailures = 0;
-        screenshots += 1;
-        if (lastKept === null || !buf.equals(lastKept)) {
-          lastKept = buf;
-          while (writes.size >= MAX_PENDING_WRITES) await Promise.race(writes);
-          const write: Promise<void> = save(buf, loopStart - startedAtMs).finally(() => {
-            writes.delete(write);
-          });
-          writes.add(write);
-        }
-      } catch (err) {
-        if (stopped) return;
-        // The page going away is terminal — there is nothing left to shoot.
-        if (page.isClosed()) return;
-        // Anything else is treated the way a failed write is, a few lines
-        // up: drop the frame, keep the recording. A single
-        // `Page.captureScreenshot` protocol error is ordinary on a page
-        // under load — a heavy animation or a font swap is enough — and
-        // losing the entire take over one missed frame is the wrong trade.
-        consecutiveFailures += 1;
-        failedScreenshots += 1;
-        if (err instanceof Error && err.name === 'TimeoutError') {
-          screenshotWaitMs = Math.min(2 * screenshotWaitMs, MAX_SCREENSHOT_WAIT_MS);
-        }
-        firstDropReason ??= headline(err);
-        // Counted, not printed: one missed frame is nothing the reader can
-        // act on, and its error is a twenty-line Playwright trace. stop()
-        // reports the total in a single line.
-        if (debug) console.warn('humanjs capture: screenshot failed, dropping frame:', err);
-        if (consecutiveFailures >= MAX_CONSECUTIVE_SCREENSHOT_FAILURES) {
-          // This one is different in kind — the take is cut short — so it is
-          // said at once and regardless of the debug switch.
-          console.warn(
-            `humanjs capture: ${consecutiveFailures} consecutive screenshot failures ` +
-              `(${headline(err)}). Capture stops here, so the recording ends early.`,
-          );
-          gaveUp = true;
-          stopped = true;
-          return;
-        }
-      }
-      const elapsed = Date.now() - loopStart;
-      const wait = intervalMs - elapsed;
-      if (wait > 0) await sleep(wait);
-    }
+    if (first === null) await sleep(intervalMs);
+    while (!stopped) await turn();
   };
 
   // Kick off the loop but don't await — it runs until stop()/abort().
@@ -275,7 +341,7 @@ export async function startCapture(
   const finish = async (): Promise<void> => {
     stopped = true;
     await loopPromise;
-    await Promise.all(writes);
+    page.off('framenavigated', onNavigated);
   };
 
   return {
@@ -285,6 +351,13 @@ export async function startCapture(
       // takes to write it down.
       const stoppedAtMs = Date.now();
       await finish();
+      // How it ended is the part people look for, and the shot of it may have
+      // been overtaken by the navigation that led there.
+      if (missedAtMs !== null && !gaveUp && !page.isClosed()) {
+        const last = await shoot();
+        if (last !== null && !page.isClosed()) countFailure(last.error);
+      }
+      await Promise.all(writes);
       const droppedFrames = failedScreenshots + failedWrites;
       // A capture that gave up has already said so, and "otherwise complete"
       // would be untrue of it.
@@ -310,6 +383,7 @@ export async function startCapture(
     },
     async abort(): Promise<void> {
       await finish();
+      await Promise.all(writes);
       await removeFramesDir(dir).catch(() => undefined);
     },
   };
