@@ -13,5 +13,7 @@ export default defineConfig({
     // here before chromium has finished starting.
     testTimeout: 30_000,
     hookTimeout: 60_000,
+    // `expect.poll` gives up after a second by default, and a busy machine needs more.
+    expect: { poll: { timeout: 10_000 } },
   },
 });

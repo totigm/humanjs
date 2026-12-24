@@ -31,7 +31,7 @@
     "build:packages": "turbo run build --filter=./packages/*",
     "dev": "turbo run dev",
     "test": "turbo run test",
-    "test:integration": "turbo run test:integration",
+    "test:integration": "turbo run test:integration --continue=dependencies-successful",
     "typecheck": "turbo run typecheck && tsc -p scripts",
     "check:exports": "turbo run check:exports",
     "check:packed": "node scripts/smoke-packed.ts",
