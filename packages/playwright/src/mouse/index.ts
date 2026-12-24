@@ -1,28 +1,12 @@
-import {
-  bezierPath,
-  humanizePath,
-  type Personality,
-  type Point,
-  type Rng,
-  type TargetShift,
-} from '@humanjs/core';
+import type { Point, Rng, TargetShift } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
-import type { Speed } from '../index';
-import { walkMouseAlongPath } from '../internal/mouse-walk';
-import { computeDwellTime, sleep, speedModeFactor } from '../internal/timing';
+import { type CursorContext, walkCursorTo } from '../internal/mouse-walk';
+import { computeDwellTime, sleep } from '../internal/timing';
 import { executeScroll } from '../scroll';
 import type { TouchGestures } from '../touch/gestures';
 
 /** Runtime dependencies for a humanized mouse action. */
-export interface MouseContext {
-  readonly page: Page;
-  readonly personality: Personality;
-  readonly rng: Rng;
-  readonly speed: Speed;
-  /** Last known mouse position — used as the path start. */
-  readonly getMousePosition: () => Point;
-  /** Updates the last known mouse position after a move/click. */
-  readonly setMousePosition: (point: Point) => void;
+export interface MouseContext extends CursorContext {
   /**
    * Called each time the cursor has to re-aim because its target moved
    * during the approach. Optional: the action is corrected either way, this
@@ -175,7 +159,7 @@ export async function executeClick(
   // raw coordinates.
   const { point: aimedPoint, box } = await resolveTargetPointAndBox(target, ctx, 'click');
   await maybeMisclickBeat(ctx, box, aimedPoint);
-  await walkBezierTo(aimedPoint, ctx);
+  await walkCursorTo(aimedPoint, ctx);
   // Commit the position as soon as the cursor arrives, before anything that
   // can throw. Whatever happens next — the page closes, the target is
   // removed, the click is refused — the following action starts from where
@@ -294,7 +278,7 @@ async function approach(
 ): Promise<Aim> {
   const box = await readBoxWithAutoScroll(target, ctx, 'hover', options);
   const point = pickClickPoint(box, ctx.rng, ctx.personality.mouse.clickSpread);
-  await walkBezierTo(point, ctx);
+  await walkCursorTo(point, ctx);
   ctx.setMousePosition(point);
 
   // Use the pre-click dwell as the "settle on the hover target" beat —
@@ -445,7 +429,7 @@ export async function executeDrag(
   await maybeMisclickBeat(ctx, fromBox, fromPoint);
 
   // 2. Move to the start of the drag.
-  await walkBezierTo(fromPoint, ctx);
+  await walkCursorTo(fromPoint, ctx);
   ctx.setMousePosition(fromPoint);
 
   // 3. Press down. Beat between settling on the source and starting to drag
@@ -489,11 +473,11 @@ export async function executeDrag(
   // looks like in real human use.
   await maybeMisclickBeat(ctx, toBox, toPoint);
 
-  // 5. Walk to the destination with the button still held. `walkBezierTo`
+  // 5. Walk to the destination with the button still held. `walkCursorTo`
   // generates a fresh humanized path from the cursor's current position
   // (which may be the misclick point from step 4, or `fromPoint` if no
   // misclick fired) to `toPoint`.
-  await walkBezierTo(toPoint, ctx);
+  await walkCursorTo(toPoint, ctx);
 
   // 6. Release. Post-action dwell so the next action doesn't fire in the
   // same frame as the drop.
@@ -541,7 +525,7 @@ export async function executeMove(target: MouseTarget, ctx: MouseContext): Promi
     return { target: point };
   }
 
-  await walkBezierTo(point, ctx);
+  await walkCursorTo(point, ctx);
   ctx.setMousePosition(point);
   if (isPoint(target) || !box) return { target: point };
 
@@ -549,17 +533,6 @@ export async function executeMove(target: MouseTarget, ctx: MouseContext): Promi
   // this element" should still end on the element, wherever it is by then.
   const aim = await followTarget(toLocator(target, ctx), { box, point }, ctx);
   return { target: aim.point };
-}
-
-/** Walks a humanized Bezier path from the current mouse position to `to`. */
-async function walkBezierTo(to: Point, ctx: MouseContext): Promise<void> {
-  const startPoint = ctx.getMousePosition();
-  const rawPath = bezierPath(startPoint, to, ctx.rng, {
-    curvature: ctx.personality.mouse.curvature,
-  });
-  const path = humanizePath(rawPath, ctx.rng);
-  const travelMs = computeTravelTime(path, ctx.personality, ctx.speed, ctx.rng);
-  await walkMouseAlongPath(ctx.page, path, travelMs);
 }
 
 /** Element-bound actions take a selector or a ready-made `Locator`. */
@@ -716,7 +689,7 @@ async function followTarget(locator: Locator, aim: Aim, ctx: MouseContext): Prom
         current = { box: scrolled, point: reproject(current.point, current.box, scrolled) };
     }
 
-    await walkBezierTo(current.point, ctx);
+    await walkCursorTo(current.point, ctx);
     ctx.setMousePosition(current.point);
 
     const settleMs = computeDwellTime(
@@ -959,7 +932,7 @@ async function maybeMisclickBeat(
 
   if (misclickPoint === null) return;
 
-  await walkBezierTo(misclickPoint, ctx);
+  await walkCursorTo(misclickPoint, ctx);
   ctx.setMousePosition(misclickPoint);
 
   const realizeMs = computeDwellTime(
@@ -1109,34 +1082,6 @@ export function pickClickPoint(box: BoundingBox, rng: Rng, clickSpread: number):
   const x = clamp(cx + rng.nextGaussian(0, sigmaX), box.x, box.x + box.width);
   const y = clamp(cy + rng.nextGaussian(0, sigmaY), box.y, box.y + box.height);
   return { x, y };
-}
-
-/**
- * Travel time in ms for the given path.
- *
- *   base = (totalDistance / 1000) * Personality.mouse.travelTimeMs
- *   jitter = base * Personality.mouse.travelTimeJitter * rand[-1, 1]
- *   total = (base + jitter) * Personality.speed * speedModeFactor
- */
-export function computeTravelTime(
-  path: readonly Point[],
-  personality: Personality,
-  speed: Speed,
-  rng: Rng,
-): number {
-  let distance = 0;
-  for (let i = 1; i < path.length; i++) {
-    const prev = path[i - 1];
-    const curr = path[i];
-    if (!prev || !curr) continue;
-    distance += Math.hypot(curr.x - prev.x, curr.y - prev.y);
-  }
-
-  const baseTime = (distance / 1000) * personality.mouse.travelTimeMs;
-  const jitterMag = baseTime * personality.mouse.travelTimeJitter;
-  const jitter = rng.nextFloat(-jitterMag, jitterMag);
-  const total = (baseTime + jitter) * personality.speed * speedModeFactor(speed);
-  return Math.max(0, total);
 }
 
 function describeTarget(target: MouseTarget): string {

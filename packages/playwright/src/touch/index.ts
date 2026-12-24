@@ -1,11 +1,11 @@
 import { bezierPath, humanizePath, type Point } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
+import { computeTravelTime } from '../internal/mouse-walk';
 import { computeDwellTime, sleep, speedModeFactor } from '../internal/timing';
 import {
   type Aim,
   type ClickOptions,
   type ClickResult,
-  computeTravelTime,
   type DragResult,
   executeDrag,
   type HoverResult,

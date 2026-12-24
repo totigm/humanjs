@@ -1,6 +1,61 @@
-import type { Point } from '@humanjs/core';
+import { bezierPath, humanizePath, type Personality, type Point, type Rng } from '@humanjs/core';
 import type { Page } from 'playwright';
-import { sleep } from './timing';
+import type { Speed } from '../index';
+import { sleep, speedModeFactor } from './timing';
+
+/** What it takes to walk the session's cursor somewhere. */
+export interface CursorContext {
+  readonly page: Page;
+  readonly personality: Personality;
+  readonly rng: Rng;
+  readonly speed: Speed;
+  /** Last known mouse position — used as the path start. */
+  readonly getMousePosition: () => Point;
+  /** Updates the last known mouse position after a move/click. */
+  readonly setMousePosition: (point: Point) => void;
+}
+
+/**
+ * Walks a humanized Bezier path from the current mouse position to `to`.
+ * Always makes the same number of draws from `rng`, whatever the distance.
+ */
+export async function walkCursorTo(to: Point, ctx: CursorContext): Promise<void> {
+  const { rng } = ctx;
+  const rawPath = bezierPath(ctx.getMousePosition(), to, rng, {
+    curvature: ctx.personality.mouse.curvature,
+  });
+  const path = humanizePath(rawPath, rng);
+  const travelMs = computeTravelTime(path, ctx.personality, ctx.speed, rng);
+  await walkMouseAlongPath(ctx.page, path, travelMs);
+}
+
+/**
+ * Travel time in ms for the given path.
+ *
+ *   base = (totalDistance / 1000) * Personality.mouse.travelTimeMs
+ *   jitter = base * Personality.mouse.travelTimeJitter * rand[-1, 1]
+ *   total = (base + jitter) * Personality.speed * speedModeFactor
+ */
+export function computeTravelTime(
+  path: readonly Point[],
+  personality: Personality,
+  speed: Speed,
+  rng: Rng,
+): number {
+  let distance = 0;
+  for (let i = 1; i < path.length; i++) {
+    const prev = path[i - 1];
+    const curr = path[i];
+    if (!prev || !curr) continue;
+    distance += Math.hypot(curr.x - prev.x, curr.y - prev.y);
+  }
+
+  const baseTime = (distance / 1000) * personality.mouse.travelTimeMs;
+  const jitterMag = baseTime * personality.mouse.travelTimeJitter;
+  const jitter = rng.nextFloat(-jitterMag, jitterMag);
+  const total = (baseTime + jitter) * personality.speed * speedModeFactor(speed);
+  return Math.max(0, total);
+}
 
 /**
  * Walks the mouse along `path` over `durationMs`, evenly spacing the steps.
