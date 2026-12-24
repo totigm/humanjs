@@ -3,6 +3,7 @@ import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   type CreateHumanOptions,
+  careful,
   createHuman,
   type Human,
   type KeyOrChord,
@@ -85,6 +86,55 @@ describe('keyboard (integration)', () => {
       await page.fill('#second', 'something');
       await human.clear('#second');
       expect(await page.inputValue('#second')).toBe('');
+    });
+
+    describe('right after another key', () => {
+      /** Moves its highlight a moment after an arrow key, and picks it on Enter. */
+      const LISTBOX = `<!doctype html><input id="search" onkeydown="
+          window.times.push(performance.now());
+          if (event.key === 'ArrowDown') setTimeout(() => window.at++, 20);
+          if (event.key === 'Enter') window.picked = window.at;
+        "><script>window.times = []; window.at = 0;</script>`;
+      const times = () => page.evaluate('window.times') as Promise<number[]>;
+
+      for (const speed of ['human', 'fast'] as const satisfies readonly Speed[]) {
+        it(`waits as long as between two keys of a word (${speed})`, async () => {
+          const human = await open(speed, { html: LISTBOX, personality: 'careful' });
+          await page.focus('#search');
+          await human.press('ArrowDown');
+          await human.press('ArrowDown');
+          await human.press('Enter');
+          expect(await page.evaluate('window.picked')).toBe(2);
+          const [first = 0, second = 0, third = 0] = await times();
+          const { baseDelayMs, delayJitter } = careful.typing;
+          const least =
+            baseDelayMs * (1 - delayJitter) * careful.speed * (speed === 'fast' ? 0.5 : 1);
+          expect(second - first).toBeGreaterThanOrEqual(least - 1);
+          expect(third - second).toBeGreaterThanOrEqual(least - 1);
+        });
+      }
+    });
+
+    it('takes Enter after typed or pasted text for one more key', async () => {
+      const human = await open('human', { personality: 'careful' });
+      await page.evaluate(() => {
+        const seen = window as unknown as { log: Array<[string, number]> };
+        seen.log = [];
+        for (const type of ['keydown', 'input'])
+          document.addEventListener(type, (event) => {
+            seen.log.push([(event as KeyboardEvent).key ?? type, performance.now()]);
+          });
+      });
+      const least = careful.typing.baseDelayMs * (1 - careful.typing.delayJitter);
+      for (const act of ['type', 'paste'] as const) {
+        await human[act]('#first', 'ok');
+        await human.press('Enter');
+        const log = (await page.evaluate('window.log')) as Array<[string, number]>;
+        const enter = log.map(([key]) => key).lastIndexOf('Enter');
+        expect((log[enter]?.[1] ?? 0) - (log[enter - 1]?.[1] ?? 0)).toBeGreaterThanOrEqual(
+          least - 1,
+        );
+      }
     });
 
     it('rejects a chord without a key', async () => {

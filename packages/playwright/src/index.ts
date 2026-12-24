@@ -457,6 +457,11 @@ export interface Human {
    * locale-specific keys) still typecheck through the union's string
    * escape hatch — they just don't autocomplete.
    *
+   * A press that comes right after another key, from `press` or at the end of a
+   * `type`, waits for as long as the personality takes between two keys. After
+   * anything that took longer than that there is nothing to wait for, and in
+   * `speed: 'instant'` there never is.
+   *
    * Does **not** move the cursor — keyboard input dispatches against
    * focus, not cursor position. Compose with `click` / `hover` / `move`
    * when you need both.
@@ -776,6 +781,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   const sideRng = streamFor('side');
   const scanRng = streamFor('scan');
   const reaimRng = streamFor('reaim');
+  const pressRng = streamFor('press');
   const speed = options.speed ?? 'human';
   const plugins = options.plugins ?? [];
   const pointer = await resolvePointer(page, options.pointer ?? 'auto');
@@ -1112,7 +1118,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     },
     async press(key) {
       await performAction({ type: 'press', params: { key } }, async () => {
-        await executePress(key, { page, personality, rng, speed });
+        await executePress(key, { page, personality, rng: pressRng, speed });
       });
     },
     async read(target, options) {
