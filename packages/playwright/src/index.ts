@@ -9,6 +9,7 @@ import {
   type Point,
   resolvePersonality,
   sleep,
+  type TargetShift,
 } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
 import {
@@ -56,6 +57,7 @@ export type {
   Rng,
   ScrollProfile,
   ScrollSegment,
+  TargetShift,
   TypingProfile,
 } from '@humanjs/core';
 // Re-exports of the public core API so consumers have one import surface.
@@ -122,6 +124,7 @@ export {
   type ToVideoOptions,
 } from './recording';
 export type { ScrollOptions, ScrollResult, ScrollTarget } from './scroll';
+export { describeTargetShifts, targetShiftReporter } from './target-shift';
 
 /** Options for {@link Human.selectText}. */
 export interface SelectTextOptions {
@@ -730,6 +733,11 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   // Armed alongside `activeRecordingEvents` from `record()`'s options.
   let activeRecordingCaptureInputs = false;
 
+  // Where the mouse primitives report a target that moved under the cursor.
+  // Points at the list of whichever action is currently running; null between
+  // actions.
+  let activeTargetShifts: TargetShift[] | null = null;
+
   // `recordMeta` is recording-only: it reaches the timeline event but is never
   // passed to plugin hooks, so captured input values don't leak through
   // `params` to every installed plugin.
@@ -741,11 +749,18 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     for (const plugin of plugins) {
       await plugin.beforeAction?.(action);
     }
+    // Shifts reported by the mouse primitives while this action runs. Saved
+    // and restored around it because actions nest: `record` wraps the
+    // actions inside its callback, and each owns its own list.
+    const outerTargetShifts = activeTargetShifts;
+    const targetShifts: TargetShift[] = [];
+    activeTargetShifts = targetShifts;
+    const shifted = () => (targetShifts.length > 0 ? { targetShifts: [...targetShifts] } : {});
     const startedAt = Date.now();
     try {
       const value = await actionFn();
       const durationMs = Date.now() - startedAt;
-      const result: ActionResult = { type: action.type, durationMs };
+      const result: ActionResult = { type: action.type, durationMs, ...shifted() };
       if (activeRecordingEvents !== null && action.type !== 'record') {
         activeRecordingEvents.push({
           type: action.type,
@@ -753,6 +768,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           tMs: startedAt - activeRecordingStartMs,
           durationMs,
           ...(recordMeta?.inputValue !== undefined ? { inputValue: recordMeta.inputValue } : {}),
+          ...shifted(),
         });
       }
       for (const plugin of plugins) {
@@ -768,12 +784,15 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           durationMs: Date.now() - startedAt,
           error: error instanceof Error ? error.message : String(error),
           ...(recordMeta?.inputValue !== undefined ? { inputValue: recordMeta.inputValue } : {}),
+          ...shifted(),
         });
       }
       for (const plugin of plugins) {
         await plugin.onError?.(action, error);
       }
       throw error;
+    } finally {
+      activeTargetShifts = outerTargetShifts;
     }
   }
 
@@ -790,6 +809,9 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     getMousePosition: () => lastMousePosition,
     setMousePosition: (point: Point) => {
       lastMousePosition = point;
+    },
+    onTargetShift: (shift: TargetShift) => {
+      activeTargetShifts?.push(shift);
     },
   });
 
