@@ -85,3 +85,33 @@ export async function runScript(path: string, options: CliOptions): Promise<void
   const recorded = await runSession(options, `humanjs run ${path}`, flow);
   if (recorded !== null) console.log(`Recorded ${recorded} actions to ${options.record}`);
 }
+
+/** How to call what Node reports as keeping a process open. */
+const LEFT_RUNNING: Readonly<Record<string, string>> = {
+  FSEventWrap: 'a file watcher',
+  ProcessWrap: 'a child process',
+  TCPServerWrap: 'a server',
+  TCPSocketWrap: 'a connection',
+  Timeout: 'a timer',
+};
+
+/** Says what a flow left running, from `process.getActiveResourcesInfo()`. */
+export function describeLeftovers(path: string, resources: readonly string[]): string {
+  const known = [...new Set(resources.flatMap((name) => LEFT_RUNNING[name] ?? []))];
+  const what = known.length > 0 ? known.join(' and ') : 'something';
+  return (
+    `${path} is done, but ${what} it started is still running and keeps this command open.\n` +
+    'Stop it at the end of the flow, or press Ctrl-C.'
+  );
+}
+
+/**
+ * Says what keeps the command open after its flow has ended, if anything does.
+ * It is not ended from here: what is left may be work that matters.
+ */
+export function watchForLeftovers(path: string): void {
+  setTimeout(() => {
+    console.error(describeLeftovers(path, process.getActiveResourcesInfo()));
+    // A timer that is not waited for only fires when something else is.
+  }, 2000).unref();
+}

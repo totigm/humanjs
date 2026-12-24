@@ -250,6 +250,18 @@ describe('humanjs', () => {
     expect(types).toEqual(['goto', 'sleep', 'read', 'sleep', 'hover', 'sleep']);
   });
 
+  it('says what a flow left running, instead of just not ending', async () => {
+    await writeFile(
+      join(cwd, 'flow.ts'),
+      'export default async () => { setTimeout(() => {}, 4000); };',
+    );
+    const { stderr } = await expectExit(0, 'run', 'flow.ts');
+    expect(stderr).toContain('flow.ts is done, but a timer it started is still running');
+
+    await writeFile(join(cwd, 'flow.ts'), 'export default async () => {};');
+    expect((await expectExit(0, 'run', 'flow.ts')).stderr).toBe('');
+  });
+
   it('refuses a program that is not a flow, without running it', async () => {
     await writeFile(join(cwd, 'program.ts'), "console.log('ran');");
     const { stdout, stderr } = await expectExit(2, 'run', 'program.ts');

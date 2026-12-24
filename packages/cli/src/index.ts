@@ -23,7 +23,7 @@ import { DEFAULT_OUT_DIR, runCheck } from './commands/check';
 import { DEFAULT_OUTPUT, runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
 import { runReplay } from './commands/replay';
-import { runScript } from './commands/run';
+import { runScript, watchForLeftovers } from './commands/run';
 import { exitOnSignals } from './exit';
 import { assertRecordFormat, recordNeedsFrames, viewportSuffix } from './export';
 import { prepareFile, prepareFolder } from './output';
@@ -211,6 +211,8 @@ async function main(): Promise<void> {
     const passed = await runOnce(command, target, scoped);
     if (!passed) allPassed = false;
   }
+
+  if (command === 'run') watchForLeftovers(target);
 
   // Setting exitCode rather than calling process.exit lets stdout flush —
   // a truncated final line in a CI log is worse than useless.
