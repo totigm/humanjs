@@ -169,9 +169,21 @@ export interface Host {
   say(line: string): void;
 }
 
-/** Where the bundled Playwright lives, and which version it is. */
-function bundledPlaywright(): { cli: string; version: string } {
-  const require = createRequire(import.meta.url);
+/**
+ * Where the Playwright that opens the browser lives, and which version it is.
+ *
+ * That is the one `@humanjs/playwright` resolves, so it is looked up from
+ * there. This package can have another one of its own: in a project with an
+ * older Playwright, npm leaves that one to the library and puts a newer one
+ * under this package. Each expects its own Chromium build, and downloading the
+ * other's helps nobody.
+ */
+export function launchingPlaywright(from: string = import.meta.url): {
+  cli: string;
+  version: string;
+} {
+  const library = createRequire(from).resolve('@humanjs/playwright');
+  const require = createRequire(library);
   const pkgPath = require.resolve('playwright/package.json');
   const pkg = JSON.parse(readFileSync(pkgPath, 'utf8')) as {
     version: string;
@@ -181,11 +193,11 @@ function bundledPlaywright(): { cli: string; version: string } {
 }
 
 /**
- * Runs the bundled Playwright's own installer.
+ * Runs the installer of the Playwright that will open the browser.
  *
- * The bundled one, not whatever `npx playwright` would resolve to: each
- * Playwright release expects one specific Chromium build, so an installer
- * from a different version downloads a browser this CLI then cannot find.
+ * Not whatever `npx playwright` would resolve to: each Playwright release
+ * expects one specific Chromium build, so an installer from a different
+ * version downloads a browser this CLI then cannot find.
  *
  * Its output goes to stderr. stdout is what a command reports — a replay
  * verdict someone is piping to a file, say — and a progress bar is not that.
@@ -208,12 +220,12 @@ function thisHost(): Host {
     platform: process.platform,
     env: process.env,
     argv: process.argv.slice(2),
-    // Pinned for the same reason the download uses the bundled installer.
-    manualInstall: () => `npx playwright@${bundledPlaywright().version} install chromium`,
+    // Pinned for the same reason the download does not use just any installer.
+    manualInstall: () => `npx playwright@${launchingPlaywright().version} install chromium`,
     // It drives the system package manager, so it needs root unless it has it.
     manualInstallLibraries: () =>
-      `${process.getuid?.() === 0 ? '' : 'sudo '}npx playwright@${bundledPlaywright().version} install-deps chromium`,
-    download: () => download(bundledPlaywright().cli),
+      `${process.getuid?.() === 0 ? '' : 'sudo '}npx playwright@${launchingPlaywright().version} install-deps chromium`,
+    download: () => download(launchingPlaywright().cli),
     say: (line) => {
       process.stderr.write(`${line}\n`);
     },
