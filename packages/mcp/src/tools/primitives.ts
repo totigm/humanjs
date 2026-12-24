@@ -212,7 +212,7 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
     {
       title: 'Select an element’s text (humanized)',
       description:
-        'Selects (highlights) text inside an element — moves the cursor to it, then selects. By default selects all of the element’s text; pass `text` to select just that substring (found inside the element, whitespace-tolerant, first match; falls back to the whole element if not found). Use before copying, replacing, or triggering a highlight menu.',
+        'Selects (highlights) text inside an element — moves the cursor to it, then selects. By default selects all of the element’s text; pass `text` to select just that substring (found inside the element, whitespace-tolerant, first match). If it is not there, the whole element is selected and the answer says so. Use before copying, replacing, or triggering a highlight menu.',
       annotations: MOVES,
       inputSchema: {
         selector: z.string().describe('Selector of the element whose text to select.'),
@@ -222,10 +222,14 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
           .describe('Optional substring to select instead of the element’s whole text.'),
       },
     },
-    async ({ human }, { selector, text }) => {
+    async ({ human, page }, { selector, text }) => {
       await human.selectText(selector, text === undefined ? undefined : { text });
-      const what = text === undefined ? 'text' : `"${text}"`;
-      return `selected ${what} in ${selector}`;
+      if (text === undefined) return `selected text in ${selector}`;
+      const wanted = collapse(text);
+      const found = wanted && collapse(await page.locator(selector).textContent()).includes(wanted);
+      return found
+        ? `selected "${text}" in ${selector}`
+        : `"${text}" is not in ${selector}, so all of its text was selected instead`;
     },
   );
 
@@ -397,6 +401,11 @@ export function registerPrimitiveTools(server: McpServer, { sessions, env }: Too
       return `read ${result.words} words (${result.kind}) over ${Math.round(result.durationMs)}ms`;
     },
   );
+}
+
+/** Text the way "select text" compares it: whitespace does not count. */
+function collapse(text: string | null): string {
+  return (text ?? '').replace(/\s+/g, ' ').trim();
 }
 
 /** Short human-readable description of a selector-or-point target. */

@@ -71,6 +71,11 @@ const CALLS: [tool: string, args: Record<string, unknown>, answer: RegExp | stri
   ['human_uncheck', { selector: '#terms' }, 'unchecked #terms'],
   ['human_selectOption', { selector: '#size', values: 'm' }, 'selected "m" in #size'],
   ['human_selectText', { selector: '#copy', text: 'to read' }, 'selected "to read" in #copy'],
+  [
+    'human_selectText',
+    { selector: '#copy', text: 'nowhere' },
+    '"nowhere" is not in #copy, so all of its text was selected instead',
+  ],
   ['human_read', { selector: '#copy' }, /read 4 words \(prose\) over \d+ms/],
   ['human_scroll', { target: '#two', block: 'center' }, /scrolled \d+ → \d+/],
   ['human_upload', { selector: '#file', files: 'photo.png' }, 'uploaded 1 file(s) to #file'],
