@@ -148,11 +148,25 @@ describe('password masking (integration)', () => {
       `bob\n${SECRET}`,
       '<form action="/next"><input id="user" name="user"></form>',
     ],
+    [
+      'it is on the next page, and a script opens it',
+      `bob\n${SECRET}`,
+      `<form action="/next"><input id="user" name="user"></form><script>
+        document.querySelector('#user').onkeydown = (event) => {
+          if (event.key !== 'Enter') return;
+          event.preventDefault();
+          document.querySelector('form').submit();
+        };
+      </script>`,
+    ],
   ];
 
-  for (const [how, text, html] of MOVING_ON) {
-    it(`leaves out all of a text that goes on into a password field: ${how}`, async () => {
-      const { events, json } = await recordOn(html, 'fast', async (human, page) => {
+  const MOVING_ON_AT = MOVING_ON.flatMap((moving) =>
+    (['fast', 'instant'] as const).map((speed) => [speed, ...moving] as const),
+  );
+  for (const [speed, how, text, html] of MOVING_ON_AT) {
+    it(`leaves out all of a text that goes on into a password field: ${how} (${speed})`, async () => {
+      const { events, json } = await recordOn(html, speed, async (human, page) => {
         await human.type('#user', text);
         // The rest of it has to have got there, or this proves nothing.
         const focused = async (): Promise<string> => {
@@ -192,6 +206,11 @@ describe('password masking (integration)', () => {
     ['two ordinary fields', 'Ada\tLovelace', '<input id="f"><input>'],
     ['several lines', 'one\ntwo', '<textarea id="f"></textarea><input type="password">'],
     ['a search that opens another page', 'shoes\n', '<form action="/next"><input id="f"></form>'],
+    [
+      'a form the page handles itself',
+      'red\ngreen',
+      '<form onsubmit="event.preventDefault()"><input id="f"></form>',
+    ],
     ['a field followed by a password', 'bob\t', '<input id="f"><input type="password">'],
     ['a rich text editor', 'one\ntwo', '<div id="f" contenteditable style="height:40px"></div>'],
   ];
