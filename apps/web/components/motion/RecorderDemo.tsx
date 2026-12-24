@@ -1,7 +1,7 @@
 'use client';
 
 import type { PresetName } from '@humanjs/core';
-import { AnimatePresence, motion, useInView, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion, useInView } from 'framer-motion';
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -12,6 +12,7 @@ import {
 } from 'react';
 import { cn } from '../../lib/cn';
 import { IN_VIEW_MARGIN } from '../../lib/motion';
+import { useReducedMotion } from '../../lib/use-reduced-motion';
 
 type EventKind = 'click' | 'type' | 'scroll' | 'read';
 
@@ -295,7 +296,7 @@ export function RecorderDemo({ personality }: RecorderDemoProps) {
       {/* Status bar — REC indicator, filename, runtime, event count */}
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-[0.18em] text-muted md:mb-4">
         <div className="flex items-center gap-2.5">
-          <RecDot active={isPlaying && !isScrubbing} reducedMotion={!!prefersReducedMotion} />
+          <RecDot active={isPlaying && !isScrubbing} reducedMotion={prefersReducedMotion} />
           <span className="text-foreground-warm/90">REC</span>
           <span className="text-muted/50">·</span>
           <span className="truncate text-muted-strong">{session.filename}</span>
@@ -316,7 +317,7 @@ export function RecorderDemo({ personality }: RecorderDemoProps) {
         <FramePreview
           event={activeEvent}
           currentTimeMs={currentTimeMs}
-          reducedMotion={!!prefersReducedMotion}
+          reducedMotion={prefersReducedMotion}
         />
 
         {/* RIGHT: tabbed output panel — visual frame strip or JSON timeline */}

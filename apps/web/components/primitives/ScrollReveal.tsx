@@ -1,6 +1,6 @@
 'use client';
 
-import { motion, useReducedMotion } from 'framer-motion';
+import { motion } from 'framer-motion';
 import type { ReactNode } from 'react';
 import { EASE_EXPO, IN_VIEW_MARGIN } from '../../lib/motion';
 
@@ -13,6 +13,10 @@ interface ScrollRevealProps {
   className?: string;
 }
 
+/**
+ * Fades its children in as they scroll into view. Under reduced motion and
+ * without JavaScript, the `data-reveal` rule in globals.css shows them at once.
+ */
 export function ScrollReveal({
   children,
   delay = 0,
@@ -21,14 +25,9 @@ export function ScrollReveal({
   once = true,
   className,
 }: ScrollRevealProps) {
-  const shouldReduceMotion = useReducedMotion();
-
-  if (shouldReduceMotion) {
-    return <div className={className}>{children}</div>;
-  }
-
   return (
     <motion.div
+      data-reveal
       initial={{ opacity: 0, y }}
       whileInView={{ opacity: 1, y: 0 }}
       viewport={{ once, margin: IN_VIEW_MARGIN }}
