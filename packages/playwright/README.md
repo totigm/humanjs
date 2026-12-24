@@ -591,7 +591,7 @@ const quick = await createHuman(page, {
 });
 ```
 
-`human.cursorPosition` is where the session last left the cursor. Without it the first path of the new session starts from the top-left corner, and the cursor visibly jumps there.
+The `cursorPosition` of a session is where it last left the cursor. Without it the first path of the new session starts from the top-left corner, and the cursor visibly jumps there.
 
 ## Using your own browser or a persistent profile
 
