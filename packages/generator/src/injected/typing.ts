@@ -1,4 +1,4 @@
-import { isPicker, textFieldOf, textOf } from './dom';
+import { isInputOrArea, isPicker, textFieldOf, textOf } from './dom';
 import type { SensitiveFields } from './sensitive';
 import { type Steps, targetParams } from './steps';
 
@@ -12,6 +12,8 @@ interface Edit {
   /** The field held text before the edit, so replaying it starts by clearing. */
   readonly startsWithText: boolean;
   type: 'type' | 'paste';
+  /** The lines the person started with Enter alone. */
+  enters: number;
   value: string;
   /** What the field held once the page had seen the text, or null until then. */
   after: string | null;
@@ -30,7 +32,13 @@ interface Edit {
  * autocomplete, and any pause would split them. The value the person left is
  * what a test needs. The step goes out once they pause and changes as they go
  * on, until something else happens; coming back to the field after that is
- * another edit.
+ * another edit. So is going on after the page has emptied it, as one does that
+ * makes a tag of each word.
+ *
+ * Replaying it types the value, in which a tab and a line break are keys: Tab
+ * leaves the field, and Enter sends the message in a chat. A value with one the
+ * person did not make with that key is recorded as a paste, which puts the
+ * text there and presses nothing.
  */
 export class Typing {
   readonly #steps: Steps;
@@ -42,6 +50,8 @@ export class Typing {
   #edit: Edit | null = null;
   /** How many times text changed, to tell whether it did in between. */
   #inputs = 0;
+  /** Enter was pressed, and nothing held with it. */
+  #plainEnter = false;
 
   constructor(steps: Steps, sensitive: SensitiveFields) {
     this.#steps = steps;
@@ -60,7 +70,11 @@ export class Typing {
   /** The person is about to change a field: the page still looks as it will on replay. */
   before(target: Element | null): void {
     const field = fieldOf(target);
-    if (!field || this.#edit?.field === field) return;
+    if (!field) return;
+    if (this.#edit?.field === field) {
+      if (this.#edit.value === '' || !isEmpty(field)) return;
+      this.close();
+    }
     this.look(field);
     this.#next = { field, params: targetParams(field) };
   }
@@ -71,6 +85,23 @@ export class Typing {
     if (!field) return;
     this.#inputs += 1;
     this.#changed(field, inputType === 'insertFromPaste' || inputType === 'insertFromDrop');
+    if (isLineBreak(inputType)) this.#startedLine();
+  }
+
+  /** Enter was pressed in a field, `plain` when nothing was held with it. */
+  enter(plain: boolean): void {
+    this.#plainEnter = plain;
+  }
+
+  /** The page started a line in its editor itself, for an Enter it kept from the browser. */
+  line(field: HTMLElement): void {
+    this.#inputs += 1;
+    this.#changed(field, false);
+    this.#startedLine();
+  }
+
+  #startedLine(): void {
+    if (this.#edit && this.#plainEnter) this.#edit.enters += 1;
   }
 
   /**
@@ -115,6 +146,7 @@ export class Typing {
       key: this.#steps.newKey(),
       startsWithText: !isPicker(field) && this.#before(field) !== '',
       type: pasted ? 'paste' : 'type',
+      enters: 0,
       value: '',
       after: null,
       masked: false,
@@ -163,7 +195,9 @@ export class Typing {
         inputValue: value,
         ...(asserts && after !== null ? { fieldValue: after } : {}),
       };
-      this.#steps.put(key, { type, params, ...(masked ? {} : values) }, field);
+      const isTypable = !value.includes('\t') && value.split('\n').length - 1 <= edit.enters;
+      const action = isTypable ? type : 'paste';
+      this.#steps.put(key, { type: action, params, ...(masked ? {} : values) }, field);
       edit.sent = true;
     } else if (edit.sent) {
       this.#steps.retract(key);
@@ -181,8 +215,12 @@ export class Typing {
   }
 }
 
+/** Whether an `inputType` is what Enter does in a text, alone or with Shift. */
+export const isLineBreak = (inputType: string): boolean =>
+  inputType === 'insertLineBreak' || inputType === 'insertParagraph';
+
+const isEmpty = (field: HTMLElement): boolean =>
+  (isInputOrArea(field) ? field.value : field.textContent) === '';
+
 const fieldOf = (target: Element | null): HTMLElement | null =>
   isPicker(target) ? target : textFieldOf(target);
-
-const isInputOrArea = (field: HTMLElement): field is HTMLInputElement | HTMLTextAreaElement =>
-  field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement;

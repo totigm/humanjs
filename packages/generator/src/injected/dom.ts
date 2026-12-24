@@ -90,13 +90,72 @@ export function textFieldOf(el: Element | null): HTMLElement | null {
 /** Whether Enter puts a line in the field instead of submitting it. */
 export const isMultiline = (field: HTMLElement): boolean => !(field instanceof HTMLInputElement);
 
-/** A field's text, with the line breaks it shows. */
+export const isInputOrArea = (el: Element | null): el is HTMLInputElement | HTMLTextAreaElement =>
+  el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement;
+
+/** A field's text, with a line for each time Enter would start one. */
 export function textOf(field: Element): string {
-  if (field instanceof HTMLInputElement || field instanceof HTMLTextAreaElement) return field.value;
-  if (!(field instanceof HTMLElement)) return '';
-  // An editable element holds its last line open with a break, and keeps
-  // consecutive spaces apart with non-breaking ones. Neither was typed.
-  return field.innerText.replace(/\n$/, '').replace(/\u00a0/g, ' ');
+  if (isInputOrArea(field)) return field.value;
+  return field instanceof HTMLElement ? editableText(field) : '';
+}
+
+/**
+ * The text of an editable element, a line for each block and each break.
+ *
+ * `innerText` puts an empty line between paragraphs, as their margins do on the
+ * page, and typing that would make a paragraph of it.
+ */
+function editableText(host: HTMLElement): string {
+  const lines: string[] = [];
+  /** The line being read, or null at the start of one. */
+  let line: string | null = null;
+  /** The line ends in a space that shows only if more text follows. */
+  let isLoose = false;
+  const endLine = (): void => {
+    if (line === null) return;
+    // Where line breaks are text, the last one only holds the line open.
+    lines.push(isLoose ? line.trimEnd() : line.replace(/\n$/, ''));
+    line = null;
+    isLoose = false;
+  };
+  const add = (text: string, keepsSpaces: boolean): void => {
+    const shown = keepsSpaces ? text : text.replace(/[ \t\r\n]+/g, ' ');
+    const start = line === null || isLoose;
+    const rest = start && !keepsSpaces ? shown.replace(/^ /, '') : shown;
+    if (rest === '') return;
+    line = (line ?? '') + rest;
+    isLoose = !keepsSpaces && rest.endsWith(' ');
+  };
+  const read = (node: Node): void => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const { parentElement } = node;
+      const text = (node.nodeValue ?? '').replace(/[\u200b\ufeff]/g, '');
+      const whiteSpace = parentElement ? getComputedStyle(parentElement).whiteSpace : '';
+      add(text, /^(?:pre|break-spaces)/.test(whiteSpace));
+      return;
+    }
+    if (!(node instanceof HTMLElement)) return;
+    if (node.localName === 'br') {
+      line ??= '';
+      endLine();
+      return;
+    }
+    const { display, pointerEvents } = getComputedStyle(node);
+    if (display === 'none') return;
+    if (!node.isContentEditable) {
+      // A mention, or the like, goes as it reads. A placeholder is not there.
+      if (pointerEvents !== 'none') add(node.innerText, true);
+      return;
+    }
+    const isBlock = !/^(?:inline|contents)/.test(display);
+    if (isBlock) endLine();
+    node.childNodes.forEach(read);
+    if (isBlock) endLine();
+  };
+  host.childNodes.forEach(read);
+  endLine();
+  // Consecutive spaces are kept apart with non-breaking ones, which nobody typed.
+  return lines.join('\n').replace(/\u00a0/g, ' ');
 }
 
 // ────────── what a click is for ──────────
