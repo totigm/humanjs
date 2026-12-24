@@ -38,6 +38,7 @@ Common root scripts (all fan out across the workspace via turbo):
 | `pnpm lint` | Biome check |
 | `pnpm lint:fix` | Biome check + autofix |
 | `pnpm check:exports` | `publint --strict` on every package |
+| `pnpm test:integration` | The `*.integration.test.ts` suites, in a real Chromium |
 
 To work on a single package, scope it. Packages use each other's build, so build what yours depends on first:
 
@@ -56,8 +57,11 @@ pnpm --filter @humanjs/mcp test:watch           # or as you edit
 Run the same gate CI runs:
 
 ```bash
-pnpm typecheck && pnpm test && pnpm lint && pnpm check:exports
+pnpm --filter @humanjs/playwright exec playwright install chromium   # once
+pnpm verify
 ```
+
+It takes a few minutes: it ends by rehearsing a release (`pnpm release:rehearse`) in a throwaway clone, against a registry on your machine. Nothing is published. While you work, the individual scripts above are quicker.
 
 A [lefthook](https://github.com/evilmartians/lefthook) pre-commit hook runs Biome, and a commit-msg hook runs commitlint — so a malformed commit or unformatted file is caught locally.
 
@@ -81,7 +85,7 @@ If your change touches a **published package** (`@humanjs/*`), add a changeset s
 pnpm changeset
 ```
 
-Pick the affected packages and a bump level (`patch` / `minor` / `major`), and write a short user-facing summary. Changes that only touch `apps/*` (private), tests, or repo config don't need one. Maintainers release by merging the changesets-generated "Version Packages" PR.
+Pick the affected packages and a bump level (`patch` / `minor` / `major`), and write a short user-facing summary. CI fails a pull request that changes a published package and has none. If nobody who installs the package could notice the change (tests, comments, a refactor), say so with an empty one: `pnpm changeset --empty`. Changes that only touch `apps/*` (private), `examples/` or repo config don't need any. Maintainers release by merging the changesets-generated "Version Packages" PR.
 
 ## Tests
 

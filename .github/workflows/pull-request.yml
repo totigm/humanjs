@@ -1,0 +1,81 @@
+# Checks about the pull request itself: its commits, and whether what it
+# changes will reach a release. Whether the code works is ci.yml's job.
+name: Pull request
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  commits:
+    name: Lint commit messages
+    runs-on: ubuntu-latest
+    # Dependabot's bodies include release-notes excerpts and YAML metadata that
+    # routinely exceed `body-max-line-length`. We trust those bumps already —
+    # skip the check for bot PRs to avoid noisy failures.
+    if: github.actor != 'dependabot[bot]'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Need full history so commitlint can diff against the base branch.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      # `--filter humanjs` is the root package: the repo's own tools, without
+      # the dependencies of every workspace package.
+      - name: Install the repository's tools
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter humanjs
+
+      - name: Lint commits in this PR
+        run: pnpm check:commits --verbose
+
+  changeset:
+    name: Changeset
+    runs-on: ubuntu-latest
+    # A change to a published package that carries no changeset is not released
+    # until some later, unrelated release, and never reaches a changelog.
+    #
+    # Two ways out. A change nobody who installs the package can notice (tests,
+    # comments, a refactor) says so with an empty one: `pnpm changeset --empty`.
+    # Pull requests opened by a bot are let through: "Version Packages" deletes
+    # the changesets it applies, and Dependabot cannot write one.
+    if: github.event.pull_request.user.type != 'Bot'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # changesets compares with the point where the branch left `main`.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install the repository's tools
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter humanjs
+
+      - name: Look for a changeset
+        run: pnpm check:changeset
