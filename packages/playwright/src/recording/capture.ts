@@ -23,7 +23,7 @@ const MAX_CONSECUTIVE_SCREENSHOT_FAILURES = 10;
  * longer: each timeout doubles the wait, and it stays well above whatever the
  * last screenshot took.
  */
-const MIN_SCREENSHOT_WAIT_MS = 1000;
+const MIN_SCREENSHOT_WAIT_MS = 500;
 const MAX_SCREENSHOT_WAIT_MS = 30_000;
 
 /**

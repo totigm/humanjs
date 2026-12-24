@@ -90,7 +90,7 @@ describe('startCapture failure handling', () => {
 
     // Longer after each miss, in case the page is slow and not stuck, and
     // back to the short wait once screenshots arrive on time.
-    expect(waited.slice(0, 5)).toEqual([1000, 2000, 4000, 1000, 1000]);
+    expect(waited.slice(0, 5)).toEqual([500, 1000, 2000, 500, 500]);
     expect(result.droppedFrames).toBe(2);
     expect(result.frames.length).toBeGreaterThan(1);
   });
