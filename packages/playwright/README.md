@@ -400,7 +400,7 @@ await human.scroll('#newest-item', { within: '.feed', block: 'end' });
 await human.scroll({ by: -200 }, { within: modalBody });          // scroll up inside a modal
 ```
 
-Every target shape (`'natural'`, `'top'`, `'end'`, selectors, `{ by }`, `{ to }`) applies relative to the container. A selector is looked up inside the container, so it does not have to be unique on the page; a `Locator` is used as it is. In humanized mode the cursor walks over to the container's center (so an `installMouseHelper` overlay reads as "human hand on the wheel") and each segment advances the container's `scrollLeft` / `scrollTop` directly — more reliable than wheel events inside nested overflow containers. In `'instant'` mode the container's scroll position is set with a single `scrollTo` call.
+Every target shape (`'natural'`, `'top'`, `'end'`, selectors, `{ by }`, `{ to }`) applies relative to the container. A selector means what it means on the page, so it can start at the container or above it, and only what the container holds counts, so it does not have to be unique on the page; a `Locator` is used as it is. In humanized mode the cursor walks over to the container's center (so an `installMouseHelper` overlay reads as "human hand on the wheel") and each segment advances the container's `scrollLeft` / `scrollTop` directly — more reliable than wheel events inside nested overflow containers. In `'instant'` mode the container's scroll position is set with a single `scrollTo` call.
 
 **Horizontal scroll** via `axis: 'x'` — same target shapes apply to the X axis:
 

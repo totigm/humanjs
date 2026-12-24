@@ -170,6 +170,30 @@ describe('scroll (integration)', () => {
       });
     }
 
+    it('takes a selector that starts at the container or above it', async () => {
+      const human = await open(PAGE, { speed: 'instant' });
+      for (const [i, selector] of [
+        '#list .row:nth-child(26)',
+        'body > #list > :nth-child(6)',
+        'html .row:nth-child(16)',
+        '#list >> text="row 20"',
+        '.row >> nth=10',
+      ].entries()) {
+        await human.scroll(selector, { within: '#list' });
+        const row = [25, 5, 15, 20, 10][i];
+        expect(await topInList(`[data-id="${row}"]`), selector).toBe(0);
+      }
+    });
+
+    it('takes a selector for a container in a frame', async () => {
+      const human = await open(
+        `<iframe style="width:600px;height:500px" srcdoc='${PAGE.replaceAll("'", '')}'></iframe>`,
+      );
+      const list = page.frameLocator('iframe').locator('#list');
+      await human.scroll('[data-id="20"]', { within: list });
+      expect(await list.evaluate((element) => element.scrollTop)).toBe(800);
+    });
+
     it('looks for a selector inside the container only', async () => {
       const human = await open(
         PAGE.replace('<div id="list"', '<div class="row" data-id="12">decoy</div><div id="list"'),

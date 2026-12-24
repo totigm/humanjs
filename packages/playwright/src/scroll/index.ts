@@ -71,7 +71,8 @@ export interface ScrollOptions {
    * semantic (`'natural'`, `'top'`, `'end'`, `{ by }`, `{ to }`, element
    * targets, `block` alignment) applies relative to the container.
    *
-   * A selector target is looked up inside the container, so it does not have
+   * A selector target means what it means on the page, and only counts inside
+   * the container: it can start at the container or above it, and does not have
    * to be unique on the page. A `Locator` target is used as it is, and has to
    * resolve to an element inside the container.
    *
@@ -363,14 +364,31 @@ async function resolveTarget(
   if (typeof target === 'object' && 'by' in target) return at(geom.current + target.by, 'distance');
   if (typeof target === 'object' && 'to' in target) return at(target.to, 'position');
 
-  const { page, container, axis } = surface;
-  const element = typeof target === 'string' ? (container ?? page).locator(target) : target;
+  const { container, axis } = surface;
+  const element = typeof target === 'string' ? await locateTarget(target, surface) : target;
   const span = container
     ? await measureInContainer(element, container, axis)
     : await measureInWindow(element, axis);
   // Attached but not rendered: there is nowhere to go, and nothing is wrong.
   if (!span) return at(geom.current, 'element');
   return at(geom.current + alignSpan(span, geom.viewport, block), 'element');
+}
+
+/**
+ * The element a selector stands for. Inside a container it still means what it
+ * means on the page, narrowed down to what the container holds. Looking it up
+ * from the container instead would lose every selector that starts at the
+ * container or above it, which is what recorders and developer tools give.
+ */
+async function locateTarget(selector: string, { page, container }: Surface): Promise<Locator> {
+  if (!container) return page.locator(selector);
+  // A container in a frame is out of reach of a selector for the page.
+  const handle = await container.elementHandle();
+  const frame = await handle?.ownerFrame();
+  await handle?.dispose();
+  return frame === page.mainFrame()
+    ? page.locator(selector).and(container.locator('*'))
+    : container.locator(selector);
 }
 
 /** An element's extent along the axis, from the leading edge of the visible area. */
