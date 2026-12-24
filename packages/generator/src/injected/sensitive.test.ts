@@ -76,6 +76,16 @@ describe('SensitiveFields', () => {
       expect(fields.has(shown)).toBe(true);
     });
 
+    it('is one too with another password field still in view', () => {
+      const shown = show(
+        '<p><input type="password" name="new"></p><p><input type="password" name="again"></p>',
+        swap('<input type="text" name="new">'),
+      );
+      // Pressing the field that took over is what gives it the focus.
+      shown.dispatchEvent(new Event('pointerdown', { bubbles: true }));
+      expect(fields.has(shown)).toBe(true);
+    });
+
     it('is not one while the password field is still in view', () => {
       const beside = show('<input type="text"><input type="password">', () => {});
       expect(fields.has(beside)).toBe(false);
