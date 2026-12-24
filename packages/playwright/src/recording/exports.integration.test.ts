@@ -35,7 +35,7 @@ const PAGE = `<!doctype html><html><head><title>Fixture</title></head>
   <select id="size"><option value="s">Small</option><option value="m">Medium</option></select>
   <select id="extras" multiple><option>a</option><option>b</option><option>c</option></select>
   <input id="file" type="file">
-  <div id="knob" style="width:40px;height:40px;background:teal"></div>
+  <div id="knob" style="width:40px;height:40px;background:teal;user-select:none"></div>
   <div id="log" style="width:200px;height:80px;overflow:auto"><p style="height:900px">Log</p></div>
   <button id="send">Send</button>
   <script>
@@ -52,9 +52,7 @@ const PAGE = `<!doctype html><html><head><title>Fixture</title></head>
     by('send').addEventListener('click', () => {
       const state = {
         menus, drags, hovered: hovers > 0, keys, count: by('count').textContent,
-        // Not the greeting: text typed into text lands at the caret, and where a
-        // click leaves that is one thing instant mode does not reproduce.
-        fields: [...document.querySelectorAll('input:not(#greeting)')].map((i) =>
+        fields: [...document.querySelectorAll('input')].map((i) =>
           i.type === 'file' ? [...i.files].map((f) => f.name) : i.type === 'checkbox' ? i.checked : i.value),
         rich: by('rich').textContent,
         options: [...document.querySelectorAll('option')].map((o) => o.selected),

@@ -1009,10 +1009,9 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   // callback, so normal use pays nothing.
   //
   // What the first field holds afterwards is recorded on the same terms, but
-  // only when the next run would get the same: a field that already had text
-  // puts the new text wherever the click left the caret, which `instant` does
-  // not do, and a personality that leaves typos in leaves different ones for
-  // each seed.
+  // only when the next run would get the same. A field that already had text may
+  // not have the same text by then, and a personality that leaves typos in
+  // leaves different ones for each seed.
   const inputCapture = (value: string, params: object): InputCapture => {
     const asIs: InputCapture['around'] = (enterText) => enterText;
     const meta: RecordMeta = {};
