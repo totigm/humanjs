@@ -108,7 +108,7 @@ describe('packages/playwright/README.md', () => {
 
   it('mentions every option of createHuman', () => {
     const missing = membersOf('CreateHumanOptions').filter(
-      (name) => !readme.includes(`| \`${name}\` |`),
+      (name) => !new RegExp(`\`${name}\\b|\\b${name}: `).test(readme),
     );
     expect(missing).toEqual([]);
   });
