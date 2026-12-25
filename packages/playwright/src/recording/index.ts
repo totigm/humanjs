@@ -65,7 +65,7 @@ interface QualityPreset {
   /** Per-frame capture format used to source the frames. */
   readonly captureFormat: 'jpeg' | 'png';
   readonly captureJpegQuality: number;
-  /** Target capture FPS — the polling rate for `page.screenshot()`. */
+  /** Target capture FPS — how often to take a screenshot. */
   readonly captureFps: number;
 }
 
