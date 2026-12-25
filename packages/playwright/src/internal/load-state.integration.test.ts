@@ -77,6 +77,10 @@ describe.each([
   it('returns at once when there is nowhere to go, even while the page loads', async () => {
     await tab.route('**/slow.png', () => {});
     await tab.goto(`${site}/slow`, { waitUntil: 'commit' });
+    // Until the browser is done putting the new page in place, Chromium has no
+    // history to give, and Playwright's own `goForward()` fails.
+    await tab.waitForLoadState('domcontentloaded');
+    expect(await tab.evaluate('document.readyState')).toBe('interactive');
 
     await human.goForward({ timeout: 1500 });
 
