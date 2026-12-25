@@ -31,7 +31,7 @@ import { explainPageError, PageError } from './page-error';
 import { requireFfmpeg } from './session';
 import { sweep } from './sweep';
 
-// Replaced at build time by tsup's `define`. The fallback is what you
+// Replaced at build time by tsdown's `define`. The fallback is what you
 // see when running from source, where no build step has substituted it.
 declare const __CLI_VERSION__: string | undefined;
 const VERSION = typeof __CLI_VERSION__ === 'string' ? __CLI_VERSION__ : '0.0.0-dev';

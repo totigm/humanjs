@@ -8,7 +8,7 @@ packages:
 # list to this `allowBuilds` map. Each entry below genuinely needs its script,
 # and every failure mode here is silent:
 #
-#   esbuild        fetches its platform binary; tsup and vite are dead without it.
+#   esbuild        fetches its platform binary; tsx is dead without it, and `humanjs run` with it.
 #   ffmpeg-static  fetches the ffmpeg binary @humanjs/recorder shells out to for
 #                  video and GIF export. Skipping it leaves the library importable
 #                  and every export broken only at runtime.

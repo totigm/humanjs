@@ -56,22 +56,6 @@ Nothing at the moment. What gets picked up next is the top of [Next](#next).
 - **`@humanjs/recipes`** — pre-built flows for the paths every app has: login, checkout, signup.
 - **`@humanjs/puppeteer`** — a second adapter, once the core/adapter seam has been proven by something other than its first consumer.
 
-## Blocked upstream
-
-Tracked so nobody re-derives the diagnosis.
-
-- **TypeScript 7.** `.d.ts` generation runs through tsup, which bundles `rollup-plugin-dts`; that
-  plugin needs the TypeScript compiler API, and the native port does not ship it. TS 7 points tools
-  at `@typescript/typescript6` for exactly this case, and tsup 9 names that package in its error
-  message — but then reaches for `_typescript2.default.parseJsonConfigFileContent`, and the fallback
-  is plain CJS with no `default` export, so the build dies on `parseJsonConfigFileContent is not a
-  function`. The API is present; tsup looks in the wrong place. There is nothing to configure here.
-
-  Checked against `main` on 2026-10-31, four ways: TS 7 fails on tsup 8.5.1 (which crashes earlier,
-  on `useCaseSensitiveFileNames`) and on tsup 9.0.0, with and without the fallback installed. TS 6
-  passes on both. `tsup`'s peer range is `>=4.5.0`, so the install succeeds either way and the
-  failure only surfaces at build time.
-
 ## Not on the roadmap
 
 These are refused, not deferred. See the non-goals section of [`CLAUDE.md`](./CLAUDE.md).

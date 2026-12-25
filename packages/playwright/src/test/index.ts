@@ -34,8 +34,7 @@
  */
 
 import { test as base } from '@playwright/test';
-import { type CreateHumanOptions, createHuman, type Human } from '../index';
-import { targetShiftReporter } from '../target-shift';
+import { type CreateHumanOptions, createHuman, type Human, targetShiftReporter } from '../index';
 
 /** Test-scoped fixtures added by `@humanjs/playwright/test`. */
 export interface HumanFixtures {

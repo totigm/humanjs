@@ -208,7 +208,7 @@ Built-in presets stay limited to four. Adding more presets without strong justif
 ## Conventions
 
 - TypeScript strict throughout. No `any` without an inline justification.
-- ESM-first; dual-publish CJS where needed via `tsup`.
+- ESM-first; dual-publish CJS where needed via `tsdown`.
 - Public APIs use named exports only — never default.
 - Internal types prefixed with `_` are unstable and undocumented.
 - Tests `*.test.ts` colocated with source. What a browser has to confirm goes in `*.integration.test.ts`, run against real Chromium with `pnpm test:integration`.

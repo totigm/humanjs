@@ -223,7 +223,7 @@ If you ship a primitive in `@humanjs/playwright` without the matching MCP tool, 
 When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/recorder` is a good template) and follow these — each bit us at least once:
 
 - Start `package.json` at `"version": "0.0.0"` and set `"publishConfig": { "access": "public" }`. The first changeset (`minor`) publishes it as `0.1.0`.
-- Copy the sibling's `tsconfig.json` + `tsup.config.ts` and the standard `package.json` shape (`exports`/`main`/`module`/`types`, `files: ["dist", "README.md", "LICENSE"]`, `engines`, the build/test/typecheck/lint scripts).
+- Copy the sibling's `tsconfig.json` + `tsdown.config.ts` and the standard `package.json` shape (`exports`/`main`/`module`/`types`, `files: ["dist", "README.md", "LICENSE"]`, `engines`, the build/test/typecheck/lint scripts).
 - Open the README with the badge row (npm version · downloads · GitHub repo · CI · license · website) — copy from any package README and swap the name.
 - Add a changeset describing the initial release.
 - **Playwright is a peer; internal packages are dependencies.** A library declares `playwright` in `peerDependencies`, because the host app owns it, and the `@humanjs/*` packages it imports in `dependencies` as `workspace:^`, so that an app with two of our libraries gets one copy of what they share. A **runnable/bin package** (`npx`-launched, like `@humanjs/mcp`) has no host app: Playwright is a regular dependency too, and its `@humanjs/*` dependencies are exact (`workspace:*`).
@@ -235,11 +235,11 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 ## Conventions
 
 - TypeScript strict. No `any` without an inline comment justifying it.
-- ESM-first; dual-publish CJS where needed (`tsup` is a good fit).
+- ESM-first; dual-publish CJS where needed (`tsdown`).
 - Public API uses **named exports**, never default. Each library's API is written down in `packages/<name>/api/*.api.md`; after changing it on purpose, run `pnpm api:update` and commit the report.
 - Internal types prefixed with `_` are unstable; never document.
 - Tests: colocated with the module they test. Each non-trivial module lives in its own folder (`src/<module>/index.ts` + `src/<module>/<module>.test.ts`); pure type-only files can stay flat. Real-browser tests are `*.integration.test.ts`, next to the module, run with `pnpm test:integration`.
-- Imports: use the short form for relative paths — `from './module'`, not `from './module/index.js'` or `from './module.js'`. Our `moduleResolution: "Bundler"` resolves both directory and file forms without explicit extensions, and tsup bundles everything for publishing so the source style doesn't affect output.
+- Imports: use the short form for relative paths — `from './module'`, not `from './module/index.js'` or `from './module.js'`. Our `moduleResolution: "Bundler"` resolves both directory and file forms without explicit extensions, and tsdown bundles everything for publishing so the source style doesn't affect output.
 - **Element-bound pointer actions commit through the locator, never at raw coordinates.** The approach is drawn with raw mouse moves; the press is `locator.click({ position })` / `locator.hover({ position })` at the spot the cursor rested on, so it carries Playwright's actionability checks and `'human'` and `'instant'` cannot disagree about a page. Any new pointer primitive follows the same split. Reasoning in `docs/DESIGN.md` ("Humanized motion, Playwright's dispatch").
 - **A change to anything a browser observes needs a `*.integration.test.ts`.** The unit tests mock `Page`; they prove bookkeeping, not behavior. CI runs the integration suites against real Chromium (`pnpm test:integration`).
 - Conventional commits: `feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`.
