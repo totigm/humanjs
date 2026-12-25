@@ -74,8 +74,14 @@ export function actionable<T extends MockLocatorLike>(locator: T, mouse: MockMou
   wired.add(locator);
 
   locator.waitFor ??= vi.fn().mockResolvedValue(undefined);
-  // Only ever asked for the element's border widths; mocks have none.
-  locator.evaluate ??= vi.fn().mockResolvedValue({ left: 0, top: 0 });
+  // Asked about the spot an action is aimed at: a mock element fills its box,
+  // has no border, and nothing covers it.
+  locator.evaluate ??= vi.fn().mockResolvedValue({
+    moved: null,
+    border: { left: 0, top: 0 },
+    isOnElement: true,
+    isCovered: false,
+  });
 
   locator.click ??= vi.fn();
   locator.click.mockImplementation(async (options: PointerOptions = {}) => {
