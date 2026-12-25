@@ -19,6 +19,7 @@ let shots = 0;
 const page = {
   screenshot: async () => Buffer.from(String(shots++)),
   isClosed: () => false,
+  viewportSize: () => ({ width: 800, height: 600 }),
   on: () => undefined,
 } as unknown as Page;
 

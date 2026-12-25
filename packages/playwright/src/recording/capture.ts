@@ -2,9 +2,11 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { sleep } from '@humanjs/core';
 import type { Frame, Page } from 'playwright';
+import { startTurns } from '../internal/turns';
 import { createFramesDir, removeFramesDir, sweepAbandonedFrames } from './frames-dir';
 import { type ImageSize, imageSize } from './image-size';
 import type { RecordingQuality } from './index';
+import { createWindowCamera } from './window-camera';
 
 /**
  * Consecutive screenshot failures tolerated before the capture loop gives
@@ -160,7 +162,7 @@ export interface CaptureSession {
 }
 
 /**
- * Starts a timer-based capture loop that polls `page.screenshot()` at the
+ * Starts a timer-based capture loop that takes a picture of the page at the
  * configured FPS and writes each frame to a temp directory.
  *
  * Timer-based polling is more reliable than CDP `Page.startScreencast` for
@@ -242,15 +244,33 @@ export async function startCapture(
   // When the shot was due that the next one stands in for, if any are owed.
   let missedAtMs: number | null = null;
 
+  const camera = createWindowCamera(page);
+  // What HumanJS does to the page from here on takes turns with the shots, but
+  // for those of the window, which it cannot spoil.
+  const turns = startTurns(page, () => !camera.isUsable());
+
   /** Takes one shot, and stores it unless the page looks the same. Returns why it could not. */
   const shoot = async (): Promise<{ readonly error: unknown } | null> => {
-    const shotAt = Date.now();
+    const dueAt = Date.now();
+    const shot = {
+      type: format,
+      quality: format === 'jpeg' ? quality : undefined,
+      timeout: screenshotWaitMs,
+    };
+    /** Keeps when it began along with the picture: of two, either may be the one. */
+    const dated = async (take: () => Promise<Buffer | null>) => {
+      const shotAt = Date.now();
+      return { buf: await take(), shotAt };
+    };
     try {
-      const buf = await page.screenshot({
-        type: format,
-        quality: format === 'jpeg' ? quality : undefined,
-        timeout: screenshotWaitMs,
-      });
+      const { buf, shotAt } = camera.isUsable()
+        ? await dated(() => camera.take(shot))
+        : await turns.picture(() => dated(() => page.screenshot(shot)));
+      if (buf === null) {
+        // Not lost: the recording stays at the last picture for a moment.
+        missedAtMs ??= dueAt;
+        return null;
+      }
       screenshotWaitMs = Math.max(MIN_SCREENSHOT_WAIT_MS, 4 * (Date.now() - shotAt));
       consecutiveFailures = 0;
       screenshots += 1;
@@ -268,7 +288,7 @@ export async function startCapture(
       }
       return null;
     } catch (error) {
-      missedAtMs ??= shotAt;
+      missedAtMs ??= dueAt;
       return { error };
     }
   };
@@ -302,15 +322,15 @@ export async function startCapture(
     stopped = true;
   };
 
-  /** One turn of the loop: a shot, and the wait until the next one is due. */
-  const turn = async (): Promise<void> => {
-    const turnStart = Date.now();
+  /** Once around the loop: a shot, and the wait until the next one is due. */
+  const tick = async (): Promise<void> => {
+    const tickStart = Date.now();
     const document = navigations;
     const failure = await shoot();
     // The page going away is terminal — there is nothing left to shoot.
     if (failure !== null && page.isClosed()) stopped = true;
     if (stopped) return;
-    const wait = intervalMs - (Date.now() - turnStart);
+    const wait = intervalMs - (Date.now() - tickStart);
     if (wait > 0) await sleep(wait);
     // Only now, because the shot can fail before the navigation is announced.
     if (failure !== null && navigations === document && !page.isClosed()) {
@@ -318,7 +338,9 @@ export async function startCapture(
     }
   };
 
-  let startedAtMs = Date.now();
+  // Not yet: the first picture is what the recording opens with, at 0, however
+  // long it took and however often it was taken.
+  let startedAtMs = Number.POSITIVE_INFINITY;
   const first = await shoot();
   if (first === null) {
     screenshotWaitMs = Math.min(screenshotWaitMs, SECOND_SCREENSHOT_WAIT_MS);
@@ -326,13 +348,14 @@ export async function startCapture(
     screenshotWaitMs = MIN_SCREENSHOT_WAIT_MS;
     countFailure(first.error);
   }
-  // The recording starts here, with that picture on screen.
+  // It starts here, with that picture on screen.
   startedAtMs = Date.now();
   if (missedAtMs !== null) missedAtMs = startedAtMs;
 
   const captureLoop = async (): Promise<void> => {
     if (first === null) await sleep(intervalMs);
-    while (!stopped) await turn();
+    while (!stopped) await tick();
+    turns.end();
   };
 
   // Kick off the loop but don't await — it runs until stop()/abort().
@@ -357,6 +380,7 @@ export async function startCapture(
         const last = await shoot();
         if (last !== null && !page.isClosed()) countFailure(last.error);
       }
+      camera.close();
       await Promise.all(writes);
       const droppedFrames = failedScreenshots + failedWrites;
       // A capture that gave up has already said so, and "otherwise complete"
@@ -383,6 +407,7 @@ export async function startCapture(
     },
     async abort(): Promise<void> {
       await finish();
+      camera.close();
       await Promise.all(writes);
       await removeFramesDir(dir).catch(() => undefined);
     },

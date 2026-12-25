@@ -1,6 +1,7 @@
 import type { Personality, Point, Rng } from '@humanjs/core';
 import type { Speed } from '../index';
-import { sleep, speedModeFactor } from '../internal/timing';
+import { createPacer, sleep, speedModeFactor } from '../internal/timing';
+import { MAX_ARRIVAL_MS, type Turns } from '../internal/turns';
 import type { TouchGestures } from './gestures';
 
 /** An on-screen rectangle, in viewport coordinates (CSS pixels). */
@@ -17,6 +18,8 @@ export interface SwipeScrollArgs {
   /** Where the finger may travel: the viewport, or a scrollable container's box. */
   readonly area: SwipeArea;
   readonly axis: 'x' | 'y';
+  /** Set when pictures are being taken of what the finger moves. */
+  readonly turns?: Turns;
   /** Reads the current scroll position on the axis. */
   readonly readPosition: () => Promise<number>;
   /** The scroll position to end at. */
@@ -162,13 +165,14 @@ export async function swipeScroll(args: SwipeScrollArgs): Promise<boolean> {
       // Content moves with the finger: to scroll further along the axis the
       // finger travels back toward the start of it.
       const direction = remaining > 0 ? -1 : 1;
-      await strokeOnce(args.gestures, {
+      const stroke = {
         from: strokeStart(area, lane, axis, direction, travel, side, rng),
         axis,
         travel: travel * direction,
         durationMs,
         drift: rng.nextFloat(-6, 6),
-      });
+      };
+      await strokeOnce(args.gestures, stroke, args.turns);
 
       const { position: after, coasted } = await readAtRest(args.readPosition);
       const moved = Math.abs(after - position);
@@ -226,23 +230,43 @@ interface Stroke {
   readonly drift: number;
 }
 
-async function strokeOnce(gestures: TouchGestures, stroke: Stroke): Promise<void> {
+async function strokeOnce(gestures: TouchGestures, stroke: Stroke, turns?: Turns): Promise<void> {
   const steps = Math.max(6, Math.round(stroke.durationMs / FRAME_MS));
   const stepMs = stroke.durationMs / steps;
   await gestures.down(stroke.from);
   let at = stroke.from;
+  const slideTo = async (step: number) => {
+    // Ease in and out: the finger starts from rest and comes back to rest.
+    const progress = (1 - Math.cos((step / steps) * Math.PI)) / 2;
+    const along = stroke.travel * progress;
+    const across = stroke.drift * progress;
+    at =
+      stroke.axis === 'y'
+        ? { x: stroke.from.x + across, y: stroke.from.y + along }
+        : { x: stroke.from.x + along, y: stroke.from.y + across };
+    await gestures.move(at);
+  };
   try {
-    for (let i = 1; i <= steps; i++) {
-      // Ease in and out: the finger starts from rest and comes back to rest.
-      const progress = (1 - Math.cos((i / steps) * Math.PI)) / 2;
-      const along = stroke.travel * progress;
-      const across = stroke.drift * progress;
-      at =
-        stroke.axis === 'y'
-          ? { x: stroke.from.x + across, y: stroke.from.y + along }
-          : { x: stroke.from.x + along, y: stroke.from.y + across };
-      await gestures.move(at);
-      await sleep(stepMs);
+    if (turns) {
+      // Straight to where the finger would be by the time it is its turn. A
+      // move takes the browser a frame, and then there is the wait.
+      const everyMs = FRAME_MS + stepMs;
+      const pace = createPacer(MAX_ARRIVAL_MS);
+      let step = 0;
+      while (step < steps) {
+        await pace(everyMs);
+        await turns.step(async () => {
+          do step++;
+          while (step < steps && pace.isDue(everyMs));
+          await slideTo(step);
+          return true;
+        });
+      }
+    } else {
+      for (let step = 1; step <= steps; step++) {
+        await slideTo(step);
+        await sleep(stepMs);
+      }
     }
     // The finger rests where it stopped, and keeps reporting that it is
     // there. A silent pause is not enough on Chromium 131: it estimates the
