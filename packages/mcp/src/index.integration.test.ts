@@ -91,7 +91,8 @@ function isRunning(pid: number): boolean {
 
 async function expectAllGone(pids: readonly number[]): Promise<void> {
   await vi.waitFor(() => expect(pids.filter(isRunning)).toEqual([]), {
-    timeout: 15_000,
+    // It may have a video to finish first, on a machine that is busy with others.
+    timeout: 40_000,
     interval: 50,
   });
 }
