@@ -1,5 +1,5 @@
 import { CodeBlock } from '../code';
-import { ComparisonDemo } from '../motion';
+import { ComparisonDemo, SideBySideVideo } from '../motion';
 import { Container, ScrollReveal, Section, SectionEyebrow, SectionHeadline } from '../primitives';
 
 const playwrightCode = `// Playwright — straight to the click
@@ -36,6 +36,10 @@ export function Comparison() {
               button — and how it leaves.
             </p>
           </div>
+        </ScrollReveal>
+
+        <ScrollReveal delay={0.08}>
+          <SideBySideVideo className="mx-auto mb-14 max-w-5xl md:mb-20" />
         </ScrollReveal>
 
         <ScrollReveal delay={0.08}>
