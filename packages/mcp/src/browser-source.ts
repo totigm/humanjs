@@ -13,6 +13,7 @@ import { installMouseHelper } from '@humanjs/playwright';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import type { BrowserConfig, McpEnv } from './env';
 import { withBrowserInstall } from './install-chromium';
+import { hostOf, hostsIn } from './redact';
 
 export type BrowserMode = BrowserConfig['mode'];
 
@@ -212,9 +213,11 @@ async function attach(cdpUrl: string): Promise<Browser> {
   try {
     return await chromium.connectOverCDP(cdpUrl);
   } catch (error) {
-    const message = error instanceof Error ? error.message : String(error);
+    // Playwright's message repeats the address, and may add the one it was
+    // redirected to. Both can hold an access token.
+    const message = hostsIn(error instanceof Error ? error.message : String(error));
     throw new Error(
-      `Could not attach to a browser at ${cdpUrl} (HUMANJS_CDP_URL). Start your browser with ` +
+      `Could not attach to a browser at ${hostOf(cdpUrl)} (HUMANJS_CDP_URL). Start your browser with ` +
         `--remote-debugging-port and a matching URL, then retry. (${message})`,
     );
   }

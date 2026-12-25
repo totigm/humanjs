@@ -9,7 +9,7 @@ import { blend } from '@humanjs/core';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import type { ToolContext } from '../context';
-import { sessionTools } from './define';
+import { CONFIGURES, sessionTools } from './define';
 
 const preset = z.enum(['careful', 'fast', 'distracted', 'precise']);
 
@@ -39,6 +39,7 @@ export function registerConfigTools(server: McpServer, { sessions }: ToolContext
       title: 'Set session personality',
       description:
         'Changes the humanization personality for a session at runtime. Pass a preset, or a blend of two presets (e.g. mostly careful with a touch of distracted). The browser, cookies, and scroll position are preserved — only the motion/typing/reading profile changes.',
+      annotations: CONFIGURES,
       inputSchema: {
         personality: preset
           .optional()
@@ -81,6 +82,7 @@ export function registerConfigTools(server: McpServer, { sessions }: ToolContext
       title: 'Set humanization speed',
       description:
         'Changes a session\'s humanization pace at runtime. "human" = full realistic motion (best for recordings); "fast" = humanized but quicker; "instant" = no humanized motion (straight Playwright). Note: this changes how long each action takes to execute, not the wait between actions. Cannot change while recording.',
+      annotations: CONFIGURES,
       inputSchema: {
         speed: z.enum(['human', 'fast', 'instant']).describe('The pace to switch to.'),
       },
@@ -97,6 +99,7 @@ export function registerConfigTools(server: McpServer, { sessions }: ToolContext
       title: 'Resize the viewport',
       description:
         "Resizes a session's browser viewport at runtime. Use for a bigger/crisper recording or to test responsive layouts. The default size for new sessions is set by HUMANJS_VIEWPORT (default 1440×900).",
+      annotations: CONFIGURES,
       inputSchema: {
         width: z.number().int().positive().describe('Viewport width in CSS px.'),
         height: z.number().int().positive().describe('Viewport height in CSS px.'),
@@ -113,6 +116,7 @@ export function registerConfigTools(server: McpServer, { sessions }: ToolContext
       title: 'Emulate media features',
       description:
         "Emulates CSS media features for a session so you can verify the accessibility and theming paths a real user would get. `reducedMotion: 'reduce'` is the important one: it is the only way to check that a site's prefers-reduced-motion path actually works, and it is normally impossible to test without changing OS settings. Settings persist across navigations until changed; pass 'system' to stop emulating a feature.",
+      annotations: CONFIGURES,
       inputSchema: {
         reducedMotion: z
           .enum(['reduce', 'no-preference', 'system'])

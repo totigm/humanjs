@@ -29,6 +29,7 @@ import {
   exportRecording,
   needsVideo,
 } from './recording-export';
+import { shownUrl } from './redact';
 import { type HumanSettings, Session, type StoppedRecording } from './session';
 
 export const DEFAULT_SESSION_ID = 'default';
@@ -45,6 +46,7 @@ export interface SessionInfo {
 export interface CreateSessionOptions {
   readonly personality?: PresetName;
   readonly speed?: Speed;
+  readonly seed?: string | number;
   readonly viewport?: { readonly width: number; readonly height: number };
 }
 
@@ -177,10 +179,11 @@ export class SessionManager {
     return slot;
   }
 
-  #settingsFrom({ personality, speed }: CreateSessionOptions): HumanSettings {
+  #settingsFrom({ personality, speed, seed }: CreateSessionOptions): HumanSettings {
     return {
       personality: personality ?? this.#env.personality,
       speed: speed ?? this.#env.speed,
+      seed,
     };
   }
 
@@ -202,7 +205,7 @@ export class SessionManager {
     const viewport = previous.page.viewportSize() ?? undefined;
     const session = await this.#open(slot, previous.settings, viewport);
     notes.unshift(
-      `note: the browser session was restarted because ${ended}. It is now at ${session.page.url()} and nothing from the page before is left, so navigate again.`,
+      `note: the browser session was restarted because ${ended}. It is now at ${shownUrl(session.page.url())} and nothing from the page before is left, so navigate again.`,
     );
     return session;
   }
@@ -230,7 +233,7 @@ export class SessionManager {
       const session = await Session.open(slot.id, opened, settings, this.#env.actionTimeoutMs);
       if (slot.queue.cancelled) {
         // Closed while it was still opening.
-        session.observers.detach();
+        session.detach();
         throw slot.queue.cancelled;
       }
       slot.session = session;
@@ -345,7 +348,7 @@ export class SessionManager {
     slot.session = null;
     // In `cdp` mode the page stays open (it is the user's browser), so
     // nothing else would ever remove these listeners.
-    session.observers.detach();
+    session.detach();
     const stopped = session.stopRecording();
     // Before any `await`, so that a call arriving now already finds the old
     // browser on its way out and waits for it. Closing does not hurt the
