@@ -615,7 +615,7 @@ export interface Human {
   setViewportSize(size: { width: number; height: number }): Promise<void>;
   /**
    * Emulate CSS media features — `prefers-reduced-motion`,
-   * `prefers-color-scheme`, `forced-colors`, `prefers-contrast`, and print
+   * `prefers-color-scheme`, `forced-colors`, `prefers-contrast` (Playwright 1.51 or newer), and print
    * media. Forwards to `page.emulateMedia(options)`.
    *
    * The reduced-motion branch of a UI is normally impossible to exercise

@@ -11,7 +11,8 @@ HumanJS humanizes browser automation for **AI agents, QA tests, and demo/tutoria
 ## Prerequisites
 
 - **Node** — version in [`.nvmrc`](./.nvmrc) (currently 22). `nvm use` picks it up.
-- **pnpm** — this repo pins `pnpm@9.15.0` via `packageManager`. Use [Corepack](https://nodejs.org/api/corepack.html): `corepack enable`.
+- **pnpm** — pinned through `packageManager` in `package.json`. [Corepack](https://nodejs.org/api/corepack.html) picks it up: `corepack enable`.
+- **Chromium**, for the demos and the real-browser tests: `pnpm --filter @humanjs/playwright exec playwright install chromium`.
 
 ## Getting started
 
@@ -22,7 +23,7 @@ pnpm install
 pnpm build      # build all packages once (turbo)
 ```
 
-It's a [pnpm workspace](https://pnpm.io/workspaces) driven by [Turborepo](https://turbo.build/). Packages live in `packages/*`; the docs site and runnable examples live in `apps/*`.
+It's a [pnpm workspace](https://pnpm.io/workspaces) driven by [Turborepo](https://turbo.build/). Packages live in `packages/*`, runnable examples in `examples/`, and the landing page in `apps/web`. The package READMEs are the documentation.
 
 ## Development workflow
 
@@ -32,12 +33,23 @@ Common root scripts (all fan out across the workspace via turbo):
 |---|---|
 | `pnpm build` | Build every package |
 | `pnpm test` | Run unit tests (vitest) |
+| `pnpm test:integration` | Run the suites that drive a real Chromium |
 | `pnpm typecheck` | `tsc --noEmit` across packages |
 | `pnpm lint` | Biome check |
 | `pnpm lint:fix` | Biome check + autofix |
 | `pnpm check:exports` | `publint --strict` on every package |
 
-To work on a single package, scope it: `pnpm --filter @humanjs/playwright build`. The `pnpm demo:*` scripts run the examples in `apps/examples` against a live browser.
+To work on a single package, scope it. Packages use each other's build, so build what yours depends on first:
+
+```bash
+pnpm turbo run build --filter @humanjs/mcp...   # the package and everything it uses
+pnpm --filter @humanjs/mcp test                 # its unit tests, once
+pnpm --filter @humanjs/mcp test:watch           # or as you edit
+```
+
+- `pnpm demo:click` and the other `demo:*` scripts run `examples/` in a visible browser.
+- `pnpm --filter @humanjs/web dev` serves the landing at http://localhost:3000.
+- `pnpm --filter @humanjs/generator dev:dashboard` serves the generator's dashboard on its own.
 
 ## Before you commit
 
@@ -74,7 +86,7 @@ Pick the affected packages and a bump level (`patch` / `minor` / `major`), and w
 ## Tests
 
 - Unit tests are **colocated** with the module they test (`src/<module>/<module>.test.ts`) and run with [vitest](https://vitest.dev/).
-- Playwright end-to-end tests go in `e2e/`.
+- Unit tests mock the page, so they prove bookkeeping. If a browser is what decides whether your change works, add a `*.integration.test.ts` next to the module; it runs headless against real Chromium with `pnpm test:integration`.
 - HumanJS is deterministic given a `seed`, and `{ speed: 'instant' }` bypasses humanization — use both so tests are stable and fast:
 
   ```ts
@@ -90,5 +102,10 @@ Pick the affected packages and a bump level (`patch` / `minor` / `major`), and w
 2. Make your change, add tests, and add a changeset if a published package changed.
 3. Make sure the gate above is green.
 4. Open the PR and fill out the template. Link any related issue (`Closes #123`).
+
+What to expect if this is your first pull request here:
+
+- **The checks wait for a maintainer.** GitHub does not run workflows from a new contributor's fork until someone approves them. Nothing is wrong with your branch.
+- **The Vercel check fails on forks**, because a preview of the landing needs access a fork does not have. Ignore it.
 
 A maintainer will review. Thanks for contributing! 💛
