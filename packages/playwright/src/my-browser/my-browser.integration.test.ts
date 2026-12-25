@@ -53,6 +53,11 @@ const CONNECTING_PROCESS = join(
   'connecting.subprocess.ts',
 );
 
+/** For a page to go elsewhere as soon as it is there, as those for signing in do. */
+const MOVES_ON = `<script>
+  if (location.pathname === '/moves-on') location.href = '/moved-on';
+</script>`;
+
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 
 it.skipIf(works)('refuses this version of Playwright', async () => {
@@ -78,7 +83,7 @@ describe.skipIf(!works)('my browser (integration)', () => {
       const isScript = request.url === '/worker.js';
       response
         .setHeader('content-type', isScript ? 'text/javascript' : 'text/html')
-        .end(isScript ? '' : `<title>${request.url}</title><body>${request.url}`);
+        .end(isScript ? '' : `<title>${request.url}</title><body>${request.url}${MOVES_ON}`);
     });
     await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
     site = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
@@ -426,6 +431,31 @@ describe.skipIf(!works)('my browser (integration)', () => {
     },
     90_000,
   );
+
+  it('goes on drawing tabs that moved on while they opened', async () => {
+    const { openWindow } = await connect();
+    const { page } = await openWindow();
+    await page.goto(`${site}/ours`);
+    const tabs = [page];
+    // Each of them covers the one before. It does not happen to every one.
+    for (let tab = 0; tab < 10; tab++) tabs.push(await popupOf(page, '/moves-on'));
+    await Promise.all(tabs.slice(1).map((tab) => tab.waitForURL(`${site}/moved-on`)));
+    await wait(2000); // For the browser to begin to draw less.
+
+    const drawn = await Promise.all(
+      tabs.map((tab) =>
+        tab.evaluate(
+          `new Promise((done) => {
+            let frames = 0;
+            requestAnimationFrame(function next() { frames++; requestAnimationFrame(next); });
+            setTimeout(() => done(frames), 3000);
+          })`,
+        ),
+      ),
+    );
+    // Once a second is 3 or 4.
+    expect(drawn.map((frames) => Number(frames) > 10)).toEqual(tabs.map(() => true));
+  });
 
   it('closes a tab whose opener is gone', async () => {
     const ours = await (await connect()).openWindow();

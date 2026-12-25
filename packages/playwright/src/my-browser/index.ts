@@ -1,3 +1,4 @@
+import { sleep } from '@humanjs/core';
 import type { Browser, Page } from 'playwright';
 import { type InstallMouseHelperOptions, installMouseHelper } from '../mouse-helper';
 import { type MyBrowserName, parseMyBrowserName } from './browsers';
@@ -20,6 +21,7 @@ import { within } from './within';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const OPEN_WINDOW_TIMEOUT_MS = 30_000;
+const START_DRAWING_MS = 10_000;
 
 export interface MyBrowserOptions {
   /** Which browser to use. Only needed when several are open. */
@@ -58,7 +60,11 @@ export interface MyBrowserWindow {
 export interface MyBrowser {
   /** What people call the browser: 'Google Chrome', 'Dia'. */
   readonly name: string;
-  /** With our pages only. Closing it, or its context, does what `disconnect()` does. */
+  /**
+   * With our pages only. Closing it, or its context, does what `disconnect()` does.
+   * Open windows with {@link openWindow}: pages of a context you add have no
+   * visible cursor, and can be slow while another tab covers them.
+   */
   readonly browser: Browser;
   /** Opens a window, in the profile the person used last. Asks for no new permission. */
   openWindow(): Promise<MyBrowserWindow>;
@@ -80,24 +86,38 @@ async function targetOf(page: Page): Promise<string> {
 /**
  * Has the browser go on drawing a page that another tab covers.
  *
- * On Linux it draws such a page about once a second, also when the page is told
- * that it has the focus. Playwright waits for that at each step of the mouse, so
- * a movement that takes half a second took half a minute. A page that is being
- * filmed is drawn as if it was in sight. Unlike with `bringToFront()`, the person
- * keeps the keyboard and the tab they are looking at.
+ * It draws such a page about once a second, also when the page is told that it
+ * has the focus; that was so on Linux, and not on macOS. Playwright waits for it
+ * at each step of the mouse, so a movement of half a second took half a minute.
+ * A page that is being filmed is drawn as if it was in sight. Unlike with
+ * `bringToFront()`, the person keeps the keyboard and the tab they are looking at.
  *
- * Nobody watches the film: it is one pixel, and the browser stops sending it when
- * nobody says that it arrived. It ends with the page or with the connection.
+ * Nobody watches the film: it is a few pixels, and the browser stops sending it
+ * when nobody says that it arrived. It ends with the page or with the connection.
+ *
+ * Chromium 162 draws a page that has the focus emulated (4db5a5cccbb5), as ours
+ * have. This can go once no older browser is supported.
  */
 async function keepDrawing(page: Page): Promise<void> {
   const session = await page.context().newCDPSession(page);
-  await session.send('Page.startScreencast', {
-    format: 'jpeg',
-    quality: 1,
-    maxWidth: 1,
-    maxHeight: 1,
-    everyNthFrame: 1000,
-  });
+  const deadline = Date.now() + START_DRAWING_MS;
+  while (!page.isClosed()) {
+    try {
+      await session.send('Page.startScreencast', {
+        format: 'jpeg',
+        quality: 1,
+        maxWidth: 16,
+        maxHeight: 16,
+        everyNthFrame: 1000,
+      });
+      return;
+    } catch (error) {
+      // It refuses while another page takes the place of this one, as in a popup
+      // that redirects.
+      if (Date.now() > deadline) throw error;
+      await sleep(20);
+    }
+  }
 }
 
 async function takeCareOf(
@@ -112,7 +132,7 @@ async function takeCareOf(
   /** Who waits for the first page of a window. */
   const waiting = new Map<OurWindow, (page: Page) => void>();
   context.on('page', async (page) => {
-    keepDrawing(page).catch(() => undefined); // It closed meanwhile.
+    keepDrawing(page).catch(() => undefined); // It closed meanwhile, or is only slower.
     if (waiting.size === 0) return;
     const target = await targetOf(page).catch(() => ''); // It closed meanwhile.
     const window = targets.windowOf(target);
