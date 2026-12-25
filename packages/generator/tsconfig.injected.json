@@ -5,5 +5,5 @@
     "types": []
   },
   "include": ["src/injected/**/*"],
-  "exclude": []
+  "exclude": ["src/**/*.integration.test.ts"]
 }

@@ -27,7 +27,7 @@ Each adds a real subsystem, so they stay out of the first cut:
 - ~~**Video + GIF export**~~ — _shipped._ **Export .mp4 / .gif** buttons replay the curated recording in a fresh window via `recordReplay` (`@humanjs/playwright`) — capturing frames and assembling them with the recorder's `toVideo` / `toGif` pipeline — and write a clean video of exactly the flow (no fumbles). Cursor visible; reuses the Run busy-guard.
 - **Insert / re-record mid-timeline** — append or splice new actions into an existing recording without starting over.
 - ~~**`human.selectText(target)` primitive + capture**~~ — _shipped._ Text-selection primitive (`@humanjs/core` + `@humanjs/playwright` + MCP + codegen) plus recorder capture. Whole-element highlights record a plain `selectText`; partial highlights record `selectText(target, { text })` with the exact substring, reproduced by finding that text inside the element (not by coordinates).
-
+- **Iframes and other tabs** — steps from them are recorded and marked, and do not replay. Replaying them needs selectors that go through a frame, and a replay that follows a new tab.
 ## Deliberately out of scope
 
 - **LLM-named selectors / AI step descriptions** — the role + accessible-name inference is sufficient and adds no API-key dependency or per-run cost.

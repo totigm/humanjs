@@ -4,14 +4,14 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, inject, it, vi } from 'vitest';
 import { type OpenSession, openSession } from './run';
 import { DashboardClient } from './testing/dashboard-client';
+import { type Site, serveSite } from './testing/site';
 
-const PAGE = `data:text/html,${encodeURIComponent(
-  '<!doctype html><title>shop</title><button>Add to cart</button>',
-)}`;
+const PAGE = '<!doctype html><title>shop</title><button>Add to cart</button>';
 
 /** A whole session in a real browser, watched by a dashboard client. */
 describe('openSession', () => {
   const onRecordingClosed = vi.fn();
+  let site: Site;
   let outputDir: string;
   let session: OpenSession;
   let dashboard: DashboardClient;
@@ -21,14 +21,15 @@ describe('openSession', () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     outputDir = mkdtempSync(join(tmpdir(), 'humanjs-run-'));
-    session = await openSession(PAGE, {
+    site = await serveSite({ '/': PAGE });
+    session = await openSession(site.origin, {
       headless: true,
       outputDir,
       recorderPath: inject('recorderPath'),
       onRecordingClosed,
     });
     dashboard = await DashboardClient.open(session.url);
-    await session.page.goto(PAGE);
+    await session.page.goto(site.origin);
     await session.page.getByRole('button').click();
     await dashboard.next('state', ({ steps }) => steps.some((step) => step.type === 'click'));
   });
@@ -36,6 +37,7 @@ describe('openSession', () => {
   afterEach(async () => {
     dashboard.close();
     await session.close();
+    await site.close();
     rmSync(outputDir, { recursive: true, force: true });
     vi.restoreAllMocks();
   });

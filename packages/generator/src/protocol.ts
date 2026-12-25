@@ -7,10 +7,15 @@
  */
 
 import type { TimelineEvent } from '@humanjs/playwright';
+import type { Outside } from './capture/types';
 
 /** A timeline event with a stable id so the editor can reference it. */
 export interface Step extends TimelineEvent {
   readonly id: string;
+  /** What a field that was empty held after typing in it. Exported tests assert it. */
+  readonly fieldValue?: string;
+  /** Set when the step happened in an iframe or another tab, which cannot be replayed. */
+  readonly outside?: Outside;
 }
 
 export type AssertKind = 'visible' | 'text' | 'url';
@@ -27,6 +32,11 @@ export const MAX_TEXT = 4_000;
 export interface StepPatch {
   /** Chosen selector (from the ranked candidates). */
   readonly target?: string;
+  /** Chosen endpoints of a drag (from their ranked candidates). */
+  readonly from?: string;
+  readonly to?: string;
+  /** Paths of the files an upload attaches, one for each that was recorded. */
+  readonly files?: readonly string[];
   /** Edited captured value (type / paste). */
   readonly inputValue?: string;
   /** Free-text annotation, emitted as a comment above the step. */

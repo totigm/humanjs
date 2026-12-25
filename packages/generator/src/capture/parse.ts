@@ -1,5 +1,5 @@
 import { MAX_TEXT, MAX_VALUE } from '../protocol';
-import type { CapturedAction } from './types';
+import { type CapturedAction, NAV_INTENT, RETRACT } from './types';
 
 /**
  * Checks what arrives over the `__humanjsEmit` binding.
@@ -15,24 +15,31 @@ import type { CapturedAction } from './types';
  * stays something the user starts, and why the steps are shown first.
  */
 
-/** Sentinel the recorder pings on each gesture; advances a clock, never a step. */
-export const NAV_INTENT = '__navIntent';
-
 const MAX_LIST = 200;
+/** The recorder offers one candidate per way of finding an element. */
+const MAX_CANDIDATES = 20;
+const MAX_KEY = 64;
 
-type ParamKind = 'selector' | 'selectors' | 'text' | 'texts';
+type ParamKind = 'selector' | 'selectors' | 'text' | 'texts' | 'axis' | 'modifiers';
+
+const MODIFIERS = ['Mod', 'Shift', 'Alt'];
 
 /** Every action type the recorder emits, and the params it may carry. */
 const ACTIONS: Readonly<Record<string, Readonly<Record<string, ParamKind>>>> = {
-  click: { target: 'selector', candidates: 'selectors' },
+  click: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
+  doubleClick: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
   rightClick: { target: 'selector', candidates: 'selectors' },
   type: { target: 'selector', candidates: 'selectors' },
-  check: { target: 'selector', candidates: 'selectors' },
-  uncheck: { target: 'selector', candidates: 'selectors' },
+  paste: { target: 'selector', candidates: 'selectors' },
+  clear: { target: 'selector', candidates: 'selectors' },
+  check: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
+  uncheck: { target: 'selector', candidates: 'selectors', modifiers: 'modifiers' },
   selectOption: { target: 'selector', candidates: 'selectors', values: 'texts' },
   selectText: { target: 'selector', candidates: 'selectors', text: 'text' },
   press: { key: 'selector' },
-  scroll: { target: 'selector' },
+  scroll: { target: 'selector', within: 'selector', axis: 'axis' },
+  // Names only. Which files to attach is the user's to say: see `asUpload`.
+  upload: { target: 'selector', candidates: 'selectors', names: 'texts' },
   drag: {
     from: 'selector',
     to: 'selector',
@@ -40,6 +47,7 @@ const ACTIONS: Readonly<Record<string, Readonly<Record<string, ParamKind>>>> = {
     toCandidates: 'selectors',
   },
   [NAV_INTENT]: {},
+  [RETRACT]: {},
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -47,9 +55,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function parseParam(value: unknown, kind: ParamKind): string | string[] | undefined {
+  if (kind === 'axis') return value === 'x' || value === 'y' ? value : undefined;
+  if (kind === 'modifiers') {
+    if (!Array.isArray(value)) return undefined;
+    const held = MODIFIERS.filter((name) => value.includes(name));
+    return held.length > 0 && held.length === value.length ? held : undefined;
+  }
   const limit = kind === 'text' ? MAX_VALUE : MAX_TEXT;
   if (kind === 'selectors' || kind === 'texts') {
-    if (!Array.isArray(value) || value.length > MAX_LIST) return undefined;
+    const longest = kind === 'selectors' ? MAX_CANDIDATES : MAX_LIST;
+    if (!Array.isArray(value) || value.length > longest) return undefined;
     const strings = value.filter(
       (item): item is string => typeof item === 'string' && item.length <= limit,
     );
@@ -57,6 +72,16 @@ function parseParam(value: unknown, kind: ParamKind): string | string[] | undefi
     return kind === 'texts' && strings.length < value.length ? undefined : strings;
   }
   return typeof value === 'string' && value.length <= limit ? value : undefined;
+}
+
+/**
+ * An upload as a timeline step. The names say what was chosen, and nothing says
+ * where it is, so `files` is marked as still to be resolved. The mark is made
+ * here, not by the recorder: a page has no way to send `files` without it.
+ */
+function asUpload(params: Record<string, unknown>): Record<string, unknown> {
+  const names = Array.isArray(params.names) ? params.names : [];
+  return { ...params, names, files: names, unresolved: ['files'] };
 }
 
 /** Returns the action rebuilt from its known parts, or null if it is not one. */
@@ -74,8 +99,21 @@ export function parseCapturedAction(value: unknown): CapturedAction | null {
     params[name] = parsed;
   }
 
-  const { inputValue } = value;
-  if (value.type !== 'type' || inputValue === undefined) return { type: value.type, params };
-  if (typeof inputValue !== 'string' || inputValue.length > MAX_VALUE) return null;
-  return { type: value.type, params, inputValue };
+  const { inputValue, fieldValue, key } = value;
+  if (key !== undefined && (typeof key !== 'string' || !key || key.length > MAX_KEY)) return null;
+  const action = {
+    type: value.type,
+    params: value.type === 'upload' ? asUpload(params) : params,
+    ...(key === undefined ? {} : { key }),
+  };
+  const takesText = value.type === 'type' || value.type === 'paste';
+  if (!takesText || inputValue === undefined) return action;
+  if (typeof inputValue !== 'string') return null;
+  // Too long to keep, but it was typed: like a masked one, the step goes without.
+  if (inputValue.length > MAX_VALUE) return action;
+  // What the field held is only as good to keep as the text that went in: a
+  // masked step, which has no `inputValue`, never gets here.
+  if (fieldValue === undefined) return { ...action, inputValue };
+  if (typeof fieldValue !== 'string') return null;
+  return { ...action, inputValue, ...(fieldValue.length > MAX_VALUE ? {} : { fieldValue }) };
 }
