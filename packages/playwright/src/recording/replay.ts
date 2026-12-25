@@ -103,6 +103,13 @@ function checkSecrets(events: readonly TimelineEvent[], allowed: readonly string
   );
 }
 
+/**
+ * The steps that let time pass, which goes on without a page. Any other fails by
+ * itself when the browser has quit, or somebody closed the window. With one of
+ * these at the end, a replay of nothing would pass.
+ */
+const NEEDS_NO_PAGE: ReadonlySet<string> = new Set(['sleep', 'read']);
+
 /** The settings a replay runs with: what the caller asks for, then what was recorded. */
 function replaySettings(
   timeline: Timeline | readonly TimelineEvent[],
@@ -171,6 +178,9 @@ export async function replayTimeline(
       const problem = problemWith(event);
       if (problem !== null) throw new Error(problem);
       await actionFor(type)?.run(event, { human, page });
+      if (NEEDS_NO_PAGE.has(type) && page.isClosed()) {
+        throw new Error('The page was closed before this step was over.');
+      }
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : String(cause);
       settle({ index, type, status: 'fail', error });
