@@ -88,7 +88,8 @@ describe('record lifecycle (integration)', { timeout: 60_000 }, () => {
       server.close();
     }
     expect(warn.mock.calls).toEqual([]);
-  });
+    // It starts twelve browsers, which can take ten seconds each on a busy machine.
+  }, 240_000);
 
   /** A Chromium somebody else is running, reachable over CDP. */
   async function borrowedBrowser(): Promise<{ cdpUrl: string; quit: () => Promise<void> }> {
