@@ -226,6 +226,8 @@ export async function openPersonsBrowser(
       }[];
       return targets.filter(({ type }) => type === 'page').map(({ id, url }) => ({ id, url }));
     };
+    // It accepts connections before it has opened the tab that it starts with.
+    while ((await tabs()).length === 0) await sleep(20);
     return {
       home,
       env: {
