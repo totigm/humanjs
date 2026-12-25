@@ -204,6 +204,8 @@ If you close the browser window, or it crashes, the next call opens a new one an
 
 `human_emulate_media` is what makes accessibility paths testable. `reducedMotion: 'reduce'` is normally impossible to check without changing OS settings, so a site's reduced-motion path tends to ship unverified; here it is one call. Same for dark mode and Windows High Contrast. Settings persist across navigations until changed — pass `'system'` to stop emulating.
 
+With forced colors emulated, take screenshots of the viewport and scroll between them. From Chromium 159 on, an image larger than the window (`fullPage`, or a tall element) would show the page in its normal colors, so `human_screenshot` fails with an explanation instead of returning it.
+
 **Browser:**
 
 | Tool | What it does |
