@@ -60,6 +60,7 @@ Verified available on npm at project start: `@humanjs/core`, `@humanjs/playwrigh
 | `@humanjs/skill` | Anthropic / Cursor / Codex skill for AI coding agents | Shipped |
 | `@humanjs/cli` | `npx @humanjs/cli` — demo, compare, check, replay, run; no project setup | Shipped |
 | `@humanjs/generator` | `npx @humanjs/generator <url>` — visual recorder UI | Shipped |
+| `@humanjs/testing` | Private, never published — a throwaway browser that stands in for a person's, for the tests of `openInMyBrowser` | — |
 | `@humanjs/recipes` | Pre-built common flows (login, checkout, etc.) | Later |
 | `@humanjs/puppeteer` | Puppeteer adapter | Later |
 
@@ -114,6 +115,10 @@ await replayTimeline(page, rec.timeline);     // replay a recorded timeline; per
 await replayTimeline(page, parseTimeline(json)); // a timeline read from a file: checked first, errors name the event
 const clip = await recordReplay(page, rec.timeline); // replay + capture frames → a Recording
 await clip.toGif('demo.gif');                  // export the replayed flow as video/gif
+
+import { openInMyBrowser } from '@humanjs/playwright';
+const { page, close } = await openInMyBrowser(); // a window in the browser the person has open, with their logins; needs Playwright 1.61
+await close();                                // closes that window only — their tabs and browser stay
 
 await sleep(800);                             // shared helper, re-exported from @humanjs/core
 ```

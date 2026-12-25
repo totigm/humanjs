@@ -35,6 +35,8 @@ npx @humanjs/cli demo https://your-app.com
 
 A real browser opens on your page, reads the heading, scrolls in stages, and drifts the cursor over a link — the way a person skims. It never clicks, so it will not navigate away, submit a form, or fire a side effect on your site. Swap `demo` for `compare` and it records the same tour twice, straight Playwright next to HumanJS, into one side-by-side video.
 
+Add `--my-browser` and it happens in a window of the browser you already have open, signed in to what you are signed in to. It is off unless you ask for it, because whatever runs there acts with your accounts. [How it works](./packages/playwright/README.md#use-the-browser-you-already-have-open).
+
 No project, no config, no code. `check`, `replay`, `run`, and recording to video, GIF, or a Playwright test are in [`@humanjs/cli`](./packages/cli/README.md).
 
 > It drives a local Chromium through Playwright, and the first run downloads it for you, once (`HUMANJS_AUTO_INSTALL=false` to do it by hand instead). And the package is `@humanjs/cli` — plain `npx humanjs` reaches an unrelated one.
