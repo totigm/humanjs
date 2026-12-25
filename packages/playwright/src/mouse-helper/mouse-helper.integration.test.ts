@@ -235,6 +235,104 @@ describe('installMouseHelper (integration)', () => {
     }
   });
 
+  describe('over what the browser draws above the page', () => {
+    /** Each opens with a click on `#open`, and is there at 300, 200. */
+    const LAYERS: Record<string, string> = {
+      'a modal dialog': `
+        <dialog></dialog>
+        <script>document.querySelector('#open').onclick = () => document.querySelector('dialog').showModal();</script>`,
+      'a popover': `
+        <div popover></div>
+        <script>document.querySelector('#open').onclick = () => document.querySelector('[popover]').showPopover();</script>`,
+      'a dialog in a web component': `
+        <x-dialog></x-dialog>
+        <script>
+          const root = document.querySelector('x-dialog').attachShadow({ mode: 'open' });
+          root.innerHTML = '<style>dialog { box-sizing: border-box; width: 400px; height: 300px }</style><dialog></dialog>';
+          document.querySelector('#open').onclick = () => root.querySelector('dialog').showModal();
+        </script>`,
+      'an element in full screen': `
+        <section></section>
+        <script>document.querySelector('#open').onclick = () => document.querySelector('section').requestFullscreen();</script>`,
+    };
+
+    const open = async (layer: string, css = ''): Promise<Page> => {
+      const context = await browser.newContext({ viewport: { width: 640, height: 480 } });
+      await installMouseHelper(context);
+      const page = await context.newPage();
+      await page.setContent(`
+        <style>
+          button { position: fixed; left: 0; top: 0; width: 60px; height: 40px }
+          dialog, [popover]:not([data-humanjs-overlay]) { box-sizing: border-box; width: 400px; height: 300px }
+          section { background: white }
+          ${css}
+        </style>
+        <button id="open">Open</button>${LAYERS[layer]}`);
+      await expect.poll(() => page.locator(CURSOR_SELECTOR).count()).toBe(1);
+      return page;
+    };
+
+    /** Whether anybody sees it: the page looks different without it. */
+    const isSeen = async (page: Page, selector: string): Promise<boolean> => {
+      const hide = (value: string) =>
+        page.locator(selector).evaluateAll((nodes, visibility) => {
+          for (const node of nodes) (node as HTMLElement).style.visibility = visibility;
+        }, value);
+      // On its way it is still outside the layer, and so is the ripple of the click.
+      await page.evaluate(() =>
+        Promise.allSettled(document.getAnimations().map((a) => a.finished)),
+      );
+      await expect.poll(() => page.evaluate(() => document.getAnimations().length)).toBe(0);
+      const shown = await page.screenshot();
+      await hide('hidden');
+      const hidden = await page.screenshot();
+      await hide('visible');
+      return !shown.equals(hidden);
+    };
+
+    for (const layer of Object.keys(LAYERS)) {
+      it(`shows the cursor over ${layer}`, async () => {
+        const page = await open(layer);
+        try {
+          await page.mouse.move(30, 20);
+          await page.mouse.down();
+          await page.mouse.up();
+          await page.mouse.move(300, 200);
+          await expect.poll(() => isSeen(page, CURSOR_SELECTOR)).toBe(true);
+        } finally {
+          await page.context().close();
+        }
+      });
+    }
+
+    it('is not a popover for the page to find, unless one of its own is open', async () => {
+      const page = await open('a popover');
+      const popovers = () => page.evaluate(() => document.querySelectorAll('[popover]').length);
+      try {
+        await page.mouse.move(100, 100);
+        expect(await popovers()).toBe(1);
+        await page.evaluate(() => document.querySelector<HTMLElement>('[popover]')?.showPopover());
+        await expect.poll(popovers).toBe(2);
+        await page.evaluate(() => document.querySelector<HTMLElement>('[popover]')?.hidePopover());
+        await expect.poll(popovers).toBe(1);
+      } finally {
+        await page.context().close();
+      }
+    });
+
+    it('shows a cursor that was resting where a dialog opened', async () => {
+      const page = await open('a modal dialog', 'dialog { margin: 0; width: 100%; height: 100% }');
+      try {
+        await page.mouse.move(30, 20);
+        await page.mouse.down();
+        await page.mouse.up();
+        await expect.poll(() => isSeen(page, CURSOR_SELECTOR)).toBe(true);
+      } finally {
+        await page.context().close();
+      }
+    });
+  });
+
   describe('pages with frames', () => {
     /** Which documents are showing a cursor: the page itself, its iframe, or both. */
     const showing = async (page: Page): Promise<string[]> => {
