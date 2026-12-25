@@ -252,9 +252,11 @@ async function strokeOnce(gestures: TouchGestures, stroke: Stroke): Promise<void
       await gestures.move(at);
       await sleep(FRAME_MS);
     }
-  } finally {
-    await gestures.up();
+  } catch (error) {
+    await gestures.cancel();
+    throw error;
   }
+  await gestures.up();
 }
 
 /**

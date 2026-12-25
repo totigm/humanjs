@@ -1,5 +1,14 @@
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  readlink,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
@@ -145,6 +154,89 @@ describe('exported video (integration)', { timeout: 60_000 }, () => {
       expect(await colorAt(path, (changedAtMs + rec.durationMs) / 2), `${format} after`).toBe(
         'blue',
       );
+    }
+    await rec.dispose();
+  });
+
+  it('shows all of a page that changes size on the way', async () => {
+    const { page, human, paintBlue } = await redPage();
+    const rec = await human.record({ quality: 'fast' }, async () => {
+      await human.sleep(1000);
+      await page.setViewportSize({ width: 600, height: 300 });
+      await paintBlue();
+      await human.sleep(1000);
+      await page.setViewportSize({ width: 375, height: 667 });
+      await human.sleep(1000);
+    });
+    await page.context().close();
+
+    for (const ext of ['mp4', 'webm', 'gif']) {
+      const path = join(dir, `resized.${ext}`);
+      await rec.save(path);
+      const video = await probe(path);
+      expectDuration(video, rec.durationMs);
+      // Room for the widest and for the tallest, so that nothing is resampled.
+      expect([video.width, video.height], ext).toEqual([600, 668]);
+      expect(await colorAt(path, 500), ext).toBe('red');
+      expect(await colorAt(path, 1600), ext).toBe('blue');
+      expect(await colorAt(path, rec.durationMs - 300), ext).toBe('blue');
+    }
+    await rec.dispose();
+  });
+
+  it('starts on the page it was asked to open, and says where that is', async () => {
+    const page = await browser.newPage();
+    const human = await createHuman(page, { cursor: false });
+    const url = 'data:text/html,<body style="background:rgb(220,0,0)"></body>';
+    const rec = await human.record({ url, quality: 'fast' }, () => human.sleep(400));
+    await page.close();
+
+    const path = join(dir, 'opened.mp4');
+    await rec.toVideo(path);
+    expect(await colorAt(path, 0)).toBe('red');
+    expect(rec.timeline.events[0]).toEqual({
+      type: 'goto',
+      params: { url },
+      tMs: 0,
+      durationMs: 0,
+    });
+    await rec.dispose();
+  });
+
+  it('replaces a file only with a finished one', async () => {
+    const { rec } = await recordRedThenBlue();
+    const folder = join(dir, 'replaced');
+    await mkdir(folder);
+    const path = join(folder, 'take.mp4');
+    await writeFile(path, 'the last good take');
+
+    // An encoder setting that does not exist, so ffmpeg opens its output and fails.
+    const broken = { tune: 'nothing' as 'animation' };
+    await expect(rec.toVideo(path, broken)).rejects.toThrow('ffmpeg exited');
+    await expect(rec.toVideo(join(folder, 'new.mp4'), broken)).rejects.toThrow('ffmpeg exited');
+    expect(await readFile(path, 'utf8')).toBe('the last good take');
+    expect(await readdir(folder)).toEqual(['take.mp4']);
+
+    // Through a link, to the file it stands for.
+    await symlink(path, join(folder, 'link.mp4'));
+    await rec.toVideo(join(folder, 'link.mp4'));
+    expectDuration(await probe(path), rec.durationMs);
+    expect(await readlink(join(folder, 'link.mp4'))).toBe(path);
+    expect((await readdir(folder)).sort()).toEqual(['link.mp4', 'take.mp4']);
+    await rec.dispose();
+  });
+
+  it('takes any filename, also one that looks like a protocol', async () => {
+    const { rec } = await recordRedThenBlue();
+    const before = process.cwd();
+    process.chdir(dir);
+    try {
+      for (const name of ['take:1.mp4', '2026-01-31T10:30.gif']) {
+        expect(await rec.save(name)).toBe(name);
+        expectDuration(await probe(join(dir, name)), rec.durationMs);
+      }
+    } finally {
+      process.chdir(before);
     }
     await rec.dispose();
   });

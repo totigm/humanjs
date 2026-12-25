@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Fakes + mock fns, hoisted so the vi.mock factory below can use them.
 const m = vi.hoisted(() => {
-  const fakePage = { goto: vi.fn() };
+  const fakePage = { goto: vi.fn(), frames: vi.fn((): unknown[] => []) };
   const fakeContext = { newPage: vi.fn(), pages: vi.fn(), close: vi.fn() };
   const fakeBrowser = { newContext: vi.fn(), contexts: vi.fn(), close: vi.fn() };
   const fakeRecording = { save: vi.fn(), dispose: vi.fn() };
@@ -40,6 +40,7 @@ import { record } from './index';
 beforeEach(() => {
   vi.clearAllMocks();
   m.fakePage.goto.mockResolvedValue(undefined);
+  m.fakePage.frames.mockReturnValue([]);
   m.fakeContext.newPage.mockResolvedValue(m.fakePage);
   m.fakeContext.pages.mockReturnValue([m.fakePage]);
   m.fakeContext.close.mockResolvedValue(undefined);
@@ -85,6 +86,15 @@ describe('record — ephemeral (default)', () => {
   it('skips the cursor overlay when cursor:false', async () => {
     await record({ cursor: false }, vi.fn().mockResolvedValue(undefined));
     expect(m.installMouseHelper).not.toHaveBeenCalled();
+  });
+
+  it('leaves opening the url to the recording, which writes it down', async () => {
+    await record({ url: 'https://a.test/' }, vi.fn().mockResolvedValue(undefined));
+    expect(m.fakeHuman.record).toHaveBeenCalledWith(
+      expect.objectContaining({ url: 'https://a.test/' }),
+      expect.any(Function),
+    );
+    expect(m.fakePage.goto).not.toHaveBeenCalled();
   });
 
   it('closes the browser when the page never opened', async () => {
@@ -165,6 +175,22 @@ describe('record — CDP attach (cdpUrl)', () => {
     expect(m.connectOverCDP).toHaveBeenCalledWith('http://localhost:9222');
     expect(m.fakeBrowser.newContext).not.toHaveBeenCalled(); // reused contexts()[0]
     expect(m.fakeContext.close).not.toHaveBeenCalled();
+    expect(m.fakeBrowser.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('takes a cursor off their page only when it put one there', async () => {
+    const evaluate = vi.fn().mockResolvedValue(undefined);
+    m.fakePage.frames.mockReturnValue([{ evaluate }]);
+    const cdpUrl = 'http://localhost:9222';
+    await record({ cdpUrl, cursor: false }, vi.fn().mockResolvedValue(undefined));
+    expect(evaluate).not.toHaveBeenCalled();
+    await record({ cdpUrl }, vi.fn().mockResolvedValue(undefined));
+    expect(evaluate).toHaveBeenCalledTimes(1);
+  });
+
+  it('disconnects even when a tab of theirs does not answer', async () => {
+    m.fakePage.frames.mockReturnValueOnce([{ evaluate: () => new Promise(() => undefined) }]);
+    await record({ cdpUrl: 'http://localhost:9222' }, vi.fn().mockResolvedValue(undefined));
     expect(m.fakeBrowser.close).toHaveBeenCalledTimes(1);
   });
 

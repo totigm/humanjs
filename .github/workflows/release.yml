@@ -6,6 +6,11 @@
 # job that installs every dependency and runs the build has no credential, and
 # the one that can publish runs neither: it uploads tarballs made by the other.
 # scripts/rehearse-release.ts runs the same commands on every pull request.
+#
+# Before merging the version pull request, let the runs of this workflow finish.
+# They add to it the changesets merged since. One that is on `main` and not in
+# the pull request when it merges turns that push into another round of
+# versioning, and the versions it was meant to publish never reach npm.
 name: Release
 
 on:
@@ -14,6 +19,9 @@ on:
 
 concurrency:
   group: release-${{ github.ref }}
+  # Every push gets its turn. By default a push cancels the one waiting before
+  # it, and the one waiting may be the push that publishes.
+  queue: max
 
 permissions: {}
 
@@ -175,6 +183,11 @@ jobs:
           #   2. NODE_AUTH_TOKEN, through the .npmrc that actions/setup-node
           #      writes. Only when npm refuses the exchange; the log then says
           #      "Skipped OIDC".
+          #
+          # Two things to know when adding a trusted publisher on npmjs.com. It
+          # has to allow `npm publish`: a new one allows only staged publishing
+          # unless told otherwise. And it expires unless it publishes within two
+          # days, so add it when a release is about to go out.
           #
           # (2) is there for one case: the first publish of a new package. npm
           # accepts a trusted publisher only for a package that already exists,

@@ -1,17 +1,22 @@
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { DEFAULT_PERSIST_DIR, readEnv } from './env';
+import { DEFAULT_PERSIST_DIR, namedProfileDir, readEnv } from './env';
 
 const ENV_KEYS = [
   'HUMANJS_PERSONALITY',
   'HUMANJS_SPEED',
   'HUMANJS_HEADLESS',
   'HUMANJS_OUTPUT_DIR',
+  'HUMANJS_UPLOAD_DIR',
+  'HUMANJS_ALLOW_FILE_URLS',
   'HUMANJS_VIEWPORT',
   'HUMANJS_AUTO_INSTALL',
   'HUMANJS_PERSIST',
   'HUMANJS_USER_DATA_DIR',
   'HUMANJS_CDP_URL',
   'HUMANJS_CHANNEL',
+  'HUMANJS_ACTION_TIMEOUT',
 ] as const;
 
 describe('readEnv', () => {
@@ -42,6 +47,15 @@ describe('readEnv', () => {
     expect(env.browser).toEqual({ mode: 'ephemeral' });
     expect(env.channel).toBeUndefined();
     expect(env.outputDir).toBe(process.cwd());
+  });
+
+  it('opens nothing on this machine to the agent unless told to', () => {
+    expect(readEnv()).toMatchObject({ uploadDir: null, allowFileUrls: false });
+    process.env.HUMANJS_UPLOAD_DIR = '  ';
+    expect(readEnv().uploadDir).toBeNull();
+    process.env.HUMANJS_UPLOAD_DIR = '/fixtures';
+    process.env.HUMANJS_ALLOW_FILE_URLS = 'true';
+    expect(readEnv()).toMatchObject({ uploadDir: '/fixtures', allowFileUrls: true });
   });
 
   describe('personality', () => {
@@ -114,8 +128,42 @@ describe('readEnv', () => {
     });
   });
 
+  describe('action timeout', () => {
+    it('defaults to 5s', () => {
+      expect(readEnv().actionTimeoutMs).toBe(5000);
+    });
+
+    it('accepts milliseconds, and 0 for no limit', () => {
+      process.env.HUMANJS_ACTION_TIMEOUT = '12000';
+      expect(readEnv().actionTimeoutMs).toBe(12000);
+      process.env.HUMANJS_ACTION_TIMEOUT = '0';
+      expect(readEnv().actionTimeoutMs).toBe(0);
+    });
+
+    it('throws on anything else', () => {
+      for (const raw of ['5s', '-1', '1.5', 'soon']) {
+        process.env.HUMANJS_ACTION_TIMEOUT = raw;
+        expect(() => readEnv()).toThrow(/HUMANJS_ACTION_TIMEOUT/);
+      }
+    });
+  });
+
   it('passes through the channel', () => {
     process.env.HUMANJS_CHANNEL = 'chrome';
     expect(readEnv().channel).toBe('chrome');
   });
+});
+
+describe('namedProfileDir', () => {
+  it('keeps every profile under ~/.humanjs, apart from the default one', () => {
+    expect(namedProfileDir('work')).toBe(join(homedir(), '.humanjs', 'profiles', 'work'));
+    expect(namedProfileDir('profile')).not.toBe(DEFAULT_PERSIST_DIR);
+  });
+
+  it.each(['', '.', '..', '../work', '/tmp/work', 'a/b', '~', '-x', 'a'.repeat(65)])(
+    'rejects %j, which is not a name',
+    (name) => {
+      expect(() => namedProfileDir(name)).toThrow(/not a valid profile name/);
+    },
+  );
 });

@@ -23,6 +23,13 @@ export interface TouchGestures {
   move(point: Point): Promise<void>;
   /** Lifts the finger. Safe to call when it is not down. */
   up(): Promise<void>;
+  /**
+   * Takes the finger away without completing anything: the page gets a
+   * `touchcancel`, as it does when a call comes in. For a gesture that cannot
+   * go on, where lifting would be a tap on whatever was under it. Safe to call
+   * when the finger is not down, or the page is gone.
+   */
+  cancel(): Promise<void>;
 }
 
 /**
@@ -41,7 +48,10 @@ export async function openTouchGestures(page: Page): Promise<TouchGestures | nul
   }
 
   let isDown = false;
-  const dispatch = (type: 'touchStart' | 'touchMove' | 'touchEnd', points: readonly Point[]) =>
+  const dispatch = (
+    type: `touch${'Start' | 'Move' | 'End' | 'Cancel'}`,
+    points: readonly Point[],
+  ) =>
     session.send('Input.dispatchTouchEvent', {
       type,
       touchPoints: points.map((point) => ({ x: point.x, y: point.y })),
@@ -59,6 +69,11 @@ export async function openTouchGestures(page: Page): Promise<TouchGestures | nul
       if (!isDown) return;
       isDown = false;
       await dispatch('touchEnd', []);
+    },
+    async cancel() {
+      if (!isDown) return;
+      isDown = false;
+      await dispatch('touchCancel', []).catch(() => undefined);
     },
   };
 }

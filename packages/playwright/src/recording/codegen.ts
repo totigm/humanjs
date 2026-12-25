@@ -17,6 +17,45 @@ function q(value: unknown): string {
     .replace(/\r/g, '\\r')}'`;
 }
 
+/**
+ * Text made safe to sit in a `//` comment: one line, bounded length.
+ *
+ * A line terminator ends the comment and turns the rest into code, and some of
+ * what lands here comes from outside the recording script — a step label, an
+ * action type read from a JSON file. Every control character goes, plus
+ * U+2028 / U+2029, which JavaScript also treats as line terminators.
+ */
+function commentText(value: unknown): string {
+  return String(value ?? '')
+    .replace(/[\p{Cc}\u2028\u2029]+/gu, ' ')
+    .trim()
+    .slice(0, 200);
+}
+
+/**
+ * The environment variable a `type` / `paste` step reads its value from, or
+ * undefined when the step carries a plain value. Set through `params.secret`;
+ * reduced to characters every shell accepts in a variable name.
+ */
+function secretName(e: TimelineEvent): string | undefined {
+  if (e.type !== 'type' && e.type !== 'paste') return undefined;
+  const { secret } = e.params;
+  if (typeof secret !== 'string' || secret === '') return undefined;
+  return secret.replace(/[^A-Za-z0-9_]/g, '_');
+}
+
+/**
+ * Helper emitted into generated code that uses secrets. An unset variable
+ * fails on the line that needs it, by name — rather than typing an empty
+ * string and failing three steps later on "wrong password".
+ */
+const FROM_ENV_HELPER = `function fromEnv(name: string): string {
+  const value = process.env[name];
+  if (!value) throw new Error(\`Set the \${name} environment variable to run this flow.\`);
+  return value;
+}
+`;
+
 /** Render a mouse-target description as a call argument. */
 function targetArg(desc: unknown): { code: string; isPoint: boolean } {
   const s = String(desc ?? '');
@@ -74,12 +113,19 @@ interface EmitOptions {
   readonly baseOrigin?: string;
 }
 
+/** One timeline event as generated code, under its label when it has one. */
+function emitAction(e: TimelineEvent, opts: EmitOptions = {}): string {
+  const label = commentText(e.params.label);
+  const code = emitCall(e, opts);
+  return label ? `  // ${label}\n${code}` : code;
+}
+
 /**
  * Map one timeline event to generated code. With `asserts` on (test export),
  * append the assertions we can safely derive from recorded state: a read
  * implies the target was visible; a captured input implies its value.
  */
-function emitAction(e: TimelineEvent, opts: EmitOptions = {}): string {
+function emitCall(e: TimelineEvent, opts: EmitOptions): string {
   const p = e.params;
   switch (e.type) {
     case 'goto': {
@@ -127,6 +173,12 @@ function emitAction(e: TimelineEvent, opts: EmitOptions = {}): string {
     case 'type':
     case 'paste': {
       const { code, isPoint } = targetArg(p.target);
+      const secret = secretName(e);
+      if (secret !== undefined) {
+        // No derived `toHaveValue` here: a failing assertion prints the value
+        // it expected, which would put the secret in the CI log.
+        return `  await human.${e.type}(${code}, fromEnv(${q(secret)}));`;
+      }
       if (e.inputValue === undefined) {
         return `  await human.${e.type}(${code}, '');${UNCAPTURED_COMMENT}`;
       }
@@ -171,12 +223,17 @@ function emitAction(e: TimelineEvent, opts: EmitOptions = {}): string {
       return `  await expect(page.locator(${code})).toBeVisible();`;
     }
     default:
-      return `  // unsupported action: ${e.type}`;
+      return `  // unsupported action: ${commentText(e.type)}`;
   }
 }
 
 function needsSleepImport(timeline: Timeline): boolean {
   return timeline.events.some((e) => e.type === 'sleep');
+}
+
+/** The `fromEnv` helper and a blank line, or nothing when no step is a secret. */
+function secretHelper(events: readonly TimelineEvent[]): string {
+  return events.some((e) => secretName(e) !== undefined) ? `${FROM_ENV_HELPER}\n` : '';
 }
 
 /** Options for {@link generateHumanJS} / `Recording.toHumanJS`. */
@@ -214,7 +271,7 @@ function generateFlow(timeline: Timeline, events: readonly TimelineEvent[]): str
   return `// A flow for \`npx @humanjs/cli run\`${runFlags(timeline)}.
 import type { Human } from '@humanjs/playwright';
 
-export default async (human: Human) => {
+${secretHelper(events)}export default async (human: Human) => {
 ${body}
 };
 `;
@@ -237,7 +294,7 @@ export function generateHumanJS(timeline: Timeline, options: HumanJSScriptOption
   const body = events.map((e) => emitAction(e)).join('\n');
   return `${imports}
 
-async function main() {
+${secretHelper(timeline.events)}async function main() {
   const browser = await chromium.launch({ headless: false });
   const page = await browser.newPage();
   const human = await createHuman(page, ${createHumanOptions(timeline)});
@@ -315,7 +372,7 @@ function stepLabel(event: TimelineEvent, index: number, baseOrigin?: string): st
     case 'goForward':
       return 'go forward';
     default:
-      return `step ${index + 1}`;
+      return commentText(event.params.label) || `step ${index + 1}`;
   }
 }
 
@@ -389,7 +446,7 @@ export function generatePlaywrightTest(
   // (instant in CI) while skipping the per-test createHuman boilerplate.
   return `${fixtureImport}${sleepImport}
 
-test.use({ humanOptions: ${createHumanOptions(timeline, true)} });
+${secretHelper(events)}test.use({ humanOptions: ${createHumanOptions(timeline, true)} });
 
 test(${q(title)}, async (${args}) => {
 ${baseUrlNote}${body}

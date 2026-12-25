@@ -1,4 +1,5 @@
 import { vi } from 'vitest';
+import { findHidingPanelInPage } from '../mouse/panels';
 
 /**
  * Test support for the mocked-`Page` unit tests. Not part of the build.
@@ -54,6 +55,18 @@ interface MockLocatorLike {
   evaluate?: Mock;
 }
 
+/**
+ * What a mock element says about the spot an action is aimed at: it fills its
+ * box, has no border, nothing covers it, and it is not inside a panel.
+ */
+export const PLAIN_SPOT = {
+  moved: null,
+  border: { left: 0, top: 0 },
+  isOnElement: true,
+  isCovered: false,
+  isEmbedded: false,
+};
+
 const wired = new WeakSet<object>();
 
 /** The box the locator most recently reported, without asking it again. */
@@ -74,8 +87,9 @@ export function actionable<T extends MockLocatorLike>(locator: T, mouse: MockMou
   wired.add(locator);
 
   locator.waitFor ??= vi.fn().mockResolvedValue(undefined);
-  // Only ever asked for the element's border widths; mocks have none.
-  locator.evaluate ??= vi.fn().mockResolvedValue({ left: 0, top: 0 });
+  locator.evaluate ??= vi.fn(async (question: unknown) =>
+    question === findHidingPanelInPage ? null : PLAIN_SPOT,
+  );
 
   locator.click ??= vi.fn();
   locator.click.mockImplementation(async (options: PointerOptions = {}) => {

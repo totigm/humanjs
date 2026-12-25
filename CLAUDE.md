@@ -37,7 +37,7 @@ If asked, decline and link to this section.
 - **Brand**: HumanJS
 - **Primary npm scope**: `@humanjs/*`
 - **Fallback scope**: `@totigm/humanjs` (used only if `@humanjs` org isn't claimable on first publish)
-- **Domain**: humanjs.dev (planned)
+- **Domain**: humanjs.dev (live: the landing page. There is no docs site; the package READMEs are the reference)
 
 Verified available on npm at project start: `@humanjs/core`, `@humanjs/playwright`, `@humanjs/recorder`, `@humanjs/mcp`, `@humanjs/generator`, `@humanjs/skill`, `@humanjs/recipes`. Unscoped `humanjs` is owned by a dormant 2022 package — irrelevant scope, doesn't block us.
 
@@ -45,7 +45,7 @@ Verified available on npm at project start: `@humanjs/core`, `@humanjs/playwrigh
 
 - **Monorepo** (pnpm workspaces, optionally Turborepo). Each package independently versioned.
 - **Playwright-first.** Puppeteer adapter is roadmap, not v1.
-- **Plugin system from day one.** Even if v1 ships no plugins, the architecture supports extending personalities, primitives, and behaviors via plugins. Non-negotiable architectural decision.
+- **Plugin system from day one.** The contract exists even if v1 ships no plugins, and in v1 plugins observe: they see every action and cannot change one or add a primitive (see `docs/DESIGN.md`). Non-negotiable architectural decision.
 - **TypeScript strict.** ESM-first with CJS dual-publish where needed.
 - **MIT licensed.**
 
@@ -117,7 +117,7 @@ await clip.toGif('demo.gif');                  // export the replayed flow as vi
 await sleep(800);                             // shared helper, re-exported from @humanjs/core
 ```
 
-Selector strategy: prefer accessible names + roles. Default to `getByRole`, `getByLabel`, `getByText` before falling back to CSS / XPath. This is also a humanization signal — real users navigate by what they see.
+Selector strategy: prefer accessible names + roles. Default to `getByRole`, `getByLabel`, `getByText` before falling back to CSS / XPath. This is also a humanization signal — real users navigate by what they see. **A bare name is not a selector**: strings go to `page.locator()`, so `human.click('Sign in')` is parsed as CSS and times out. In examples write a `getBy…` locator, or `'role=button[name="Sign in"]'` where only a string fits.
 
 ## Personalities
 
@@ -147,7 +147,7 @@ Built-in presets: `careful`, `fast`, `distracted`, `precise`. **Do not add more 
 
 ## Determinism
 
-Every personality output is deterministic given a seed. `{ seed: 'foo' }` produces identical trajectories every run. Required for snapshot tests. Implement with a seeded PRNG (e.g. `seedrandom`) threaded through every random call.
+Every personality output is deterministic given a seed. `{ seed: 'foo' }` produces identical trajectories every run. Required for snapshot tests. Every random call goes through the seeded generator in `packages/core/src/rng`; `Math.random()` in a decision path is a bug.
 
 ## CI mode
 
@@ -166,7 +166,7 @@ const human = await createHuman(page, {
 
 Don't ship core packages without these:
 
-- Mouse: click, move, scroll (Bezier paths — leverage ghost-cursor's `path()` under the hood; MIT-compatible)
+- Mouse: click, move, scroll (Bezier paths, reimplemented from ghost-cursor's approach in `packages/core/src/bezier`; credited in `THIRD_PARTY_NOTICES.md`, not a dependency)
 - Typing with realistic rhythm + optional typo simulation + backspace recovery
 - Reading dwell (`human.read(target)`)
 - Personalities (4 presets + extend/override/blend)
@@ -232,7 +232,7 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 
 - Start `package.json` at `"version": "0.0.0"` and set `"publishConfig": { "access": "public" }`. The first changeset (`minor`) publishes it as `0.1.0`.
 - Copy the sibling's `tsconfig.json` + `tsup.config.ts` and the standard `package.json` shape (`exports`/`main`/`module`/`types`, `files: ["dist", "README.md", "LICENSE"]`, `engines`, the build/test/typecheck/lint scripts).
-- Open the README with the badge row (npm version · downloads · GitHub repo · CI · license · docs) — copy from any package README and swap the name.
+- Open the README with the badge row (npm version · downloads · GitHub repo · CI · license · website) — copy from any package README and swap the name.
 - Add a changeset describing the initial release.
 - **Playwright is a peer; internal packages are dependencies.** A library declares `playwright` in `peerDependencies`, because the host app owns it, and the `@humanjs/*` packages it imports in `dependencies` as `workspace:^`, so that an app with two of our libraries gets one copy of what they share. A **runnable/bin package** (`npx`-launched, like `@humanjs/mcp`) has no host app: Playwright is a regular dependency too, and its `@humanjs/*` dependencies are exact (`workspace:*`).
 - **A bin package is a program, not a library.** ESM only, with `bin` and the `./package.json` export, and no `main`, `module`, `types` or `"."` export: importing one would run it.
@@ -246,7 +246,7 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 - ESM-first; dual-publish CJS where needed (`tsup` is a good fit).
 - Public API uses **named exports**, never default. Each library's API is written down in `packages/<name>/api/*.api.md`; after changing it on purpose, run `pnpm api:update` and commit the report.
 - Internal types prefixed with `_` are unstable; never document.
-- Tests: colocated with the module they test. Each non-trivial module lives in its own folder (`src/<module>/index.ts` + `src/<module>/<module>.test.ts`); pure type-only files can stay flat. e2e tests go in `e2e/` with Playwright.
+- Tests: colocated with the module they test. Each non-trivial module lives in its own folder (`src/<module>/index.ts` + `src/<module>/<module>.test.ts`); pure type-only files can stay flat. Real-browser tests are `*.integration.test.ts`, next to the module, run with `pnpm test:integration`.
 - Imports: use the short form for relative paths — `from './module'`, not `from './module/index.js'` or `from './module.js'`. Our `moduleResolution: "Bundler"` resolves both directory and file forms without explicit extensions, and tsup bundles everything for publishing so the source style doesn't affect output.
 - **Element-bound pointer actions commit through the locator, never at raw coordinates.** The approach is drawn with raw mouse moves; the press is `locator.click({ position })` / `locator.hover({ position })` at the spot the cursor rested on, so it carries Playwright's actionability checks and `'human'` and `'instant'` cannot disagree about a page. Any new pointer primitive follows the same split. Reasoning in `docs/DESIGN.md` ("Humanized motion, Playwright's dispatch").
 - **A change to anything a browser observes needs a `*.integration.test.ts`.** The unit tests mock `Page`; they prove bookkeeping, not behavior. CI runs the integration suites against real Chromium (`pnpm test:integration`).

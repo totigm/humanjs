@@ -19,6 +19,7 @@ let shots = 0;
 const page = {
   screenshot: async () => Buffer.from(String(shots++)),
   isClosed: () => false,
+  on: () => undefined,
 } as unknown as Page;
 
 await startCapture(page, { fps: 60 });
