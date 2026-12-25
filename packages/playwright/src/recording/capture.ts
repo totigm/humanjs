@@ -257,10 +257,17 @@ export async function startCapture(
       quality: format === 'jpeg' ? quality : undefined,
       timeout: screenshotWaitMs,
     };
+    // When the picture was asked for that should have replaced the one there is.
+    let failedAt: number | null = null;
     /** Keeps when it began along with the picture: of two, either may be the one. */
     const dated = async (take: () => Promise<Buffer | null>) => {
       const shotAt = Date.now();
-      return { buf: await take(), shotAt };
+      try {
+        return { buf: await take(), shotAt };
+      } catch (error) {
+        failedAt = shotAt;
+        throw error;
+      }
     };
     try {
       const { buf, shotAt } = camera.isUsable()
@@ -277,7 +284,8 @@ export async function startCapture(
       // Once stopped there is no time left to show it in, so it stands for all
       // of what was missed.
       const tMs = Math.max(0, (stopped ? (missedAtMs ?? shotAt) : shotAt) - startedAtMs);
-      missedAtMs = null;
+      // The page may have gone on since, to another one even, unseen.
+      missedAtMs = failedAt;
       if (lastKept === null || !buf.equals(lastKept)) {
         lastKept = buf;
         while (writes.size >= MAX_PENDING_WRITES) await Promise.race(writes);
@@ -375,7 +383,9 @@ export async function startCapture(
       const stoppedAtMs = Date.now();
       await finish();
       // How it ended is the part people look for, and the shot of it may have
-      // been overtaken by the navigation that led there.
+      // been overtaken by the navigation that led there. This one can be missed
+      // too, when the flow left a slow screenshot of its own running. That is
+      // rare, and not worth making everyone wait longer for the end.
       if (missedAtMs !== null && !gaveUp && !page.isClosed()) {
         const last = await shoot();
         if (last !== null && !page.isClosed()) countFailure(last.error);

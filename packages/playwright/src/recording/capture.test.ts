@@ -356,6 +356,39 @@ describe('startCapture around a navigation, and at both ends', () => {
     await result.cleanup();
   });
 
+  it('shows how it ended, also when a navigation overtook the picture taken again', async () => {
+    let y = 0;
+    let endFlow = () => {};
+    const flowEnded = new Promise<void>((resolve) => {
+      endFlow = resolve;
+    });
+    const { page, calls, navigate } = makePage({
+      screenshot: async (n) => {
+        // As long as a picture takes, so that no two are of the same moment.
+        await tick(20);
+        if (n === 0) return Buffer.from('start');
+        if (n === 1) {
+          y = 300;
+          return Buffer.from('old page');
+        }
+        if (n > 2) return Buffer.from('new page');
+        navigate();
+        await flowEnded;
+        return boom();
+      },
+      scrolledTo: () => y,
+    });
+    const session = await startCapture(page, { fps: 30 });
+    while (calls() < 3) await tick(1);
+    const stopping = session.stop();
+    endFlow();
+    const result = await stopping;
+
+    expect(await picturesOf(result)).toEqual(['start', 'old page', 'new page']);
+    expect(result.droppedFrames).toBe(0);
+    await result.cleanup();
+  });
+
   it('dates a picture by when it was taken, when the one instead of it failed', async () => {
     let y = 0;
     const startedAt: number[] = [];
