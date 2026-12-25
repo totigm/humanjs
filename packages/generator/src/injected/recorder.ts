@@ -1,17 +1,34 @@
-import type { CapturedAction } from '../capture/types';
-import { inferSelectors } from './selectors';
+import { Clicks } from './clicks';
+import {
+  actionTarget,
+  eventElement,
+  eventPath,
+  isInputOrArea,
+  isMultiline,
+  isPicker,
+  isRange,
+  isToggle,
+  textFieldOf,
+  textOf,
+} from './dom';
+import { Drags } from './pointer';
+import { pressOf } from './press';
+import { Scrolling } from './scrolling';
+import { watchSelection } from './selection';
+import { SensitiveFields } from './sensitive';
+import { Steps, targetParams } from './steps';
+import { isLineBreak, Typing } from './typing';
 
 declare global {
   interface Window {
-    /** Binding exposed by the CLI; receives each captured action. */
-    __humanjsEmit?: (action: CapturedAction) => void;
-    /** Guard so a re-injected script doesn't double-bind listeners. */
-    __humanjsRecording?: boolean;
+    /**
+     * The document being recorded, so that a re-injected script does not bind
+     * its listeners twice. A window can go on to another document: a tab the
+     * page opens starts out blank, and keeps its window for what it loads.
+     */
+    __humanjsRecording?: Document;
   }
 }
-
-/** Text-like input types whose value we capture as a `type` action. */
-const TEXT_INPUT_TYPES = new Set(['text', 'email', 'tel', 'url', 'search', 'password', 'number']);
 
 /** Non-printable keys worth recording as a `press` when NOT editing a field. */
 const NAV_KEYS = new Set([
@@ -33,6 +50,14 @@ const NAV_KEYS = new Set([
 /** Keys still meaningful as a `press` while a field is focused. */
 const COMMAND_KEYS = new Set(['Enter', 'Tab', 'Escape']);
 
+/** Keys that move the caret in a field, unless there is a list under it to move in. */
+const LIST_KEYS = new Set(['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageUp', 'PageDown']);
+
+/** Roles where typing letters looks for an item, as in a native list. */
+const LISTS =
+  '[role=combobox],[role=listbox],[role=option],[role=menu],[role=menubar],[role^=menuitem],' +
+  '[role=tree],[role=treeitem]';
+
 /** Keys that scroll the page natively — their scroll is reproduced by the recorded press. */
 const SCROLL_KEYS = new Set([
   'ArrowUp',
@@ -46,416 +71,226 @@ const SCROLL_KEYS = new Set([
   ' ',
 ]);
 
-const ACTIONABLE =
-  'a[href],button,input,select,textarea,label,summary,[role],[contenteditable=""],[contenteditable="true"],[onclick]';
-
-/** Min pointer travel (px) before a press-drag-release counts as a drag, not a click. */
-const DRAG_THRESHOLD = 10;
-
-function emit(action: CapturedAction): void {
-  try {
-    window.__humanjsEmit?.(action);
-  } catch {
-    // Binding not ready yet (very early event) — drop it; the next one lands.
-  }
-}
-
-function resolveActionable(target: EventTarget | null): Element | null {
-  if (!(target instanceof Element)) return null;
-  return target.closest(ACTIONABLE) ?? target;
-}
-
-function targetParams(el: Element): Record<string, unknown> {
-  const candidates = inferSelectors(el);
-  return { target: candidates[0] ?? '', candidates };
-}
-
-function isEditable(el: Element | null): boolean {
-  if (!el) return false;
-  if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement) return true;
-  return el instanceof HTMLElement && el.isContentEditable;
-}
-
 /**
- * Patch the page's programmatic scroll APIs so each call runs `mark()`. Lets the
- * recorder distinguish a programmatic scroll (SPA scroll-restoration, gallery
- * reset, anchor jump, scroll-to-top button) from a real user scroll. Every
- * wrapper calls through to the original, so page behavior is unchanged.
+ * Keys that, held with Ctrl or Cmd in a field, edit its text: copy, paste, undo,
+ * moving and deleting by word. What they did is in the value the field ends up
+ * with, so recording the keys as well would do it twice.
  */
-function patchProgrammaticScroll(mark: () => void): void {
-  type AnyFn = (...args: unknown[]) => unknown;
-  const wrapMethod = (holder: Record<string, unknown>, name: string): void => {
-    const original = holder[name];
-    if (typeof original !== 'function') return;
-    holder[name] = function (this: unknown, ...args: unknown[]) {
-      mark();
-      return (original as AnyFn).apply(this, args);
-    };
-  };
+const EDITING_CHORD = /^(?:[acvxyz]|Backspace|Delete|Home|End|Arrow(?:Up|Down|Left|Right))$/i;
 
-  // `as unknown as Record`: we index these built-ins by scroll-method name.
-  const win = window as unknown as Record<string, unknown>;
-  const elementProto = Element.prototype as unknown as Record<string, unknown>;
-  for (const name of ['scroll', 'scrollTo', 'scrollBy']) wrapMethod(win, name);
-  for (const name of ['scroll', 'scrollTo', 'scrollBy', 'scrollIntoView'])
-    wrapMethod(elementProto, name);
+/** Native controls that turn Space into a click, or into a change of their own. */
+const USES_SPACE = 'button,summary,input,select,textarea';
 
-  for (const prop of ['scrollTop', 'scrollLeft'] as const) {
-    const descriptor = Object.getOwnPropertyDescriptor(Element.prototype, prop);
-    if (!descriptor?.configurable || typeof descriptor.set !== 'function') continue;
-    const originalSet = descriptor.set;
-    Object.defineProperty(Element.prototype, prop, {
-      ...descriptor,
-      set(this: Element, value: number) {
-        mark();
-        originalSet.call(this, value);
-      },
-    });
-  }
-}
-
-interface PendingType {
-  readonly params: Record<string, unknown>;
-  readonly value: string;
-  readonly masked: boolean;
-}
+const MODIFIERS = new Set(['Shift', 'Control', 'Alt', 'Meta']);
 
 export function installRecorder(): void {
-  if (window.__humanjsRecording) return;
-  window.__humanjsRecording = true;
+  if (window.__humanjsRecording === document) return;
+  window.__humanjsRecording = document;
 
-  // --- Text input: capture via `input` (reliable on SPA fields), debounced,
-  // and flushed before any other action so [type, click] order is preserved.
-  let pendingType: PendingType | null = null;
-  let typeTimer: ReturnType<typeof setTimeout> | undefined;
+  const steps = new Steps();
+  const sensitive = new SensitiveFields(document);
+  const typing = new Typing(steps, sensitive);
+  const clicks = new Clicks(steps);
+  const drags = new Drags(steps);
+  const scrolling = new Scrolling(steps, (event) => {
+    const scroller = scrolling.scroll(event, drags.pressedPath);
+    if (scroller !== undefined) drags.scrolled(scroller);
+  });
+  steps.onBefore = () => typing.close();
 
-  // A pointer-drag (e.g. a carousel/slider) often fires a trailing `click` on
-  // release. When we record a drag, swallow that follow-up click so it isn't
-  // captured as a separate step.
-  let suppressNextClick = false;
-
-  // A click on non-interactive content might be the leading click of a triple-
-  // click whose selection hasn't formed yet. We defer such clicks briefly so a
-  // following multi-click or `selectText` can retract them; if nothing does, the
-  // click emits on its own. Any other recorded action flushes it first, so order
-  // is preserved.
-  let pendingClickParams: Record<string, unknown> | null = null;
-  let pendingClickTimer: ReturnType<typeof setTimeout> | undefined;
-  function flushPendingClick(): void {
-    clearTimeout(pendingClickTimer);
-    pendingClickTimer = undefined;
-    if (!pendingClickParams) return;
-    const params = pendingClickParams;
-    pendingClickParams = null;
-    emit({ type: 'click', params });
-  }
-  function cancelPendingClick(): void {
-    clearTimeout(pendingClickTimer);
-    pendingClickTimer = undefined;
-    pendingClickParams = null;
-  }
+  // On the window, before anything of the page's is there to stop the event.
+  // One the page made up is not the person's: what made it is, and is recorded.
+  const onAny = <K extends keyof WindowEventMap>(
+    type: K,
+    listener: (event: WindowEventMap[K]) => void,
+  ): void => window.addEventListener(type, listener, { capture: true, passive: true });
+  const on = <K extends keyof WindowEventMap>(
+    type: K,
+    listener: (event: WindowEventMap[K]) => void,
+  ): void =>
+    onAny(type, (event) => {
+      if (event.isTrusted) listener(event);
+    });
 
   // Throttled "a gesture happened" ping. Lets the CLI tell a navigation caused
   // by interaction (clicked link, form submit, search-as-you-type) from a
   // user-driven one (address bar) — only the latter becomes a `goto` step.
   let lastPing = 0;
-  function pingNavIntent(): void {
+  const gesture = (): void => {
     const now = Date.now();
     if (now - lastPing < 150) return;
     lastPing = now;
-    emit({ type: '__navIntent', params: {} });
-  }
+    steps.gesture();
+  };
 
-  // Scroll provenance: a scroll is recorded unless we can attribute it to a
-  // programmatic call (patched scroll APIs stamp `lastProgrammaticAt`) or a
-  // scroll key (`lastScrollKeyAt`, reproduced by the recorded press). Everything
-  // else — wheel, trackpad, touch, AND dragging the scrollbar — is a real user
-  // scroll we keep.
-  let lastProgrammaticAt = 0;
-  let lastScrollKeyAt = 0;
-  patchProgrammaticScroll(() => {
-    lastProgrammaticAt = Date.now();
-  });
+  const press = (...parts: string[]): void => {
+    steps.add({ type: 'press', params: { key: parts.join('+') } });
+  };
 
-  function flushType(): void {
-    clearTimeout(typeTimer);
-    if (!pendingType) return;
-    const { params, value, masked } = pendingType;
-    pendingType = null;
-    emit({ type: 'type', params, inputValue: masked ? undefined : value });
-  }
+  // --- Fields. `input` rather than `change`: it is the one that crosses the
+  // boundary of a web component, and it fires for every kind of control.
+  on('focusin', (event) => typing.look(eventElement(event)));
+  on('beforeinput', (event) => {
+    // The browser is acting on the key, so the page did not take it.
+    steps.cancel('key');
+    steps.flush('editor');
+    const el = eventElement(event);
+    typing.before(el);
 
-  /** Flush any pending deferred click + typed value, then emit in order. */
-  function emitAction(action: CapturedAction): void {
-    flushPendingClick();
-    flushType();
-    emit(action);
-  }
-
-  document.addEventListener(
-    'input',
-    (event) => {
-      const el = event.target;
-      let value: string | null = null;
-      let masked = false;
-      if (el instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(el.type)) {
-        value = el.value;
-        masked = el.type === 'password';
-      } else if (el instanceof HTMLTextAreaElement) {
-        value = el.value;
-      } else if (el instanceof HTMLElement && el.isContentEditable) {
-        value = el.textContent ?? '';
+    // An editor can still make the change itself, and no `input` tells of that.
+    const editor = textFieldOf(el);
+    if (!editor || isInputOrArea(editor)) return;
+    const { inputType } = event;
+    const before = textOf(editor);
+    steps.later('editor', 0, () => {
+      if (!event.defaultPrevented) return;
+      const after = textOf(editor);
+      if (isLineBreak(inputType) && lineCount(after) <= lineCount(before)) {
+        press(...(inputType === 'insertLineBreak' ? ['Shift'] : []), 'Enter');
+      } else if (after !== before) {
+        typing.input(editor, inputType);
       }
-      if (value === null || !(el instanceof Element)) return;
-      pendingType = { params: targetParams(el), value, masked };
-      clearTimeout(typeTimer);
-      typeTimer = setTimeout(flushType, 500);
-    },
-    true,
-  );
-
-  // Leaving a field commits its value immediately (before the next interaction).
-  document.addEventListener('focusout', () => flushType(), true);
-
-  document.addEventListener(
-    'click',
-    (event) => {
-      if (event.button !== 0) return;
-      // The 2nd+ click of a multi-click is a word/paragraph selection gesture
-      // (captured as `selectText`); it also retracts the leading click deferred
-      // below.
-      if (event.detail >= 2) {
-        cancelPendingClick();
-        return;
-      }
-      if (suppressNextClick) {
-        suppressNextClick = false;
-        return;
-      }
-      const el = resolveActionable(event.target);
-      if (!el) return;
-      // Interactive targets are always a real click — record immediately.
-      if (el.matches(ACTIONABLE)) {
-        emitAction({ type: 'click', params: targetParams(el) });
-        return;
-      }
-      // Non-interactive target. While text is already selected, this click is
-      // the tail of a drag-select — drop it (captured as `selectText`).
-      const selection = window.getSelection();
-      if (selection && !selection.isCollapsed) return;
-      // Otherwise it may be the leading click of a triple-click (the selection
-      // hasn't formed yet). Defer it so a following multi-click / `selectText`
-      // can cancel it; otherwise it emits on its own shortly.
-      flushPendingClick();
-      pendingClickParams = targetParams(el);
-      pendingClickTimer = setTimeout(flushPendingClick, 400);
-    },
-    true,
-  );
-
-  document.addEventListener(
-    'contextmenu',
-    (event) => {
-      const el = resolveActionable(event.target);
-      if (el) emitAction({ type: 'rightClick', params: targetParams(el) });
-    },
-    true,
-  );
-
-  // Checkboxes, radios, and <select> commit reliably on `change`. Text inputs
-  // are handled by the `input` listener above.
-  document.addEventListener(
-    'change',
-    (event) => {
-      const el = event.target;
-      if (el instanceof HTMLInputElement) {
-        if (el.type === 'checkbox') {
-          emitAction({ type: el.checked ? 'check' : 'uncheck', params: targetParams(el) });
-        } else if (el.type === 'radio' && el.checked) {
-          emitAction({ type: 'check', params: targetParams(el) });
-        }
-      } else if (el instanceof HTMLSelectElement) {
-        const values = Array.from(el.selectedOptions, (option) => option.value);
-        emitAction({ type: 'selectOption', params: { ...targetParams(el), values } });
-      }
-    },
-    true,
-  );
-
-  document.addEventListener(
-    'keydown',
-    (event) => {
-      pingNavIntent();
-      const key = event.key;
-      if (key === 'Shift' || key === 'Control' || key === 'Alt' || key === 'Meta') return;
-
-      const editing = isEditable(event.target as Element);
-
-      // A scroll key reproduces its scroll on replay via the recorded press, so
-      // mark it to suppress the redundant scroll step it triggers.
-      if (!editing && SCROLL_KEYS.has(key)) lastScrollKeyAt = Date.now();
-
-      if (event.metaKey || event.ctrlKey) {
-        const parts = ['Mod'];
-        if (event.shiftKey) parts.push('Shift');
-        if (event.altKey) parts.push('Alt');
-        parts.push(key.length === 1 ? key.toUpperCase() : key);
-        emitAction({ type: 'press', params: { key: parts.join('+') } });
-        return;
-      }
-
-      // Plain character typing is captured as `type` — never as a press.
-      if (key.length === 1) return;
-
-      if (editing) {
-        // Inside a field, only submit/cancel/next-field keys are meaningful;
-        // Backspace / Delete / arrows are editing noise.
-        if (COMMAND_KEYS.has(key)) emitAction({ type: 'press', params: { key } });
-      } else if (NAV_KEYS.has(key)) {
-        emitAction({ type: 'press', params: { key } });
-      }
-    },
-    true,
-  );
-
-  // --- Drag: native HTML5 DnD plus pointer-based drags (sortables, sliders).
-  let dndSource: Element | null = null;
-  document.addEventListener('dragstart', (e) => {
-    dndSource = resolveActionable(e.target);
-  });
-  document.addEventListener('drop', (e) => {
-    if (dndSource) emitDrag(dndSource, resolveActionable(e.target));
-    dndSource = null;
-  });
-  document.addEventListener('dragend', () => {
-    dndSource = null;
-  });
-
-  let pointerStart: {
-    x: number;
-    y: number;
-    el: Element | null;
-    scrollX: number;
-    scrollY: number;
-  } | null = null;
-  document.addEventListener(
-    'pointerdown',
-    (event) => {
-      pingNavIntent();
-      if (event.button !== 0) return;
-      pointerStart = {
-        x: event.clientX,
-        y: event.clientY,
-        el: resolveActionable(event.target),
-        scrollX: window.scrollX,
-        scrollY: window.scrollY,
-      };
-    },
-    true,
-  );
-  document.addEventListener(
-    'pointerup',
-    (event) => {
-      const start = pointerStart;
-      pointerStart = null;
-      if (!start) return;
-      const distance = Math.hypot(event.clientX - start.x, event.clientY - start.y);
-      if (distance < DRAG_THRESHOLD) return; // a click, not a drag
-      // The page scrolled during the press → a scroll gesture (dragging the
-      // scrollbar, or drag-to-edge autoscroll), not a content drag. The scroll
-      // itself is captured separately.
-      if (window.scrollX !== start.scrollX || window.scrollY !== start.scrollY) return;
-      // No real source element (root / background) → not a meaningful drag, and
-      // its selector would be a degenerate `xpath=//`.
-      if (!start.el || start.el === document.documentElement || start.el === document.body) return;
-      // A non-empty selection means the user was selecting text, not dragging.
-      if ((window.getSelection()?.toString().length ?? 0) > 0) return;
-      emitDrag(start.el, resolveActionable(event.target), event.clientX, event.clientY);
-    },
-    true,
-  );
-  document.addEventListener(
-    'pointercancel',
-    () => {
-      pointerStart = null;
-    },
-    true,
-  );
-
-  function emitDrag(fromEl: Element | null, toEl: Element | null, x?: number, y?: number): void {
-    if (!fromEl) return;
-    const from = inferSelectors(fromEl);
-    const to = toEl ? inferSelectors(toEl) : [];
-    const toTarget =
-      to[0] ??
-      (x !== undefined && y !== undefined ? `point(${Math.round(x)}, ${Math.round(y)})` : '');
-    if (!from[0] || !toTarget) return;
-    emitAction({
-      type: 'drag',
-      params: { from: from[0], to: toTarget, fromCandidates: from, toCandidates: to },
     });
-    // Swallow the click some draggable widgets fire on release. Cleared on a
-    // short timer so a later genuine click isn't lost if none follows.
-    suppressNextClick = true;
-    setTimeout(() => {
-      suppressNextClick = false;
-    }, 400);
-  }
-
-  // Record real user scrolls (wheel / trackpad / touch / scrollbar drag) but
-  // not the programmatic ones — SPA scroll-restoration on navigation, a gallery
-  // resetting scroll on arrow keys, anchor jumps, scroll-to-top buttons — which
-  // are already reproduced by the action that caused them. A scroll is "real"
-  // unless it lands right after a patched programmatic call or a scroll key.
-  let userScrolled = false;
-  let scrollTimer: ReturnType<typeof setTimeout> | undefined;
-  window.addEventListener(
-    'scroll',
-    () => {
-      const now = Date.now();
-      const programmatic = now - lastProgrammaticAt < 150;
-      const keyboard = now - lastScrollKeyAt < 600;
-      if (!programmatic && !keyboard) userScrolled = true;
-      clearTimeout(scrollTimer);
-      // Debounce: record where the scroll settled, not every frame.
-      scrollTimer = setTimeout(() => {
-        if (!userScrolled) return;
-        userScrolled = false;
-        emit({ type: 'scroll', params: { target: `to:${Math.round(window.scrollY)}` } });
-      }, 300);
-    },
-    { passive: true, capture: true },
-  );
-
-  // Text selection: capture a highlight (drag-select, triple-click, select-all)
-  // as a selectText step. The target is the smallest element containing the
-  // selection; if the highlight is that element's whole text we record a plain
-  // selectText, otherwise we record the exact substring so replay re-selects
-  // just it (`selectText(el, { text })`). (Input/textarea internal selection
-  // lives off the document selection, so it isn't auto-captured.)
-  const normalizeText = (value: string | null | undefined): string =>
-    (value ?? '').replace(/\s+/g, ' ').trim();
-  let selectionTimer: ReturnType<typeof setTimeout> | undefined;
-  document.addEventListener('selectionchange', () => {
-    clearTimeout(selectionTimer);
-    // Debounce until the selection settles — a drag-select fires this per pixel.
-    selectionTimer = setTimeout(() => {
-      const selection = window.getSelection();
-      if (!selection || selection.isCollapsed || selection.rangeCount === 0) return;
-      const selectedRaw = selection.toString().trim();
-      const selected = normalizeText(selectedRaw);
-      if (!selected) return;
-      const container = selection.getRangeAt(0).commonAncestorContainer;
-      const el = container instanceof Element ? container : container.parentElement;
-      if (!el || el === document.body || el === document.documentElement) return;
-      const whole = normalizeText(el.textContent);
-      if (!whole) return;
-      // Whole-element highlight → plain selectText; partial → carry the text.
-      const params =
-        whole === selected ? targetParams(el) : { ...targetParams(el), text: selectedRaw };
-      // The selection formed → retract the leading click we deferred for it.
-      cancelPendingClick();
-      emitAction({ type: 'selectText', params });
-    }, 400);
   });
+  onAny('input', (event) => {
+    steps.cancel('editor');
+    const el = eventElement(event);
+    if (clicks.input(el, event)) return;
+    // A page that fills in a field does it again when the flow is replayed.
+    if (!event.isTrusted) return;
+    if (isRange(el)) {
+      drags.rangeInput(el);
+      return;
+    }
+    scrolling.keyboard();
+    typing.input(el, (event as InputEvent).inputType ?? '');
+  });
+  on('paste', (event) => typing.paste(eventElement(event)));
+  // Leaving a field sends its value without waiting for a pause.
+  on('focusout', () => typing.send());
+
+  // --- Pointer.
+  on('pointerdown', (event) => {
+    steps.flush('press');
+    typing.settle();
+    gesture();
+    scrolling.pointerDown(event);
+    const pressed = pressOf(event);
+    clicks.pointerDown(pressed);
+    drags.pointerDown(pressed);
+  });
+  on('pointermove', (event) => drags.pointerMove(event));
+  on('pointerup', (event) => {
+    if (drags.pointerUp(event)) clicks.notClicked();
+    else clicks.released(event);
+  });
+  on('pointercancel', () => {
+    drags.pointerCancel();
+    clicks.notClicked();
+  });
+  on('dragstart', (event) => drags.dragStart(event));
+  on('drop', (event) => drags.drop(event));
+  on('dragend', () => drags.dragEnd());
+  onAny('click', (event) => {
+    if (!drags.justDragged) clicks.click(event);
+  });
+  on('contextmenu', (event) => {
+    const el = actionTarget(eventPath(event));
+    if (el) steps.add({ type: 'rightClick', params: targetParams(el) });
+  });
+
+  // --- Keyboard.
+  on('keydown', (event) => {
+    // These belong to the input method: they choose the word being written.
+    if (event.isComposing || event.key === 'Process') return;
+    steps.flush('key');
+    typing.settle();
+    gesture();
+    const { key } = event;
+    if (MODIFIERS.has(key)) return;
+    clicks.keyDown(key);
+    scrolling.endGesture();
+
+    /** Run `task` if the page keeps this key from the browser, once it has had its turn. */
+    const ifTaken = (task: () => void): void =>
+      steps.later('key', 0, () => {
+        if (event.defaultPrevented) task();
+      });
+    const letter = key.length === 1 ? key.toUpperCase() : key;
+    const held = [event.shiftKey ? 'Shift' : '', event.altKey ? 'Alt' : ''].filter(Boolean);
+
+    const el = eventElement(event);
+    const field = textFieldOf(el);
+    // Controls whose keys show in a value that is recorded on its own.
+    const holdsValue =
+      field !== null || isPicker(el) || isToggle(el) || el instanceof HTMLSelectElement;
+
+    if (event.metaKey || event.ctrlKey) {
+      if (!field || !EDITING_CHORD.test(key)) press('Mod', ...held, letter);
+      return;
+    }
+
+    // A scroll key reproduces its scroll on replay via the recorded press, so
+    // mark it to suppress the redundant scroll step it triggers.
+    if (!holdsValue && SCROLL_KEYS.has(key)) scrolling.keyboard();
+
+    if (key === ' ') {
+      if (holdsValue) return;
+      // On a button Space is a click, unless the page opens a menu with it.
+      if (el?.matches(USES_SPACE)) ifTaken(() => press('Space'));
+      else press('Space');
+      return;
+    }
+    if (key.length === 1) {
+      // Plain character typing is captured as `type` — never as a press. Two
+      // characters are not text: the one that finds an item in a list, and the
+      // one the page empties the field with, as a comma does after a tag.
+      if (key === '+') return;
+      if (!field && el?.matches(LISTS)) press(letter);
+      if (isInputOrArea(field) && field.value !== '' && !sensitive.has(field)) {
+        ifTaken(() => {
+          if (field.value === '') press(letter);
+        });
+      }
+      return;
+    }
+
+    if (key === 'Enter' && field && isMultiline(field)) {
+      // Here Enter is a line of text, unless the page takes it for itself. An
+      // editor does to start the line on its own, and a chat does to send.
+      typing.enter(held.length === 0);
+      const lines = lineCount(textOf(field));
+      ifTaken(() => {
+        if (lineCount(textOf(field)) > lines) typing.line(field);
+        else press(...held, key);
+      });
+      return;
+    }
+    if (field && LIST_KEYS.has(key)) {
+      ifTaken(() => press(...held, key));
+      return;
+    }
+    if ((holdsValue ? COMMAND_KEYS : NAV_KEYS).has(key)) press(...held, key);
+  });
+  on('keyup', () => {
+    steps.flush('key');
+    clicks.keyUp();
+  });
+
+  // --- Scrolling and selection.
+  on('wheel', (event) => scrolling.gesture(event));
+  on('touchmove', (event) => scrolling.gesture(event));
+  watchSelection(steps);
+
+  // What is still waiting for a pause happened, and this is the last chance to
+  // say so. `beforeunload` comes while the page can still be heard; `pagehide`
+  // covers the ways of leaving that skip it.
+  const leave = (): void => {
+    steps.flush();
+    typing.send();
+  };
+  window.addEventListener('beforeunload', leave, true);
+  window.addEventListener('pagehide', leave, true);
 }
+
+const lineCount = (text: string): number => text.split('\n').length;

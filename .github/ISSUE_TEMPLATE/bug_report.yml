@@ -37,6 +37,8 @@ body:
         - "@humanjs/recorder"
         - "@humanjs/mcp"
         - "@humanjs/skill"
+        - "@humanjs/generator"
+        - "@humanjs/cli"
         - Not sure
     validations:
       required: true

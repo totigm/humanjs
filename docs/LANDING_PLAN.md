@@ -1,5 +1,7 @@
 # HumanJS Landing Page — Plan
 
+> **Historical.** The plan the first version of the page was built from. The page has moved on; the code in `apps/web` is the reference.
+
 Reference document for the humanjs.dev landing page build. Lives under `apps/web` in the monorepo.
 
 ## Goal

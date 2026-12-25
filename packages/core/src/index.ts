@@ -1,4 +1,10 @@
-export const VERSION = '0.0.0';
+// Replaced at build time by tsup's `define`. The fallback is what you see when
+// running from source, where no build step has substituted it.
+declare const __CORE_VERSION__: string | undefined;
+
+/** The version of this package. */
+export const VERSION: string =
+  typeof __CORE_VERSION__ === 'string' ? __CORE_VERSION__ : '0.0.0-dev';
 
 export type { BezierPathOptions, Point } from './bezier';
 export { bezierPath } from './bezier';
@@ -24,6 +30,8 @@ export type {
   HumanPlugin,
   KnownActionType,
   PluginContext,
+  Pointer,
+  TargetShift,
 } from './plugin';
 export { careful, distracted, fast, precise } from './presets';
 export type {
@@ -38,7 +46,7 @@ export type {
   PersonalityExtension,
   PresetName,
 } from './resolve';
-export { resolvePersonality } from './resolve';
+export { isPresetName, resolvePersonality } from './resolve';
 export type { Rng } from './rng';
 export { createRng } from './rng';
 export type { PlanScrollOptions, ScrollSegment } from './scroll';
