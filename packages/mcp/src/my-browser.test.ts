@@ -61,6 +61,10 @@ async function failure(opening: Promise<unknown>): Promise<{ message: string; se
   return { message, seconds: (performance.now() - start) / 1000 };
 }
 
+/** What the agent is told besides the reason, when the user did not let us in. */
+const DO_NOT_CALL =
+  'Only the user can do this, so tell them, and do not call again until they say so.';
+
 const TICK = 'In Dia, open  chrome://inspect/#remote-debugging  and tick the checkbox.';
 const ALLOW = 'Dia is asking for permission: choose Allow.';
 
@@ -132,9 +136,10 @@ describe('a person who does not let us in', () => {
     const first = failure(connection.openWindow(sentTogether[0] as ReturnType<typeof call>));
     await vi.advanceTimersByTimeAsync(3000);
     requests[0]?.refuse('Dia did not let HumanJS connect.');
-    expect((await first).message).toBe('Dia did not let HumanJS connect.');
+    const message = `Dia did not let HumanJS connect.\n${DO_NOT_CALL}`;
+    expect((await first).message).toBe(message);
     const second = connection.openWindow(sentTogether[1] as ReturnType<typeof call>);
-    expect((await failure(second)).message).toBe('Dia did not let HumanJS connect.');
+    expect((await failure(second)).message).toBe(message);
     expect(requests).toHaveLength(1);
   });
 

@@ -9,7 +9,8 @@
  *
  * A person takes longer to decide than a tool call may take. A call stops
  * waiting after a while and says what they have to do, and the attempt goes on
- * behind it for the next one.
+ * behind it for the next one. Once it has failed, the next one asks them again,
+ * so the agent is told to leave that to them.
  */
 
 import { connectToMyBrowser, type MyBrowser, type MyBrowserWindow } from '@humanjs/playwright';
@@ -150,7 +151,8 @@ export class MyBrowserConnection {
           onWaiting: (instruction) => {
             this.#instruction = instruction;
           },
-        }).catch((error) => {
+        }).catch((cause) => {
+          const error = notLetIn(cause);
           this.#failure = { at: performance.now(), error };
           throw error;
         });
@@ -176,6 +178,22 @@ function notWanted(): Error {
   return new Error(
     "HumanJS stopped waiting for the user's own browser, because another one is to be used now. " +
       'Call again to go on in that one; human_browser_info says which it is.',
+  );
+}
+
+/**
+ * The library says what to do to the person who does it, and here an agent reads
+ * it. One that reads "try again" does, and the person is asked once more for
+ * what they have just refused.
+ */
+function notLetIn(cause: unknown): Error {
+  const reason = (cause instanceof Error ? cause.message : String(cause)).replace(
+    'Say which one to use:',
+    'Say which one to use, as HUMANJS_MY_BROWSER in the MCP config:',
+  );
+  return new Error(
+    `${reason}\nOnly the user can do this, so tell them, and do not call again until they say so.`,
+    { cause },
   );
 }
 

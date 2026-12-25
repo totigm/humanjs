@@ -1,6 +1,6 @@
-import { readdir, readFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { connect as connectTo, createServer, type Server, type Socket } from 'node:net';
-import { homedir } from 'node:os';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Timeline } from '@humanjs/playwright';
 import { openPersonsBrowser, type PersonsBrowser, type PersonsTab } from '@humanjs/testing';
@@ -24,6 +24,9 @@ vi.mock('./recording-export', async (original) => {
   };
   return { ...real, exportRecording };
 });
+
+const DO_NOT_CALL =
+  'Only the user can do this, so tell them, and do not call again until they say so.';
 
 const KEEPS_ITS_SIZE = 'This is a window of your own browser, so it keeps its size.';
 
@@ -376,10 +379,58 @@ describe('a browser that asks for permission', () => {
     for (const { isError, text } of answers) {
       expect(isError).toBe(true);
       expect(text).toContain('did not let HumanJS connect');
+      expect(text).toContain(DO_NOT_CALL);
     }
     expect(door.requests).toHaveLength(1);
     door.answer = 'allow';
     expect((await call('human_goto', { url: `${site.url}/ours` })).isError).toBe(false);
+  });
+});
+
+describe('when only the user can make it work', () => {
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), 'humanjs-mcp-mine-'));
+    moveTo(home);
+  });
+  afterEach(() => rm(home, { recursive: true, force: true }));
+
+  /** Makes a browser look open in that home folder. There is none to connect to. */
+  async function looksOpen(folder: string, version: string) {
+    const isMac = process.platform === 'darwin';
+    const profile = join(home, isMac ? 'Library/Application Support' : '.config', folder);
+    await mkdir(profile, { recursive: true });
+    await symlink(`here-${process.pid}`, join(profile, 'SingletonLock'));
+    await writeFile(join(profile, 'Last Version'), version);
+  }
+  const chrome = process.platform === 'darwin' ? 'Google/Chrome' : 'google-chrome';
+  const brave = 'BraveSoftware/Brave-Browser';
+
+  /** What the agent reads. */
+  async function answer(browser: MyBrowserConfig = { mode: 'mine' }): Promise<string> {
+    const { call } = await start(browser);
+    const { text, isError } = await call('human_goto', { url: `${site.url}/ours` });
+    expect(isError).toBe(true);
+    return text;
+  }
+
+  it('tells the agent so when the browser is not open', async () => {
+    const said = `Google Chrome is not open. Open it and try again.\n${DO_NOT_CALL}`;
+    expect(await answer({ mode: 'mine', browser: 'chrome' })).toContain(said);
+  });
+
+  it('tells the agent so when the browser is too old', async () => {
+    await looksOpen(chrome, '143.0.1.1');
+    expect(await answer()).toContain(`144 or later: update it and try again.\n${DO_NOT_CALL}`);
+  });
+
+  it('says where to choose when several are open, because no tool can', async () => {
+    await looksOpen(chrome, '159.0.1.1');
+    await looksOpen(brave, '159.0.1.1');
+    expect(await answer()).toContain(
+      'Google Chrome and Brave are open. ' +
+        `Say which one to use, as HUMANJS_MY_BROWSER in the MCP config: chrome or brave.\n${DO_NOT_CALL}`,
+    );
   });
 });
 
