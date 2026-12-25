@@ -384,7 +384,8 @@ describe('the touch pointer (integration)', () => {
           { speed },
         );
         await expect(session.human.drag('#card', '#zone')).rejects.toThrow(/Cannot drag/);
-        expect(await ended(session)).toEqual(['touchcancel:elsewhere']);
+        // The browser does not wait for the page to hear of a cancelled touch.
+        await expect.poll(() => ended(session)).toEqual(['touchcancel:elsewhere']);
         expect(await session.hits()).toEqual([]);
         expect(session.page.url()).not.toContain('#opened');
         // And the finger is off the glass: the next tap is a tap.
