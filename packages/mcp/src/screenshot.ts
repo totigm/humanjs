@@ -31,7 +31,7 @@ export async function takeScreenshot(
   { selector, fullPage = false, ...image }: ScreenshotRequest,
   timeoutMs: number,
 ): Promise<Buffer> {
-  const element = selector === undefined ? null : page.locator(selector);
+  const element = selector ? page.locator(selector) : null;
   const byPlaywright = (options: { readonly scale?: 'css'; readonly timeout?: number } = {}) =>
     element
       ? element.screenshot({ ...image, ...options })
@@ -40,11 +40,12 @@ export async function takeScreenshot(
 
   const startedAt = Date.now();
   const timeLeft = () => timeoutMs && Math.max(1, timeoutMs - (Date.now() - startedAt));
+  const subject = element ?? (fullPage ? 'page' : 'window');
   if (recording?.video) {
     // Its pictures take turns with Playwright's, and would not with ours.
-    if (!(await inTurn(page, timeLeft(), () => isShownRightByPlaywright(page)))) {
+    if (!(await inTurn(page, timeLeft(), () => isShownRightByPlaywright(subject, page)))) {
       throw new Error(
-        'No screenshot: while a video is being recorded, there is no way to take a right one in a browser that is zoomed, or of a right-to-left page that is wider than its window. Stop the recording first, or ask the user to set the zoom to 100%. human_outline and human_page_text work meanwhile.',
+        'No screenshot: while a video is being recorded, there is no way to take a right one in a browser that is zoomed, or of a part of a right-to-left page that is wider than its window. Stop the recording first, or ask the user to set the zoom to 100%, where fullPage works for any page. human_outline and human_page_text work meanwhile.',
       );
     }
     return byPlaywright({ scale: 'css', timeout: timeLeft() });
@@ -54,8 +55,17 @@ export async function takeScreenshot(
     await element.waitFor({ state: 'visible', timeout: timeLeft() });
     await element.scrollIntoViewIfNeeded({ timeout: timeLeft() });
   }
-  const subject = element ?? (fullPage ? 'page' : 'window');
-  return inTurn(page, timeLeft(), (signal) => pictureOf(subject, page, image, signal));
+  const hasTimeFor = (ms: number) => timeoutMs === 0 || ms < timeLeft();
+  const taken: Taken = {};
+  try {
+    return await inTurn(page, timeLeft(), (signal) =>
+      pictureOf(subject, page, image, { signal, hasTimeFor, taken }),
+    );
+  } catch (error) {
+    // There was one, only not of something that held still.
+    if (taken.last) return taken.last;
+    throw error;
+  }
 }
 
 /**
@@ -92,7 +102,11 @@ async function inTurn<T>(
   if (ms === 0) return result;
 
   const timer = setTimeout(() => {
-    givenUp.abort(new Error('No screenshot: the page or the browser did not answer in time.'));
+    givenUp.abort(
+      new Error(
+        'No screenshot: the browser did not finish one in time. Either the page takes long to draw, or the browser hangs.',
+      ),
+    );
   }, ms);
   const tooLong = new Promise<never>((_, reject) => {
     givenUp.signal.addEventListener('abort', () => reject(givenUp.signal.reason));
@@ -145,6 +159,11 @@ interface Shot {
  */
 const MAX_ATTEMPTS = 5;
 
+/** The last picture of the page that is open, for when there is no better one. */
+interface Taken {
+  last?: Buffer;
+}
+
 /** An element that was there a moment ago takes no longer than this to find. */
 const FIND_AGAIN_MS = 1000;
 
@@ -153,28 +172,47 @@ async function pictureOf(
   subject: Subject,
   page: Page,
   image: Pick<ScreenshotRequest, 'type' | 'quality'>,
-  signal: AbortSignal,
+  {
+    signal,
+    hasTimeFor,
+    taken,
+  }: {
+    readonly signal: AbortSignal;
+    readonly hasTimeFor: (ms: number) => boolean;
+    readonly taken: Taken;
+  },
 ): Promise<Buffer> {
   for (let attempt = 1; ; attempt++) {
+    const startedAt = Date.now();
     try {
       const { picture, hasMoved } = await withBrowser(page, async (browser) => {
-        const shot = await aimAt(subject, page, browser);
+        const shot = await aimAt(subject, browser);
         signal.throwIfAborted();
         const picture = await capture(shot, page, image, browser);
-        const { area } = await aimAt(subject, page, browser);
-        return { picture, hasMoved: !isSame(area, shot.area) };
+        taken.last = picture;
+        const { area } = await aimAt(subject, browser);
+        return { picture, hasMoved: hasMovedFrom(shot.area, area, subject) };
       });
-      if (!hasMoved || attempt === MAX_ATTEMPTS) return picture;
+      // With time to spare: a heavy page is busy with a picture also after it was
+      // given up on, and does not get to what it is asked next.
+      const hasTime = hasTimeFor(2 * (Date.now() - startedAt));
+      if (!hasMoved || !hasTime || attempt === MAX_ATTEMPTS) return picture;
     } catch (error) {
+      if (!isNavigation(error)) throw error;
       // The page went away meanwhile. Playwright waits for the next one.
-      if (!isNavigation(error) || attempt === MAX_ATTEMPTS) throw error;
+      taken.last = undefined;
+      if (attempt === MAX_ATTEMPTS) throw error;
     }
     await sleep(100 * (attempt - 1));
   }
 }
 
+/** What Playwright and the browser say when the page they were asked about is gone. */
+const NAVIGATION =
+  /because of a navigation|Not attached to an active page|Cannot find context|target navigated/;
+
 function isNavigation(error: unknown): boolean {
-  return /because of a navigation|Not attached to an active page/.test(String(error));
+  return NAVIGATION.test(String(error));
 }
 
 /** After a navigation, the browser takes no longer than this to finish a picture. */
@@ -232,8 +270,8 @@ async function capture(
 }
 
 /** Finds out where in the page `subject` is now. */
-async function aimAt(subject: Subject, page: Page, browser: CDPSession): Promise<Shot> {
-  const inner = await page.evaluate(windowForPicture);
+async function aimAt(subject: Subject, browser: CDPSession): Promise<Shot> {
+  const inner = await windowOf(browser);
   const box =
     typeof subject === 'string' ? null : await subject.boundingBox({ timeout: FIND_AGAIN_MS });
   const metrics = await metricsOf(browser);
@@ -249,6 +287,26 @@ async function aimAt(subject: Subject, page: Page, browser: CDPSession): Promise
     area = wholePixels({ ...box, x: inWindow.x + box.x, y: inWindow.y + box.y });
   }
   return { area, isBeyondWindow: !contains(inWindow, area), pixelRatio, zoom };
+}
+
+/**
+ * The size of the window with its scrollbars, which the metrics leave out. Asked
+ * where the scripts of the page have no reach: they can have an `innerWidth` of
+ * their own.
+ */
+async function windowOf(browser: CDPSession): Promise<{ width: number; height: number }> {
+  const { frameTree } = await browser.send('Page.getFrameTree');
+  const { executionContextId } = await browser.send('Page.createIsolatedWorld', {
+    frameId: frameTree.frame.id,
+    worldName: 'humanjs',
+  });
+  const { result } = await browser.send('Runtime.evaluate', {
+    expression: `(${windowForPicture})()`,
+    contextId: executionContextId,
+    awaitPromise: true,
+    returnByValue: true,
+  });
+  return result.value;
 }
 
 async function metricsOf(browser: CDPSession) {
@@ -267,13 +325,15 @@ async function metricsOf(browser: CDPSession) {
 }
 
 /**
- * Whether Playwright's screenshots show the right part of the page, which they
- * do not in a browser that is zoomed, nor where it counts from the right end.
+ * Whether Playwright's screenshots show the right part of the page. They do not
+ * in a browser that is zoomed, nor where a page counts from its right end, unless
+ * they show all of it.
  */
-function isShownRightByPlaywright(page: Page): Promise<boolean> {
+function isShownRightByPlaywright(subject: Subject, page: Page): Promise<boolean> {
   return withBrowser(page, async (browser) => {
     const { cssVisualViewport, zoom, scrolledTo } = await metricsOf(browser);
-    return zoom === 1 && Math.abs(cssVisualViewport.pageX - scrolledTo.x) < 1;
+    const isFromTheLeft = Math.abs(cssVisualViewport.pageX - scrolledTo.x) < 1;
+    return zoom === 1 && (subject === 'page' || isFromTheLeft);
   });
 }
 
@@ -307,6 +367,12 @@ function contains(outer: Area, inner: Area): boolean {
   );
 }
 
-function isSame(a: Area, b: Area): boolean {
-  return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+/** A whole page that got longer, as one that loads more does, is where it was. */
+function hasMovedFrom(before: Area, now: Area, subject: Subject): boolean {
+  return (
+    now.x !== before.x ||
+    now.y !== before.y ||
+    now.width !== before.width ||
+    (now.height !== before.height && subject !== 'page')
+  );
 }

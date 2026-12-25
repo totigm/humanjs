@@ -1,3 +1,4 @@
+import { sleep } from '@humanjs/playwright';
 import { openPersonsBrowser, type PersonsBrowser, type PersonsTab } from '@humanjs/testing';
 import { chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -216,26 +217,62 @@ describe('in a zoomed browser, on a screen with two pixels per CSS pixel', () =>
     expectClose(blue, await markInWindow());
   });
 
-  it.each([{}, { fullPage: true }])('shows forced colors with %o, or says so', async (args) => {
-    await open('/');
-    await call('human_emulate_media', { forcedColors: 'active' });
+  describe('with forced colors emulated', () => {
     // The mark is not blue then, so an image that has blue in it is a wrong one.
-    const image = await call('human_screenshot', args);
-    if (image.isError) expect(image.text).toContain('drops the emulated forced colors');
-    else expect((await look(await window.ourPage(), image)).blue.width).toBeLessThan(0);
-    await inPage('scrollTo(0, 750)');
-    expect((await shoot()).blue.width).toBeLessThan(0);
+    beforeEach(async () => {
+      await open('/');
+      await call('human_emulate_media', { forcedColors: 'active' });
+      await inPage('scrollTo(0, 750)');
+    });
+
+    it('shows the window in them', async () => {
+      expect((await shoot()).blue.width).toBeLessThan(0);
+    });
+
+    it('shows more than the window in them, or from Chromium 159 on says that it cannot', async () => {
+      const page = await window.ourPage();
+      const version = Number.parseInt(page.context().browser()?.version() ?? '', 10);
+      const image = await call('human_screenshot', { fullPage: true });
+      expect(image.isError).toBe(version >= 159);
+      if (image.isError) expect(image.text).toContain('drops the emulated forced colors');
+      else expect((await look(page, image)).blue.width).toBeLessThan(0);
+      expect((await shoot()).blue.width).toBeLessThan(0);
+    });
   });
 
   it('waits for the fonts of the page', async () => {
     await open('/');
-    await inPage(`Object.defineProperty(document.fonts, 'ready', {
-      value: new Promise((loaded) => setTimeout(loaded, 300)).then(() => {
-        document.querySelector('#mark').style.width = '250px';
-      }),
-    })`);
+    await (await window.ourPage()).route('**/late-font', async (route) => {
+      await sleep(300);
+      await route.abort();
+    });
+    await inPage(`void (() => {
+      const font = new FontFace('late', 'url(/late-font)');
+      document.fonts.add(font);
+      font.load().catch(() => {});
+      document.fonts.ready.then(() => { document.querySelector('#mark').style.width = '250px' });
+    })()`);
     const { blue } = await shoot({ fullPage: true });
     expectClose(blue, { ...MARK, width: 250 });
+  });
+
+  it('is not misled by a page with an innerWidth of its own', async () => {
+    await open('/');
+    const size = await window.windowSize();
+    await inPage('innerWidth = 320; innerHeight = 200');
+    expectClose((await shoot()).all, size);
+  });
+
+  it('does not wait for a page to stop growing', async () => {
+    await open('/');
+    await inPage(`void setInterval(() => {
+      const filler = document.querySelector('div');
+      filler.style.height = filler.offsetHeight + 1 + 'px';
+    }, 5)`);
+    const attempts = vi.spyOn((await window.ourPage()).context(), 'newCDPSession');
+    expectClose((await shoot({ fullPage: true })).blue, MARK);
+    // One, and another because the first took the scrollbar away.
+    expect(attempts.mock.calls.length).toBeLessThanOrEqual(2);
   });
 
   it('shows the next page when it is overtaken by it', async () => {
@@ -279,8 +316,12 @@ describe('while a video is being recorded, on a screen with two pixels per CSS p
 
   it('does not take the right part of a page for the left one', async () => {
     await open('/right-to-left');
+    const wholePage = await shoot({ fullPage: true });
     await call('human_start_recording', { quality: 'fast' });
     expect((await call('human_screenshot')).text).toContain('Stop the recording first');
+    const { all, blue } = await shoot({ fullPage: true });
+    expectClose(all, wholePage.all);
+    expectClose(blue, wholePage.blue);
   });
 });
 
@@ -307,12 +348,57 @@ describe('when there is nothing to show in time', () => {
     try {
       const { text, isError } = await call('human_screenshot');
       expect(isError).toBe(true);
-      expect(text).toBe('No screenshot: the page or the browser did not answer in time.');
+      expect(text).toContain('the browser did not finish one in time');
     } finally {
       window.person().recover();
     }
     await expect.poll(async () => (await call('human_screenshot')).isError).toBe(false);
     expect(await windowSize()).toEqual(size);
+  });
+});
+
+describe('something that never holds still', () => {
+  const LIMIT = 2000;
+  const slow = useWindow(1, { actionTimeoutMs: LIMIT });
+  // Less than the pauses between five tries take together.
+  const quick = useWindow(1, { actionTimeoutMs: 600 });
+
+  const openWithMovingMark = async ({ open, inPage }: typeof slow) => {
+    await open('/');
+    await inPage(`void setInterval(() => {
+      const mark = document.querySelector('#mark');
+      mark.style.left = (mark.offsetLeft + 1) % 400 + 'px';
+    }, 25)`);
+  };
+
+  it('is shown when there is no time for another try', async () => {
+    await openWithMovingMark(quick);
+    const shoot = () => quick.call('human_screenshot', { selector: '#mark' });
+    // Again if this machine is so busy that there is no time for the first.
+    await expect.poll(async () => (await shoot()).isError).toBe(false);
+  });
+
+  it('is shown when the browser hangs at another try', async () => {
+    await openWithMovingMark(slow);
+    const attempts = vi.spyOn((await slow.ourPage()).context(), 'newCDPSession');
+    const answer = slow.call('human_screenshot', { selector: '#mark' });
+    await vi.waitUntil(() => attempts.mock.calls.length > 1, { timeout: LIMIT, interval: 5 });
+    slow.person().hang();
+    await sleep(LIMIT + 200);
+    slow.person().recover();
+    // It moves while the picture is taken, so where it is in there is not certain.
+    expect((await look(await slow.ourPage(), await answer)).blue.width).toBeGreaterThan(0);
+  });
+});
+
+describe('without a time limit', () => {
+  const { open, shoot, markInWindow } = useWindow(1, { actionTimeoutMs: 0 });
+
+  it('shows the same', async () => {
+    await open('/');
+    expectClose((await shoot({ fullPage: true })).blue, MARK);
+    expectClose((await shoot({ selector: '#mark' })).blue, ONLY_THE_MARK);
+    expectClose((await shoot()).blue, await markInWindow());
   });
 });
 
@@ -353,6 +439,8 @@ it('is what Playwright takes, where the page has a size of its own', async () =>
     const askBrowser = vi.spyOn(page.context(), 'newCDPSession');
     for (const [args, expected] of [
       [{}, () => page.screenshot()],
+      // What an agent may send for an argument that it does not need.
+      [{ selector: '' }, () => page.screenshot()],
       [{ format: 'jpeg' }, () => page.screenshot({ type: 'jpeg', quality: 80 })],
       [{ fullPage: true }, () => page.screenshot({ fullPage: true })],
       [{ selector: '#mark' }, () => page.locator('#mark').screenshot()],
