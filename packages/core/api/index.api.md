@@ -61,6 +61,7 @@ Includes types that are not exported themselves and that an export mentions.
 interface ActionResult {
     readonly type: ActionType;
     readonly durationMs: number;
+    readonly value?: unknown;
     readonly targetShifts?: readonly TargetShift[];
 }
 
@@ -165,6 +166,10 @@ interface PlanScrollOptions {
     readonly withPauses?: boolean;
     readonly personalitySpeed?: number;
     readonly speedFactor?: number;
+    readonly bounds?: {
+        readonly min: number;
+        readonly max: number;
+    };
 }
 
 interface PlanTypingOptions {

@@ -1,31 +1,33 @@
 import { bezierPath, humanizePath, type Point } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
+import { computeTravelTime } from '../internal/mouse-walk';
 import { computeDwellTime, sleep, speedModeFactor } from '../internal/timing';
 import {
-  type Aim,
   type ClickOptions,
   type ClickResult,
-  computeTravelTime,
+  catchUp,
   type DragResult,
   executeDrag,
+  followTarget,
   type HoverResult,
-  isBoxCenterInViewport,
+  isInViewport,
   isPoint,
-  MAX_REAIMS,
+  locateDragEnds,
+  locateInstantClick,
+  lookAgain,
   type MouseContext,
   type MouseTarget,
   type MoveResult,
-  pickClickPoint,
-  positionWithin,
+  pickAim,
+  type Rested,
   readBoxWithAutoScroll,
-  readScrollY,
-  remeasure,
-  reproject,
+  readViewport,
   resolveTargetPointAndBox,
+  restOn,
   type TouchPointer,
   toLocator,
 } from '../mouse';
-import { executeScroll } from '../scroll';
+import { findHidingPanel } from '../mouse/panels';
 import { openTouchGestures, type TouchGestures } from './gestures';
 
 export type { TouchGestures } from './gestures';
@@ -43,7 +45,8 @@ export type { TouchGestures } from './gestures';
  *    correct without clicking anything. A finger that lands next to a target
  *    has tapped whatever is there. So it never does.
  *  - **There is no hover.** `hover` and `move` bring the target into view
- *    and rest; they dispatch nothing, because a touch screen has nothing to
+ *    and take the time a hand takes to get there, `hover` with a rest at the
+ *    end; they dispatch nothing, because a touch screen has nothing to
  *    dispatch. A page that only reveals something on hover does not reveal
  *    it here — which is the true statement about that page on a phone.
  *  - **Scrolling is a swipe**, and a drag is a finger dragging — see
@@ -152,12 +155,11 @@ async function executeTap(
       return { target };
     }
     const locator = toLocator(target, ctx);
-    // Before the tap: it may navigate away or remove the element.
-    const box = await locator.boundingBox();
+    const landing = await locateInstantClick(locator);
     await pressOnLocator(locator, ctx, press);
-    const center = box ? centerOf(box) : ctx.getMousePosition();
-    ctx.setMousePosition(center);
-    return { target: center };
+    const landed = landing ?? ctx.getMousePosition();
+    ctx.setMousePosition(landed);
+    return { target: landed };
   }
 
   const { point: aimedPoint, box } = await resolveTargetPointAndBox(target, ctx, 'click');
@@ -169,9 +171,12 @@ async function executeTap(
     await pressAtPoint(aimedPoint, ctx, press);
   } else {
     const locator = toLocator(target, ctx);
-    const aim = await followTarget(locator, { box, point: aimedPoint }, ctx);
-    landed = aim.point;
-    await pressOnLocator(locator, ctx, press, aim);
+    const rested = await restOn(
+      locator,
+      await followTarget(locator, { box, point: aimedPoint }, ctx, reach),
+      ctx,
+    );
+    landed = await pressOnLocator(locator, ctx, press, rested);
   }
 
   const postActionMs = computeDwellTime(
@@ -193,44 +198,43 @@ interface Press {
 }
 
 /**
- * Dispatches a press on an element, through its locator. With an `aim` the
- * press lands on that exact spot; without one (instant mode) Playwright
- * picks the spot, as it does for a plain `locator.tap()`.
+ * Dispatches a press on an element, through its locator, and returns where it
+ * landed. With a `rested` aim that is that exact spot of the element; without
+ * one (instant mode) Playwright picks the spot, as it does for a plain
+ * `locator.tap()`.
  */
 async function pressOnLocator(
   locator: Locator,
   ctx: MouseContext,
   press: Press,
-  aim?: Aim,
-): Promise<void> {
-  const position = aim ? { position: await positionWithin(locator, aim) } : {};
+  rested?: Rested,
+): Promise<Point> {
+  const at = rested ? { position: rested.position } : {};
+  // Playwright scrolls to get a target out from under something, and the spot
+  // goes with it.
+  const landed = async () => {
+    if (rested) return rested.isCovered ? catchUp(locator, rested, ctx) : rested.point;
+    return (await locateInstantClick(locator).catch(() => null)) ?? ctx.getMousePosition();
+  };
 
   if (press.button !== 'left') {
-    await locator.click({ button: press.button, ...position });
-    return;
-  }
-  if (!press.double) {
-    await locator.tap(position);
-    return;
-  }
-  if (!(await ctx.touch?.gestures())) {
+    await locator.click({ button: press.button, ...at });
+  } else if (!press.double) {
+    await locator.tap(at);
+  } else if (!(await ctx.touch?.gestures())) {
     // Two taps here are just two taps: outside Chromium the browser does not
     // turn them into a `dblclick`. Send the double click Playwright would.
-    await locator.dblclick(position);
-    return;
+    await locator.dblclick(at);
+  } else {
+    await locator.tap(at);
+    // The second tap goes to the same pixel, straight away — a double tap is
+    // one gesture, and waiting on the element again could outlast the window
+    // in which the browser still counts it as one.
+    const point = await landed();
+    await ctx.page.touchscreen.tap(point.x, point.y);
+    return point;
   }
-  await locator.tap(position);
-  // The second tap goes to the same pixel, straight away — a double tap is
-  // one gesture, and waiting on the element again could outlast the window
-  // in which the browser still counts it as one.
-  let point = aim?.point;
-  if (!point) {
-    // Instant mode: Playwright chose the spot — the element's center.
-    const box = await locator.boundingBox({ timeout: 1000 }).catch(() => null);
-    if (!box) return;
-    point = centerOf(box);
-  }
-  await ctx.page.touchscreen.tap(point.x, point.y);
+  return landed();
 }
 
 /** Dispatches a press at raw coordinates — no element to check against. */
@@ -252,35 +256,31 @@ async function pressAtPoint(point: Point, ctx: MouseContext, press: Press): Prom
 }
 
 /**
- * `hover` on a touch pointer: the target is brought into view and looked at
- * for the usual beat. Nothing is dispatched — there is no pointer to rest on
- * it — in either speed.
+ * `hover` on a touch pointer: the target is brought into view, and gets the
+ * time a hand takes to reach it and the usual beat of being looked at. Nothing
+ * is dispatched — there is no pointer to rest on it — in either speed.
  */
 async function executeTouchHover(
   target: Locator | string,
   ctx: MouseContext,
 ): Promise<HoverResult> {
-  const box = await readBoxWithAutoScroll(target, ctx, 'hover');
-  if (ctx.speed === 'instant') {
-    const center = centerOf(box);
-    ctx.setMousePosition(center);
-    return { target: center };
-  }
-  const point = pickClickPoint(box, ctx.rng, ctx.personality.mouse.clickSpread);
-  ctx.setMousePosition(point);
+  const point = await reachFor(target, ctx, { waitForVisible: true });
   await settle(ctx);
   return { target: point };
 }
 
 /**
  * `move` on a touch pointer: positional, and a finger off the glass has no
- * position the page can see. An element target is still brought into view;
- * the spot is remembered as where the hand is, for the next reach.
+ * position the page can see. An element target is still brought into view, and
+ * getting there takes the time it takes; the spot is remembered as where the
+ * hand is, for the next reach.
  */
 async function executeTouchMove(target: MouseTarget, ctx: MouseContext): Promise<MoveResult> {
-  const { point } = await resolveTargetPointAndBox(target, ctx, 'move');
-  ctx.setMousePosition(point);
-  return { target: point };
+  if (!isPoint(target)) {
+    return { target: await reachFor(target, ctx, { waitForVisible: true }) };
+  }
+  await reach(target, ctx);
+  return { target };
 }
 
 /**
@@ -289,9 +289,20 @@ async function executeTouchMove(target: MouseTarget, ctx: MouseContext): Promise
  * mouse's version — the action that follows has its own rules.
  */
 async function executeTouchApproach(target: Locator | string, ctx: MouseContext): Promise<void> {
-  const box = await readBoxWithAutoScroll(target, ctx, 'hover', { waitForVisible: false });
-  await reach(pickClickPoint(box, ctx.rng, ctx.personality.mouse.clickSpread), ctx);
+  await reachFor(target, ctx, { waitForVisible: false });
   await settle(ctx);
+}
+
+/** Brings an element into view and a hand to it. */
+async function reachFor(
+  target: Locator | string,
+  ctx: MouseContext,
+  options: { readonly waitForVisible: boolean },
+): Promise<Point> {
+  const box = await readBoxWithAutoScroll(target, ctx, 'hover', options);
+  const { point } = await pickAim(toLocator(target, ctx), box, ctx);
+  await reach(point, ctx);
+  return point;
 }
 
 /**
@@ -305,10 +316,15 @@ async function executeTouchApproach(target: Locator | string, ctx: MouseContext)
  * page scroll under the finger, as it would under yours.
  *
  * The grab is gated like the mouse's: if `from` is an element it is
- * re-measured after the reach, and a trial tap at the chosen spot has to
- * pass before the finger goes down, so the drag cannot start on whatever is
- * covering it. The drop is not checked, for the same reason as with the
- * mouse — mid-drag, the thing under the finger is the thing being dragged.
+ * re-measured after the reach, and nothing may be on top of the chosen spot
+ * when the finger goes down, so the drag cannot start on whatever is covering
+ * it. The drop is not checked, for the same reason as with the mouse —
+ * mid-drag, the thing under the finger is the thing being dragged.
+ *
+ * Both ends have to fit on the screen: there is no wheel to turn with the
+ * other hand. If they do not, this fails before anything is touched. And if it
+ * fails after that, the touch is cancelled, not lifted, which would tap the
+ * source.
  *
  * Needs {@link TouchGestures}. On a browser without them this is the mouse
  * drag, which is what plain Playwright offers there.
@@ -321,29 +337,31 @@ async function executeTouchDrag(
   const gestures = await ctx.touch?.gestures();
   if (!gestures) return executeDrag(from, to, ctx, { withMouse: true });
 
-  // Raw points keep their place relative to the view if resolving an element
-  // endpoint scrolled the page — same reasoning as the mouse drag.
-  const scrollYBeforeResolve = await readScrollY(ctx.page);
-  let { point: fromPoint, box: fromBox } = await resolveTargetPointAndBox(from, ctx, 'drag');
-  let { point: toPoint, box: toBox } = await resolveTargetPointAndBox(to, ctx, 'drag');
-  const resolveScrollDelta = (await readScrollY(ctx.page)) - scrollYBeforeResolve;
-  if (resolveScrollDelta !== 0) {
-    if (isPoint(from)) fromPoint = { x: fromPoint.x, y: fromPoint.y - resolveScrollDelta };
-    if (isPoint(to)) toPoint = { x: toPoint.x, y: toPoint.y - resolveScrollDelta };
-  }
-
   const instant = ctx.speed === 'instant';
+  const ends = await locateDragEnds(from, to, ctx, { curvature: null });
+  let { point: fromPoint } = ends.from;
+  let { point: toPoint } = ends.to;
+  const viewport = await readViewport(ctx);
+  const assertDropInReach = async () => {
+    if (isPoint(to) || !viewport) return;
+    if (isInViewport(toPoint, viewport) && !(await findHidingPanel(toLocator(to, ctx)))) return;
+    throw new Error(
+      'Cannot drag: the source and the drop target do not fit on the screen together, ' +
+        'and a finger that is holding something cannot scroll the page',
+    );
+  };
+  await assertDropInReach();
+
   if (!instant) await reach(fromPoint, ctx);
 
-  if (!isPoint(from) && fromBox) {
+  if (!isPoint(from) && ends.from.box) {
     const locator = toLocator(from, ctx);
-    const aim = instant
-      ? { box: fromBox, point: fromPoint }
-      : await followTarget(locator, { box: fromBox, point: fromPoint }, ctx);
-    await locator.tap({ trial: true, position: await positionWithin(locator, aim) });
-    // The check may have scrolled the element fully into view.
-    const checked = await locator.boundingBox();
-    fromPoint = checked ? reproject(aim.point, aim.box, checked) : aim.point;
+    const aim = { box: ends.from.box, point: fromPoint };
+    fromPoint = await clearToGrab(
+      locator,
+      await restOn(locator, instant ? aim : await followTarget(locator, aim, ctx, reach), ctx),
+      ctx,
+    );
   }
 
   await gestures.down(fromPoint);
@@ -362,12 +380,14 @@ async function executeTouchDrag(
     // Nothing has been dragged yet, so this is the one moment the drop
     // target can be measured again without mistaking the drag's own reflow
     // for the page moving.
-    if (!isPoint(to) && toBox) {
-      const refreshed = await remeasure(toLocator(to, ctx), { box: toBox, point: toPoint }, ctx);
-      if (refreshed) {
-        toPoint = refreshed.point;
-        toBox = refreshed.box;
-      }
+    if (!isPoint(to) && ends.to.box) {
+      const { aim } = await lookAgain(
+        toLocator(to, ctx),
+        { box: ends.to.box, point: toPoint },
+        ctx,
+      );
+      toPoint = aim.point;
+      await assertDropInReach();
     }
 
     const path = instant
@@ -377,13 +397,15 @@ async function executeTouchDrag(
           ctx.rng,
         );
     const travelMs = instant ? 0 : computeTravelTime(path, ctx.personality, ctx.speed, ctx.rng);
-    await slide(gestures, path, travelMs, ctx.page.viewportSize());
+    await slide(gestures, path, travelMs, viewport);
     // End exactly on the drop point, whatever the path's last sample was.
     await gestures.move(toPoint);
     await sleep(REST_BEFORE_DROP_MS);
-  } finally {
-    await gestures.up();
+  } catch (error) {
+    await gestures.cancel();
+    throw error;
   }
+  await gestures.up();
   ctx.setMousePosition(toPoint);
 
   if (!instant) {
@@ -398,6 +420,21 @@ async function executeTouchDrag(
   }
 
   return { from: fromPoint, to: toPoint };
+}
+
+/**
+ * Makes sure a finger put down here lands on the element, and returns where.
+ *
+ * The page can say so itself, unless something is on top of the element or
+ * could be without the element's own document knowing. Then it takes a trial
+ * tap, which waits for the way to be clear and says what is in it. Not always,
+ * because once the way is clear it tries the tap out on the page, with the
+ * page's own listeners held back but not those that were there before them.
+ */
+async function clearToGrab(locator: Locator, rested: Rested, ctx: MouseContext): Promise<Point> {
+  if (!rested.isCovered && !rested.isEmbedded) return rested.point;
+  await locator.tap({ trial: true, position: rested.position });
+  return catchUp(locator, rested, ctx);
 }
 
 /**
@@ -468,41 +505,4 @@ async function settle(ctx: MouseContext): Promise<void> {
     ctx.rng,
   );
   if (settleMs > 0) await sleep(settleMs);
-}
-
-/**
- * Looks at the target again after the reach and re-aims if it moved — the
- * touch counterpart of the mouse's follow. There is no cursor to walk over,
- * so a correction is a short second reach and a settle; the shift is
- * reported the same way. On a page that holds still this is one measurement
- * and no randomness.
- */
-async function followTarget(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Aim> {
-  let current = aim;
-  for (let reaims = 0; reaims < MAX_REAIMS; reaims++) {
-    const moved = await remeasure(locator, current, ctx);
-    if (!moved) return current;
-    current = moved;
-
-    const viewport = ctx.page.viewportSize();
-    if (viewport && !isBoxCenterInViewport(current.box, viewport)) {
-      await executeScroll(locator, ctx, { block: 'center' });
-      const scrolled = await locator.boundingBox();
-      if (scrolled)
-        current = { box: scrolled, point: reproject(current.point, current.box, scrolled) };
-    }
-
-    await reach(current.point, ctx);
-    await settle(ctx);
-  }
-  return current;
-}
-
-function centerOf(box: {
-  readonly x: number;
-  readonly y: number;
-  readonly width: number;
-  readonly height: number;
-}): Point {
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }

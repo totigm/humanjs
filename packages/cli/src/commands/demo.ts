@@ -55,6 +55,9 @@ const HOVER_CANDIDATES = 30;
  */
 const HOVER_MISSES = 6;
 
+/** How long the closing hover may wait for its target before it is skipped. */
+const HOVER_TIMEOUT_MS = 2000;
+
 /**
  * First element a person looking at the page *right now* could put their
  * cursor on: fully on screen, and actually receiving pointer events there.
@@ -187,12 +190,20 @@ export async function tour(
     options.hoverTarget === undefined
       ? await firstHoverable(page, ['a[href]', 'button', '[role="button"]'])
       : options.hoverTarget;
-  if (hoverTarget) {
+  if (!hoverTarget) return { hoverTarget: null };
+  try {
+    // The target was there when it was picked, in `compare` by the other lane
+    // and seconds ago. A banner that has covered it since is not worth the
+    // usual half a minute of waiting, nor the recording. Set for the page
+    // because a hover takes no timeout of its own; nothing follows it here.
+    page.setDefaultTimeout(HOVER_TIMEOUT_MS);
     // Hover, never click: this runs on someone else's site and must not
     // navigate away, submit anything, or trigger a side effect.
     await human.hover(hoverTarget);
-    await human.sleep(700);
+  } catch {
+    return { hoverTarget: null };
   }
+  await human.sleep(700);
   return { hoverTarget };
 }
 

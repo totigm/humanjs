@@ -10,6 +10,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `Browser from 'playwright'`
 - `BrowserContext from 'playwright'`
 - `BrowserContextOptions from 'playwright'`
+- `ClickResult`
 - `ComputeReadingDwellOptions from '@humanjs/core'`
 - `CreateHumanOptions`
 - `DwellProfile from '@humanjs/core'`
@@ -71,6 +72,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `ToVideoOptions`
 - `TypingProfile from '@humanjs/core'`
 - `UploadFiles`
+- `_SECRET_FIELDS (SECRET_FIELDS)`
 - `applyMicroJitter from '@humanjs/core'`
 - `applyVelocityProfile from '@humanjs/core'`
 - `bezierPath from '@humanjs/core'`
@@ -128,6 +130,10 @@ interface CapturedFrame {
     readonly size?: ImageSize;
 }
 
+interface ClickResult {
+    readonly target: Point;
+}
+
 interface CreateHumanOptions {
     readonly personality?: PersonalityConfig;
     readonly seed?: number | string;
@@ -146,6 +152,7 @@ interface Human {
     readonly personality: Personality;
     readonly speed: Speed;
     readonly pointer: Pointer;
+    readonly cursorPosition: Point;
     goto(url: string): Promise<void>;
     click(target: MouseTarget): Promise<void>;
     rightClick(target: MouseTarget): Promise<void>;
@@ -209,9 +216,11 @@ interface InstallMouseHelperOptions {
 
 type KeyModifier = 'Mod' | 'CmdOrCtrl' | 'CommandOrControl' | 'Cmd' | 'Command' | 'Meta' | 'Win' | 'Super' | 'Ctrl' | 'Control' | 'Alt' | 'Option' | 'Opt' | 'Shift';
 
-type KeyName = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'N' | 'O' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'U' | 'V' | 'W' | 'X' | 'Y' | 'Z' | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown' | 'Home' | 'End' | 'Enter' | 'Tab' | 'Escape' | 'Space' | 'Backspace' | 'Delete' | 'Insert' | 'CapsLock' | 'NumLock' | 'ScrollLock' | 'PrintScreen' | 'Pause';
+type KeyName = Letter | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '+' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown' | 'Home' | 'End' | 'Enter' | 'Tab' | 'Escape' | 'Space' | 'Backspace' | 'Delete' | 'Insert' | 'CapsLock' | 'NumLock' | 'ScrollLock' | 'PrintScreen' | 'Pause';
 
-type KeyOrChord = KeyName | `${KeyModifier}+${KeyName}` | `${KeyModifier}+${KeyModifier}+${KeyName}`;
+type KeyOrChord = KeyName | Lowercase<Letter> | `${KeyModifier}+${KeyName}` | `${KeyModifier}+${KeyModifier}+${KeyName}`;
+
+type Letter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'N' | 'O' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'U' | 'V' | 'W' | 'X' | 'Y' | 'Z';
 
 type MouseTarget = Locator | string | Point;
 
@@ -308,6 +317,8 @@ interface ReplayStepUpdate {
     readonly status: 'running' | 'pass' | 'fail';
     readonly error?: string;
 }
+
+declare const SECRET_FIELDS: string;
 
 interface ScrollOptions {
     readonly overshoot?: boolean;

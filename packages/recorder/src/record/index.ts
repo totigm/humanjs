@@ -67,10 +67,10 @@ export interface RecordOptions extends CreateHumanOptions {
   readonly quality?: RecordingQuality;
   /**
    * Capture actual typed/pasted text into the timeline, so `toHumanJS()` /
-   * `toPlaywright()` exports include the values. Defaults to `true`; password
-   * fields are always masked. Set `false` to record no input values (exports
-   * emit empty-string placeholders). See `@humanjs/playwright`'s
-   * `HumanRecordOptions.captureInputs`.
+   * `toPlaywright()` exports include the values. Defaults to `true`; fields
+   * for passwords, one-time codes and card numbers are always masked. Set
+   * `false` to record no input values (exports emit empty-string placeholders).
+   * See `@humanjs/playwright`'s `HumanRecordOptions.captureInputs`.
    */
   readonly captureInputs?: boolean;
   /**

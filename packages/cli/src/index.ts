@@ -16,6 +16,7 @@
  * yours. The help text below says so, because someone will try.
  */
 
+import { inspect, stripVTControlCharacters } from 'node:util';
 import { type CliOptions, parseArgs, UsageError, type Viewport } from './args';
 import { SetupError } from './browser';
 import { runCheck } from './commands/check';
@@ -23,7 +24,9 @@ import { runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
 import { runReplay } from './commands/replay';
 import { runScript } from './commands/run';
+import { exitOnSignals } from './exit';
 import { suffixFilename, viewportSuffix } from './export';
+import { explainPageError, PageError } from './page-error';
 
 // Replaced at build time by tsup's `define`. The fallback is what you
 // see when running from source, where no build step has substituted it.
@@ -112,11 +115,20 @@ EXAMPLES
 
 Docs: https://humanjs.dev`;
 
+/** Runs a command that starts by opening `url`, and says it in a line when that fails. */
+async function onPage<T>(url: string, run: () => Promise<T>): Promise<T> {
+  try {
+    return await run();
+  } catch (error) {
+    throw explainPageError(error, url) ?? error;
+  }
+}
+
 /**
  * Runs one command once, for one viewport.
  *
- * Returns false only when a `replay` failed, which is the sole outcome
- * the exit code depends on.
+ * Returns false when it ran and the answer is no: a `replay` with a failed
+ * step, a `check` of an error page. The exit code depends on it.
  */
 async function runOnce(
   command: string,
@@ -128,7 +140,7 @@ async function runOnce(
       if (!target) {
         throw new UsageError('demo needs a URL, e.g. `humanjs demo https://example.com`.');
       }
-      await runDemo(target, options);
+      await onPage(target, () => runDemo(target, options));
       return true;
     case 'run':
       if (!target) {
@@ -140,14 +152,13 @@ async function runOnce(
       if (!target) {
         throw new UsageError('compare needs a URL, e.g. `humanjs compare https://example.com`.');
       }
-      await runCompare(target, options);
+      await onPage(target, () => runCompare(target, options));
       return true;
     case 'check':
       if (!target) {
         throw new UsageError('check needs a URL, e.g. `humanjs check https://example.com`.');
       }
-      await runCheck(target, options);
-      return true;
+      return onPage(target, () => runCheck(target, options));
     case 'replay': {
       if (!target) {
         throw new UsageError('replay needs a timeline file, e.g. `humanjs replay flow.json`.');
@@ -160,6 +171,7 @@ async function runOnce(
 }
 
 async function main(): Promise<void> {
+  exitOnSignals();
   const { command, target, options, viewports } = parseArgs(process.argv.slice(2));
 
   if (command === 'help') {
@@ -207,6 +219,11 @@ main().catch((error: unknown) => {
     console.error(`\n${error.message}`);
     process.exit(1);
   }
-  console.error(error);
+  if (error instanceof PageError) {
+    console.error(error.message);
+    process.exit(1);
+  }
+  // Playwright colours its messages, and quotes the page in them.
+  console.error(stripVTControlCharacters(typeof error === 'string' ? error : inspect(error)));
   process.exit(1);
 });

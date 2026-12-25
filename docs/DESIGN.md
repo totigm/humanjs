@@ -20,7 +20,7 @@ What HumanJS deliberately does *not* do: defeat sophisticated bot detection. Ste
 
 The closest existing project is **ghost-cursor**: Puppeteer-only, focused on coordinate generation (Bezier curves + Fitts's Law). Excellent at what it does, MIT-licensed, well-maintained.
 
-HumanJS does not compete with ghost-cursor on coordinate math. The math is sound and reusable — HumanJS uses ghost-cursor's `path()` (or an equivalent) under the hood. The differentiation is everything *above* the coordinate math:
+HumanJS does not compete with ghost-cursor on coordinate math. The math is sound and reusable: HumanJS reimplements its path approach in TypeScript over a seeded generator, with [credit](../THIRD_PARTY_NOTICES.md). The differentiation is everything *above* the coordinate math:
 
 - Native Playwright integration (Playwright is now the dominant stack for testing and AI agents)
 - Typing rhythm, reading dwell, scroll behavior — interaction layers ghost-cursor doesn't address
@@ -54,14 +54,16 @@ The most important architectural decision. Even if v1 ships no plugins, the cont
 ```ts
 interface HumanPlugin {
   name: string;
-  install(human: HumanInstance): void;
-  // hooks: beforeAction, afterAction, etc.
+  install?(context: PluginContext): void | Promise<void>; // { personality, rng }
+  // hooks: beforeAction, afterAction, onError — they observe, they do not change an action
 }
 
 await createHuman(page, { plugins: [...] });
 ```
 
 Without it, every future feature requires core API churn. With it, the community can extend behavior cleanly, and HumanJS evolves without breaking changes.
+
+In v1 plugins observe. A hook learns what an action is about to do and how it went; it cannot change the action, add a primitive, or make one fail, and that holds when the hook itself throws. An agent or a test has to be able to trust that a click which landed is reported as a click that landed, whatever logger is installed. Hooks that transform actions are left until something real needs them: the contract can grow, and it could not take that promise back.
 
 ### Personalities as a first-class, exported type
 
@@ -91,7 +93,7 @@ The reason is time. A plain `locator.click()` measures and clicks in one step. A
 
 Before committing, the cursor looks again and follows a target that moved, so the correction is a visible walk rather than a jump at the moment of the press. Each correction is reported (`ActionResult.targetShifts`). The report matters more than the correction: the person this motion stands in for cannot re-aim mid-reach, so every reported shift is a place where a real user would have clicked the wrong thing. It is the one class of bug that only real-pace automation can observe.
 
-Two deliberate exceptions. Raw `Point` targets are clicked as given — there is no element to check against, and the caller owns the coordinates. And the *drop* of a drag is not checked, because mid-drag the element under the cursor is the one being dragged; a "does the drop target receive events here" check would fail on precisely the interfaces drag exists for.
+Two deliberate exceptions. Raw `Point` targets are clicked as given — there is no element to check against, and the caller owns the coordinates. And the *drop* of a drag is not checked, because mid-drag the element under the cursor is the one being dragged; a "does the drop target receive events here" check would fail on precisely the interfaces drag exists for. What a drag does guarantee is that it ends: whatever goes wrong after the press, the button is released, away from the page's elements, so a failed drag is neither a click on its source nor a button held through the next action.
 
 ### Touch: one option, the same primitives
 
@@ -101,7 +103,7 @@ A phone is not a different API. `click` on a touch screen is a tap, `scroll` is 
 
 A finger has no path, so the reach keeps its *time* — the same distance-based travel, the same pre-press dwell — and dispatches nothing until the press. The press goes through `locator.tap()` for the same reason the mouse goes through `locator.click()`: actionability at the moment of contact, and the same re-measure and `targetShifts` report when the target moved during the reach. There is no misclick on touch; the mouse near-miss is a cursor skidding past a target on its way there, and a finger does not travel across the page.
 
-Touch has no hover, and HumanJS does not invent one. `hover` and `move` bring the target into view and dwell, and dispatch nothing. A page that hides something behind hover on a phone is the bug, and the honest result is that the script cannot find it either.
+Touch has no hover, and HumanJS does not invent one. `hover` and `move` bring the target into view and take the time a hand would, and dispatch nothing. A page that hides something behind hover on a phone is the bug, and the honest result is that the script cannot find it either.
 
 Swipes and drags are drawn with the Chrome DevTools Protocol's touch events, which reach the page as trusted input with real scrolling behind them. Synthetic `TouchEvent`s from page script were rejected: untrusted, they scroll nothing and many handlers ignore them. CDP is Chromium-only, so elsewhere scroll falls back to plain scrolling in the same humanized steps and drag to the mouse drag Playwright would do. Each swipe stroke comes to rest before it lifts, so the browser adds no fling, and the page position is measured after every stroke and corrected — the slop that Chromium spends deciding a touch is a scroll is learned from the strokes, not hard-coded.
 
@@ -112,7 +114,7 @@ Only gestures the browser really honors are emulated. In emulated mobile Chromiu
 We evaluated thin `wrap()` adapters for the popular agent frameworks and decided against shipping them:
 
 - **Browser Use** is Python-first — there's no clean way to wrap it from a TypeScript package.
-- **Stagehand v3** went CDP-native: its `act()` / `agent()` dispatch raw Chrome DevTools Protocol input events through an internal engine ("understudy"), bypassing Playwright entirely. HumanJS humanizes by intercepting Playwright `Page` / mouse / keyboard calls — and in v3 there's nothing to intercept, so a wrapper cannot humanize Stagehand's actions. The only fallback (`observe()` to get an xpath, then execute it yourself via HumanJS) is a ~10-line user recipe, doesn't cover `agent()`, and isn't worth a maintained package.
+- **Stagehand v3** went CDP-native: its `act()` / `agent()` dispatch raw Chrome DevTools Protocol input events through an internal engine ("understudy"), bypassing Playwright entirely. HumanJS humanizes by driving Playwright's `Page`, mouse and keyboard itself. In v3 the actions never pass through them, so a wrapper cannot humanize them. The only fallback (`observe()` to get an xpath, then execute it yourself via HumanJS) is a ~10-line user recipe, doesn't cover `agent()`, and isn't worth a maintained package.
 
 So HumanJS integrates with AI agents through two surfaces, each targeting a different audience:
 
@@ -122,7 +124,7 @@ A standalone MCP server. AI agents that speak MCP (Claude with browser tools, Pl
 
 ```bash
 npx @humanjs/mcp
-# Exposes tools: human_click, human_type, human_read, human_record, ...
+# Exposes tools: human_click, human_type, human_read, human_start_recording, ...
 ```
 
 It requires no code changes in the agent — any MCP-capable agent gets humanization for free.
@@ -141,8 +143,8 @@ In-code recording of a programmatic session, exportable to three formats:
 
 ```ts
 const rec = await human.record(async () => {
-  await human.goto('/checkout');
-  await human.click('Buy now');
+  await human.goto('https://your-app.com/checkout');
+  await human.click('role=button[name="Buy now"]');
 });
 
 rec.toVideo('checkout.mp4');           // for demos and bug repros
@@ -209,5 +211,5 @@ Built-in presets stay limited to four. Adding more presets without strong justif
 - ESM-first; dual-publish CJS where needed via `tsup`.
 - Public APIs use named exports only — never default.
 - Internal types prefixed with `_` are unstable and undocumented.
-- Tests `*.test.ts` colocated with source; e2e in `e2e/` with Playwright.
+- Tests `*.test.ts` colocated with source. What a browser has to confirm goes in `*.integration.test.ts`, run against real Chromium with `pnpm test:integration`.
 - Conventional commits, one logical change per commit.
