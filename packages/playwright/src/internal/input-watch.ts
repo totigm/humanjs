@@ -64,6 +64,12 @@ export async function watchInput(locator: Locator): Promise<EndWatch> {
   };
 }
 
+/** The same question about a field nothing is being entered into. */
+export async function mayBeSecret(field: Locator): Promise<boolean> {
+  const endWatch = await watchInput(field);
+  return (await endWatch()) !== 'plain';
+}
+
 /** What the page answers, or `otherwise` when it fails to, or takes too long. */
 async function inTime<T, const F>(answer: Promise<T>, otherwise: F): Promise<T | F> {
   let timer: NodeJS.Timeout | undefined;

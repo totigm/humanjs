@@ -48,6 +48,14 @@ import {
   type TimelineEvent,
 } from './recording';
 import { startCapture } from './recording/capture';
+import { readFieldValue } from './recording/field-value';
+import { describeSettings } from './recording/settings';
+import {
+  describeOptions,
+  describeScroll,
+  describeTargets,
+  describeUpload,
+} from './recording/targets';
 import { executeScroll, type ScrollOptions, type ScrollResult, type ScrollTarget } from './scroll';
 import { createHookRunner } from './session-hooks';
 import { createTouchPointer, isTouchContext } from './touch';
@@ -149,7 +157,9 @@ export {
   type TimelineEvent,
   type ToGifOptions,
   type ToVideoOptions,
+  timelineSecrets,
 } from './recording';
+export { parseTimeline } from './recording/parse';
 export type { ScrollOptions, ScrollResult, ScrollTarget } from './scroll';
 export { describeTargetShifts, targetShiftReporter } from './target-shift';
 
@@ -885,6 +895,10 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   // Whether `type`/`paste` should record their actual value into the timeline.
   // Armed alongside `activeRecordingEvents` from `record()`'s options.
   let activeRecordingCaptureInputs = false;
+  // What fields held after a `type`/`paste`, for the timeline only. Kept apart
+  // from the action, by its params, because plugins are handed the action and
+  // must not be handed what was typed.
+  const recordedFieldValues = new WeakMap<object, string>();
 
   // Where the mouse primitives report a target that moved under the cursor.
   // Points at the list of whichever action is currently running; null between
@@ -982,16 +996,9 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     ...(touch ? { touch } : {}),
   });
 
-  // Mouse-target description for timeline/plugin params. Selectors and
-  // Locators stringify as-is; raw Points show as `point(x, y)` so the
-  // timeline still reads usefully when a drag targets free coordinates.
-  const describeMouseTarget = (target: MouseTarget): string => {
-    if (typeof target === 'string') return target;
-    if ('x' in target && 'y' in target && typeof target.x === 'number') {
-      return `point(${target.x}, ${target.y})`;
-    }
-    return target.toString?.() ?? 'locator';
-  };
+  // The params that name an action's targets, for the timeline and for plugins.
+  const targetParams = (targets: Readonly<Record<string, MouseTarget>>) =>
+    describeTargets(targets, page);
 
   // How a `type`/`paste` gets its value into the timeline. The decision takes
   // the whole action. It starts at `beforeInput`, which the executor calls with
@@ -1000,7 +1007,13 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   // tab or an Enter takes the rest of it to another field. If the action never
   // gets that far, the value is never recorded. Outside a recording there is no
   // callback, so normal use pays nothing.
-  const inputCapture = (value: string): InputCapture => {
+  //
+  // What the first field holds afterwards is recorded on the same terms, but
+  // only when the next run would get the same: a field that already had text
+  // puts the new text wherever the click left the caret, which `instant` does
+  // not do, and a personality that leaves typos in leaves different ones for
+  // each seed.
+  const inputCapture = (value: string, params: object): InputCapture => {
     const asIs: InputCapture['around'] = (enterText) => enterText;
     const meta: RecordMeta = {};
     if (activeRecordingEvents === null || !activeRecordingCaptureInputs) {
@@ -1009,20 +1022,27 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     // An empty value types nothing, so there is no field to ask about.
     if (value === '') return { meta: { inputValue: value }, around: asIs };
     let endWatch: EndWatch | undefined;
+    let field: Locator | undefined;
     return {
       meta,
       beforeInput: async (locator) => {
         endWatch = await watchInput(locator);
+        const keepsTypos = personality.typing.typoCorrectionProbability < 1;
+        if (!keepsTypos && (await readFieldValue(locator)) === '') field = locator;
       },
       around: (enterText) => async () => {
+        let entered = false;
         try {
           await enterText();
+          entered = true;
         } finally {
           const seen = await endWatch?.();
           // Losing sight of the page is ordinary: Enter submits a search. All
           // of the text went into the first field, unless some came after.
           if (seen === 'plain' || (seen === 'lost' && !GOES_ON.test(value))) {
             meta.inputValue = value;
+            const held = entered && field ? await readFieldValue(field) : undefined;
+            if (held !== undefined) recordedFieldValues.set(params, held);
           }
         }
       },
@@ -1042,51 +1062,44 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       });
     },
     async click(target) {
-      const description = describeMouseTarget(target);
-      await performAction({ type: 'click', params: { target: description } }, async () => {
+      await performAction({ type: 'click', params: targetParams({ target }) }, async () => {
         await executeClick(target, mouseCtx());
       });
     },
     async rightClick(target) {
-      const description = describeMouseTarget(target);
-      await performAction({ type: 'rightClick', params: { target: description } }, async () => {
+      await performAction({ type: 'rightClick', params: targetParams({ target }) }, async () => {
         await executeClick(target, mouseCtx(), { button: 'right' });
       });
     },
     async doubleClick(target) {
-      const description = describeMouseTarget(target);
-      await performAction({ type: 'doubleClick', params: { target: description } }, async () => {
+      await performAction({ type: 'doubleClick', params: targetParams({ target }) }, async () => {
         await executeClick(target, mouseCtx(), { clickCount: 2 });
       });
     },
     async hover(target) {
-      const description = describeMouseTarget(target);
-      await performAction({ type: 'hover', params: { target: description } }, async () => {
+      await performAction({ type: 'hover', params: targetParams({ target }) }, async () => {
         await executeHover(target, mouseCtx());
       });
     },
     async move(target) {
-      const description = describeMouseTarget(target);
-      await performAction({ type: 'move', params: { target: description } }, async () => {
+      await performAction({ type: 'move', params: targetParams({ target }) }, async () => {
         await executeMove(target, mouseCtx());
       });
     },
     async drag(from, to) {
-      const fromDesc = describeMouseTarget(from);
-      const toDesc = describeMouseTarget(to);
-      await performAction({ type: 'drag', params: { from: fromDesc, to: toDesc } }, async () => {
+      await performAction({ type: 'drag', params: targetParams({ from, to }) }, async () => {
         await executeDrag(from, to, mouseCtx());
       });
     },
     async type(target, value) {
-      const description = describeMouseTarget(target);
       // `value` itself is intentionally not echoed into params — typed input may
       // be sensitive (passwords, tokens). Expose length only for observability.
       // The actual value reaches the timeline only via `recordMeta` (when
       // captureInputs is on and the field isn't a password) — never params.
-      const { meta, beforeInput, around } = inputCapture(value);
+      const params = { ...targetParams({ target }), length: value.length };
+      const { meta, beforeInput, around } = inputCapture(value, params);
       await performAction(
-        { type: 'type', params: { target: description, length: value.length } },
+        { type: 'type', params },
         around(async () => {
           // Implicit click before typing: a real user moves the cursor to
           // the input and clicks it; they don't teleport-focus a field. The
@@ -1113,13 +1126,13 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       );
     },
     async paste(target, value) {
-      const description = describeMouseTarget(target);
       // Same privacy posture as `type`: pasted values may be sensitive
       // (passwords, tokens, secrets being pasted from a manager). Expose
       // length only; the real value reaches the timeline via `recordMeta`.
-      const { meta, beforeInput, around } = inputCapture(value);
+      const params = { ...targetParams({ target }), length: value.length };
+      const { meta, beforeInput, around } = inputCapture(value, params);
       await performAction(
-        { type: 'paste', params: { target: description, length: value.length } },
+        { type: 'paste', params },
         around(async () => {
           // Implicit click before pasting — same reasoning as `type`. A real
           // user clicks the field before pasting; they don't teleport-focus.
@@ -1140,35 +1153,27 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       );
     },
     async clear(target) {
-      await performAction(
-        { type: 'clear', params: { target: describeMouseTarget(target) } },
-        async () => {
-          // Implicit click to focus the field first — same pattern as type/paste
-          // (a real user clicks into a field before wiping it).
-          await executeClick(target, mouseCtx());
-          await executeClear(target, { page, personality, rng, speed });
-        },
-      );
+      await performAction({ type: 'clear', params: targetParams({ target }) }, async () => {
+        // Implicit click to focus the field first — same pattern as type/paste
+        // (a real user clicks into a field before wiping it).
+        await executeClick(target, mouseCtx());
+        await executeClear(target, { page, personality, rng, speed });
+      });
     },
     async check(target) {
-      await performAction(
-        { type: 'check', params: { target: describeMouseTarget(target) } },
-        async () => {
-          await executeSetChecked(target, mouseCtx(), true);
-        },
-      );
+      await performAction({ type: 'check', params: targetParams({ target }) }, async () => {
+        await executeSetChecked(target, mouseCtx(), true);
+      });
     },
     async uncheck(target) {
-      await performAction(
-        { type: 'uncheck', params: { target: describeMouseTarget(target) } },
-        async () => {
-          await executeSetChecked(target, mouseCtx(), false);
-        },
-      );
+      await performAction({ type: 'uncheck', params: targetParams({ target }) }, async () => {
+        await executeSetChecked(target, mouseCtx(), false);
+      });
     },
     async selectOption(target, values) {
+      const described = await describeOptions(values);
       return performAction(
-        { type: 'selectOption', params: { target: describeMouseTarget(target), values } },
+        { type: 'selectOption', params: { ...targetParams({ target }), values: described } },
         () => executeSelectOption(target, values, mouseCtx()),
       );
     },
@@ -1177,7 +1182,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       await performAction(
         {
           type: 'selectText',
-          params: { target: describeMouseTarget(target), ...(text !== undefined ? { text } : {}) },
+          params: { ...targetParams({ target }), ...(text !== undefined ? { text } : {}) },
         },
         async () => {
           // Move the cursor onto the element first (the visible "select this"
@@ -1200,10 +1205,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     },
     async upload(target, files) {
       await performAction(
-        {
-          type: 'upload',
-          params: { target: describeMouseTarget(target), files: sanitizeUploadFiles(files) },
-        },
+        { type: 'upload', params: describeUpload(target, files, page) },
         async () => {
           await executeUpload(target, files, mouseCtx());
         },
@@ -1215,16 +1217,16 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       });
     },
     async read(target, options) {
-      const description = describeReadTarget(target);
       // Same privacy posture as `type`: never echo arbitrary content into
       // action params. `target` description, words (when known up front), and
-      // kind are inert metadata; the text itself never lands here.
+      // options are inert metadata; the text itself never lands here.
+      const { kind, wpmMultiplier, scrollIntoView, withMotion } = options ?? {};
       return performAction(
         {
           type: 'read',
           params: {
-            target: description,
-            kind: options?.kind,
+            ...targetParams({ target: describeReadTarget(target) }),
+            ...definedOnly({ kind, wpmMultiplier, scrollIntoView, withMotion }),
           },
         },
         () =>
@@ -1250,11 +1252,15 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       );
     },
     async scroll(target, options) {
-      const description = describeScrollTarget(target);
+      const { within, axis, block, overshoot, withPauses } = options ?? {};
+      const params = {
+        ...describeScroll(target, within, page),
+        ...definedOnly({ axis, block, overshoot, withPauses }),
+      };
       return performAction(
         {
           type: 'scroll',
-          params: { target: description },
+          params,
         },
         () => executeScroll(target, mouseCtx(), options),
       );
@@ -1305,10 +1311,11 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       // Arm the timeline buffer. `performAction` pushes a TimelineEvent for
       // every child action while this is non-null; the wrapper `record` action
       // is filtered out there.
-      const events: TimelineEvent[] =
+      const captured: TimelineEvent[] =
         url === undefined ? [] : [{ type: 'goto', params: { url }, tMs: 0, durationMs: 0 }];
+      const viewport = page.viewportSize() ?? undefined;
       const windowStartMs = Date.now();
-      activeRecordingEvents = events;
+      activeRecordingEvents = captured;
       activeRecordingStartMs = windowStartMs;
       activeRecordingCaptureInputs = recordOptions.captureInputs !== false;
       let windowEndMs = windowStartMs;
@@ -1332,13 +1339,17 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
       }
 
       const captureResult = captureSession ? await captureSession.stop() : null;
+      const events = captured.map((event) => {
+        const fieldValue = recordedFieldValues.get(event.params);
+        return fieldValue === undefined ? event : { ...event, fieldValue };
+      });
 
       return new Recording(captureResult, windowStartMs, windowEndMs, {
         name: recordOptions.name,
-        personality: personality.name,
-        seed: options.seed === undefined ? null : String(options.seed),
+        ...describeSettings(personality, options.seed),
         speed,
         pointer,
+        viewport,
         events,
       });
     },
@@ -1424,44 +1435,19 @@ async function resolvePointer(page: Page, requested: 'auto' | Pointer): Promise<
   return touchContext ? 'touch' : 'mouse';
 }
 
-/**
- * JSON-safe projection of upload files for the timeline / plugin params.
- * Paths pass through; in-memory `{ name, mimeType, buffer }` payloads collapse
- * to their `name` so a Buffer never bloats (or breaks) the serialized timeline.
- */
-function sanitizeUploadFiles(files: UploadFiles): string | string[] {
-  const one = (f: unknown): string =>
-    typeof f === 'string'
-      ? f
-      : f && typeof f === 'object' && 'name' in f
-        ? String((f as { name: unknown }).name)
-        : 'file';
-  return Array.isArray(files) ? files.map(one) : one(files);
+/** `options` without the ones nobody set, so that a timeline holds only what was asked for. */
+function definedOnly(options: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(options).filter(([, value]) => value !== undefined));
 }
 
 /**
- * Human-readable description of a scroll target for action params. Strings
- * (presets + selectors) pass through; objects describe their shape; the
- * Locator branch falls back to `toString()`.
+ * A read target for action params. Echoes selectors and `{ words }` (both
+ * inert); abbreviates literal text to its length so we never expose content
+ * even via accidental logging. A Locator is left for the caller to describe.
  */
-function describeScrollTarget(target: ScrollTarget | undefined): string {
-  if (target === undefined) return 'natural';
+function describeReadTarget(target: ReadTarget): Locator | string {
   if (typeof target === 'string') return target;
-  if ('by' in target) return `by:${target.by}`;
-  if ('to' in target) return `to:${target.to}`;
-  return target.toString?.() ?? 'locator';
-}
-
-/**
- * Human-readable description of a read target for action params. Echoes
- * selectors and `{ words }` (both inert); abbreviates literal text to its
- * length so we never expose content even via accidental logging.
- */
-function describeReadTarget(target: ReadTarget): string {
-  if (typeof target === 'string') return target;
-  if ('words' in target && typeof target.words === 'number') return `${target.words} words`;
-  if ('text' in target && typeof target.text === 'string') {
-    return `text:${target.text.length} chars`;
-  }
-  return target.toString?.() ?? 'locator';
+  if ('words' in target) return `${target.words} words`;
+  if ('text' in target) return `text:${target.text.length} chars`;
+  return target;
 }

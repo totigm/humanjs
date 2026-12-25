@@ -46,7 +46,16 @@ export interface CliOptions {
   readonly outDir?: string;
   /** Output file for a recording; the extension picks the format. */
   readonly record?: string;
+  /** The only folder a replayed timeline may attach files from. */
+  readonly uploadDir?: string;
+  /** The environment variables a replayed timeline may read, by name. */
+  readonly secrets?: readonly string[];
   readonly viewport: Viewport;
+  /**
+   * True when the size came from `--viewport`. Without one, `replay` opens the
+   * page at the size the timeline was recorded at.
+   */
+  readonly viewportGiven?: boolean;
 }
 
 export interface ParsedArgs {
@@ -77,7 +86,7 @@ const COMMAND_FLAGS: Readonly<Record<Exclude<CommandName, 'help' | 'version'>, r
   {
     demo: FLOW_FLAGS,
     run: FLOW_FLAGS,
-    replay: FLOW_FLAGS,
+    replay: [...FLOW_FLAGS, '--upload-dir', '--secret'],
     // Each lane has its own pace, which is what is being compared.
     compare: FLOW_FLAGS.filter((flag) => flag !== '--speed'),
     // It goes through the media settings itself, and nothing in it moves.
@@ -287,6 +296,24 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         options = { ...options, record: value };
         break;
       }
+      case '--upload-dir': {
+        const { value, nextIndex } = takeValue(name, inline, argv, i);
+        i = nextIndex;
+        options = { ...options, uploadDir: value };
+        break;
+      }
+      case '--secret': {
+        const { value, nextIndex } = takeValue(name, inline, argv, i);
+        i = nextIndex;
+        // Not repeated in the message: what comes after the name is the secret.
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
+          throw new UsageError(
+            '--secret takes the name of an environment variable, such as APP_PASSWORD, and not its value.',
+          );
+        }
+        options = { ...options, secrets: [...(options.secrets ?? []), value] };
+        break;
+      }
       case '--timeout': {
         const { value, nextIndex } = takeValue(name, inline, argv, i);
         i = nextIndex;
@@ -303,7 +330,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         const { value, nextIndex } = takeValue(name, inline, argv, i);
         i = nextIndex;
         viewports = parseViewportList(value);
-        options = { ...options, viewport: viewports[0] as Viewport };
+        options = { ...options, viewport: viewports[0] as Viewport, viewportGiven: true };
         break;
       }
       default:

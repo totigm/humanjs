@@ -11,6 +11,7 @@ function makePage(options: { fails?: boolean } = {}): Page {
     goto: options.fails
       ? vi.fn().mockRejectedValue(new Error('net::ERR_CONNECTION_REFUSED'))
       : vi.fn().mockResolvedValue(null),
+    viewportSize: () => null,
   } as unknown as Page;
 }
 

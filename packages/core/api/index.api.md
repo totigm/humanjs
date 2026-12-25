@@ -45,6 +45,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `distracted`
 - `fast`
 - `humanizePath`
+- `isPresetName`
 - `planReadingScan`
 - `planScroll`
 - `planTypeKeystrokes`
@@ -260,6 +261,8 @@ declare const distracted: Personality;
 declare const fast: Personality;
 
 declare function humanizePath(path: readonly Point[], rng: Rng, options?: HumanizePathOptions): Point[];
+
+declare function isPresetName(name: string): name is PresetName;
 
 declare function planReadingScan(box: BoundingBox, rng: Rng, options: PlanReadingScanOptions): readonly Point[];
 
