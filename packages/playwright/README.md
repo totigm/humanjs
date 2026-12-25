@@ -6,7 +6,7 @@
   <a href="https://github.com/totigm/humanjs"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-totigm%2Fhumanjs-181717?logo=github"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/totigm/humanjs/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/playwright"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
 </p>
 
 Humanize Playwright sessions for AI agents, QA tests, and demos. Drop-in adapter for an existing Playwright `Page`.
@@ -44,6 +44,17 @@ await human.click('button:has-text("Sign in")');
 await human.type('input[name="email"]', 'gonzalo@example.com');
 ```
 
+### Options
+
+| `createHuman` option | Default | |
+|---|---|---|
+| `personality` | `'careful'` | A preset name, `{ extends, …overrides }`, a full `Personality`, or `blend(a, b, t)`. See [`@humanjs/core`](../core/README.md). |
+| `seed` | random | Any string or number. The same seed gives the same session. |
+| `speed` | `'human'` | See below. |
+| `plugins` | `[]` | Observers of every action. See [`@humanjs/core`](../core/README.md). |
+| `cursor` | `true` | The visible cursor. `false` leaves the page untouched (do that in CI); an object styles it. |
+| `initialMousePosition` | `{ x: 0, y: 0 }` | Where the first path starts, if you already moved the mouse. |
+
 ### Speed modes
 
 - `'human'` (default) — full humanization on every action.
@@ -63,7 +74,7 @@ import { test, expect } from '@humanjs/playwright/test';
 
 test('checkout flow', async ({ human, page }) => {
   await human.goto('/');
-  await human.click('Buy now');
+  await human.click(page.getByRole('button', { name: 'Buy now' }));
   await expect(page).toHaveURL(/checkout/);
 });
 ```
@@ -87,18 +98,28 @@ The full `Human` surface, at a glance. Each one fires real DOM events through Pl
 | `goto(url)` | Navigate the page. |
 | `click(target)` | Bezier path → pre-click hover dwell → click. Occasionally near-misses (cursor wobble outside the target, then corrects) per `personality.mouse.misclickProbability`. |
 | `rightClick(target)` | Same as `click` but with `button: 'right'`. Fires `contextmenu`. Same near-miss behavior. |
-| `drag(from, to)` | Two-phase Bezier (to start → mouse down → curve to end → mouse up). Both endpoints accept `Locator \| string \| Point` — `Point` is essential for canvas / SVG / slider drags. Both endpoints independently near-miss per `misclickProbability` — a drag may wobble on the grab, the drop, both, or neither. |
+| `doubleClick(target)` | Same motion as `click`; dispatches a double click. |
+| `drag(from, to)` | Two-phase Bezier (to start → mouse down → curve to end → mouse up). A drop target that is off screen is scrolled to, with the button held if both ends do not fit on the screen together. Both endpoints accept `Locator \| string \| Point` — `Point` is essential for canvas / SVG / slider drags. Both endpoints independently near-miss per `misclickProbability` — a drag may wobble on the grab, the drop, both, or neither. |
 | `hover(target)` | Walk to the element and settle. No click. Hover-state UI (tooltips, dropdowns) fires. |
 | `move(target)` | Walk to a `Locator \| string \| Point`. Pure positional motion. No dwell, no element interaction — use this when you want the cursor parked somewhere with no implied click. |
 | `type(target, value)` | Clicks the field for focus, then per-key rhythm with optional typos + Backspace recovery. |
 | `paste(target, value)` | Clicks the field for focus, then `insertText` — instant insertion, no per-character timing. Cmd-V semantic. |
+| `clear(target)` | Clicks the field, selects all, deletes. Pair with `type` to replace a value. |
+| `check(target)` / `uncheck(target)` | Tick or untick a checkbox or radio. Clicks only if the state has to change. |
+| `selectOption(target, values)` | Choose option(s) in a native `<select>`: the cursor moves to it, then the value is set. Returns the selected values. |
+| `selectText(target, options?)` | Highlight an element's text, or just `{ text }` inside it. |
+| `upload(target, files)` | Attach file(s) to a file input, without the OS dialog. |
 | `press(key)` | Single key (`'Tab'`) or chord (`'Mod+S'`). See [Keyboard](#keyboard) below. |
 | `read(target)` | Dwell as a reader would. Cursor scans across the text in humanized mode. See [Reading](#reading). |
 | `scroll(target?)` | Multi-segment wheel motion, bell-curve velocity, optional mid-scroll pauses. See [Scrolling](#scrolling). |
 | `sleep(ms)` | Re-exported from `@humanjs/core` for convenience. |
 | `record(fn)` | Wrap a block and export as mp4 / gif / JSON. See [Recording](#recording). |
 
-Targets accept a CSS selector string or a Playwright `Locator`. `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`.
+These forward to the Playwright page as they are, so `human` can stay the one object you hold: `reload`, `goBack` and `goForward` (which plugins and recordings see), and `url()`, `title()`, `content()`, `pageText()`, `outline(target?)`, `screenshot()`, `pdf()`, `waitForURL()`, `waitForLoadState()`, `setViewportSize()` and [`emulateMedia()`](#media-emulation).
+
+`outline()` returns the page's accessibility tree as YAML, every element by role and name. It is the quickest way to see what a `getByRole` target should say.
+
+Targets accept a Playwright `Locator` or any selector string `page.locator()` takes: `'role=button[name="Save"]'`, `'text=Save'`, `'#save'`. A bare name is not one of them: `'Save changes'` is read as CSS. The click family, `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`.
 
 Near-miss (cursor wobble before committing — see `personality.mouse.misclickProbability`) applies to the primitives that commit a button event at the resolved coordinates: `click`, `rightClick`, both `drag` endpoints, and the implicit focus-acquiring click inside `type` / `paste` (the keystrokes themselves are unaffected). `hover`, `move`, `press`, `read`, and `scroll` never misclick, by design — a wobble would trigger handlers on the wrong element for `hover`, and would contradict the explicit-coordinate contract for `move`. The misclick is also skipped when the cursor is already on the target (no approach means no overshoot).
 
@@ -109,9 +130,9 @@ A plain `locator.click()` is atomic: Playwright checks the element is visible, s
 So the press goes through the locator too. Once the cursor has arrived, the click is dispatched with `locator.click()` at the exact spot the cursor is resting on, which means:
 
 - **It succeeds when the plain click would, and fails with the same error when it would not.** A target covered by a cookie banner, a disabled submit button, an element that never becomes visible: each waits and then throws Playwright's own timeout, naming what got in the way — in `'human'` and `'instant'` alike. A test cannot pass at your desk and fail in CI because the two speeds disagreed about the page.
-- **It lands on the element you asked for.** If the layout shifts during the approach — an image loads, a row is inserted above — the cursor walks the extra distance to where the target went, then clicks it there.
+- **It lands on the element you asked for.** The spot is on the element itself, not only inside its box, which for a link that wraps onto a second line or a rotated card is not the same thing. If the layout shifts during the approach — an image loads, a row is inserted above — the cursor walks the extra distance to where the target went, then clicks it there.
 
-The same holds for everything built on a click (`rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`), for `hover`, and for the grab of a `drag`. The *drop* of a drag is not checked: mid-drag, the thing under the cursor is the element being dragged.
+The same holds for everything built on a click (`rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`), for `hover`, and for the grab of a `drag`. The *drop* of a drag is not checked: mid-drag, the thing under the cursor is the element being dragged. A drag that cannot be finished fails with the button released, and without clicking its source.
 
 Raw `Point` targets have no element to check against. The caller owns the coordinates, and the click goes to whatever is there.
 
@@ -134,11 +155,11 @@ await human.click('#save');
 
 `targetShiftReporter` is a three-line plugin over the underlying data — `ActionResult.targetShifts`, an array of `{ dx, dy }` in CSS pixels, one entry per re-aim, which any plugin's `afterAction` receives. The same array is written to the matching event in a recorded timeline. The [Playwright Test fixture](#playwright-test-fixture) installs the reporter for you and attaches each line to the test as an annotation, so it shows in the HTML report.
 
-A target that keeps moving is followed three times; after that the cursor stops chasing and the click — still element-relative — lands as soon as the element holds still. Nothing is reported on a page that held still, and nothing in `'instant'`, which has no approach to be overtaken during.
+A target that keeps moving is followed three times; after that the cursor stops chasing and the click — still element-relative — lands as soon as the element holds still. Nothing is reported on a page that held still, and nothing in `'instant'`, which has no approach to be overtaken during. A target that moved and is still under the cursor, like a button that lifts on `:hover`, is not reported either: a person pressing there presses it too.
 
 ### Media emulation
 
-`emulateMedia` forwards to Playwright and covers the CSS media features a real user's machine would set: `prefers-reduced-motion`, `prefers-color-scheme`, `forced-colors`, `prefers-contrast`, and print media.
+`emulateMedia` forwards to Playwright and covers the CSS media features a real user's machine would set: `prefers-reduced-motion`, `prefers-color-scheme`, `forced-colors`, print media, and `prefers-contrast` (Playwright 1.51 or newer).
 
 ```ts
 await human.emulateMedia({ reducedMotion: 'reduce' });
@@ -364,7 +385,7 @@ const { from, to, distance, durationMs } = await human.scroll('end');
 
 In `speed: 'instant'`, the page jumps directly via `window.scrollTo` — no wheel events — but the action still fires for observability.
 
-See [humanjs.dev](https://humanjs.dev) for the full feature set and personality reference.
+The full set of personality settings is documented in [`@humanjs/core`](../core/README.md).
 
 ### Recording
 
@@ -403,6 +424,14 @@ await rec.toVideo('demo.mp4');
 await rec.toGif('demo.gif', { width: 720 });
 // No explicit cleanup needed for one-shot scripts — see below.
 ```
+
+A screenshot can fail on a page under load — a heavy animation or a font swap is enough. The recording carries on without that frame and holds its neighbour a moment longer, and the capture reports the total once, when it finishes:
+
+```
+humanjs capture: dropped 2 of 412 frames (page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot). The recording is otherwise complete; set HUMANJS_DEBUG=1 to see each failure.
+```
+
+Set `HUMANJS_DEBUG=1` to print every failure in full as it happens. Ten in a row is treated differently: the capture stops and says the recording ends early, and an export with no frames at all still throws.
 
 Captured frames live in a temp directory under `os.tmpdir()`. Cleanup happens automatically at process exit (a single `process.on('exit')` handler sweeps any un-disposed frame dirs), so casual scripts don't have to think about it. For long-running services, batch jobs, or anywhere you want predictable disk usage, release them proactively:
 
@@ -472,13 +501,13 @@ await clip.dispose();
 
 The humanized cursor is visible (the point is to show the motion). It returns the `Recording` even if the replay fails partway — the video stops there; verify with `replayTimeline` first for a clean take. No new dependencies — it composes `replayTimeline`, the frame poller, and the `ffmpeg-static`-backed assembly. This is the engine behind the generator's **Export .mp4 / .gif** buttons.
 
-By default the actual typed/pasted text is captured into the timeline (and the exported code). Values typed into `input[type="password"]` are always masked; set `captureInputs: false` to record none — exports then emit empty-string placeholders:
+By default the actual typed/pasted text is captured into the timeline (and the exported code). Values typed into a password field are always masked, also while a "show password" toggle has it as plain text (through `autocomplete`), and so are fields the page declares as a one-time code or a card number, and any value whose field could not be inspected. A text that goes on into the next field, after a tab for instance, is masked whole if one of the fields is one of those. Set `captureInputs: false` to record none — exports then emit empty-string placeholders:
 
 ```ts
 await human.record({ captureInputs: false }, fn);
 ```
 
-> Captured input values land in the timeline JSON and any exported code — treat those artifacts with the same care as the values themselves.
+> Captured input values land in the timeline JSON and any exported code — treat those artifacts with the same care as the values themselves. So do the URLs you pass to `goto`, whole: a user and password in one (`https://user:password@…`) or a token in its query are written down with it. Set `httpCredentials` on the browser context instead.
 
 Two limits, by design: a target passed as a `Locator` or a raw `point(x, y)` doesn't round-trip to a clean selector (points are emitted verbatim with a flag comment — locator/point → selector synthesis is a planned follow-up), and reads driven by word-count or raw text emit a note instead of code.
 

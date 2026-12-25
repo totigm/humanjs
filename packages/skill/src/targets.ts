@@ -19,13 +19,21 @@ export interface ParsedArgs {
   readonly help: boolean;
 }
 
+const OTHER_FLAGS = ['--all', '--global', '-g', '--help', '-h'];
+
 /**
- * Parse CLI flags. `--all` selects every target; `--claude` / `--cursor` /
+ * Parse CLI flags, or throw on anything that is not one: a flag with a typo in
+ * it (`--globl`) would otherwise install somewhere else than asked. `--all` selects every target; `--claude` / `--cursor` /
  * `--codex` select individually (combinable). `--global` / `-g` installs into
  * the user's home locations. Returns `targets: null` when no target flag is
  * present, so the caller can prompt (or apply the non-TTY guard).
  */
 export function parseArgs(argv: readonly string[]): ParsedArgs {
+  const known = [...OTHER_FLAGS, ...ALL_TARGETS.map((target) => `--${target}`)];
+  const unknown = argv.find((arg) => !known.includes(arg));
+  if (unknown !== undefined) {
+    throw new Error(`unknown option "${unknown}". Expected any of: ${known.join(', ')}.`);
+  }
   const help = argv.includes('-h') || argv.includes('--help');
   const global = argv.includes('--global') || argv.includes('-g');
   if (argv.includes('--all')) {
