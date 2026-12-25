@@ -109,6 +109,37 @@ describe('replayTimeline (integration)', () => {
     expect(result.steps.at(0)?.error).toContain('expected text');
   });
 
+  it.each([
+    ['a pause', event('sleep', { ms: 500 })],
+    ['reading', event('read', { target: '#out', withMotion: false })],
+  ])('fails when the page is closed during %s, which does not need it', async (_, step) => {
+    const page = await freshPage();
+    await page.locator('#out').evaluate((out) => {
+      out.textContent = 'A text that takes a person more than a moment to read to its end.';
+    });
+    const result = await replayTimeline(page, [event('hover', { target: '#btn' }), step], {
+      speed: 'human',
+      cursor: false,
+      onStep: ({ index, status }) => {
+        if (index === 1 && status === 'running') setTimeout(() => page.close(), 100);
+      },
+    });
+
+    expect(result.status).toBe('fail');
+    expect(result.failedIndex).toBe(1);
+    expect(result.steps[1]?.error).toBe('The page was closed before this step was over.');
+  });
+
+  it('fails a check of the address when the page is closed', async () => {
+    const page = await freshPage();
+    const check = event('assert', { kind: 'url', value: page.url() });
+    const replay = () => replayTimeline(page, [check], { speed: 'instant', cursor: false });
+
+    expect((await replay()).status).toBe('pass');
+    await page.close();
+    expect((await replay()).steps[0]?.error).toBe('The page was closed before this step was over.');
+  });
+
   it('rejects with an AbortError when the signal is already aborted', async () => {
     const page = await freshPage();
     const controller = new AbortController();
