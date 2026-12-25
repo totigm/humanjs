@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Team · Notebook</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&display=block" />
+    <style>
+      :root {
+        --paper: #f7f2ea;
+        --card: #fffdf9;
+        --ink: #1c1813;
+        --soft: #766d61;
+        --line: #e6ddd0;
+        --accent: #b8652a;
+        --accent-soft: #f8e6d6;
+      }
+      * { box-sizing: border-box; }
+      html { background: var(--paper); }
+      body {
+        margin: 0;
+        color: var(--ink);
+        font: 400 20px/1.5 Geist, system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      button, input { font: inherit; color: inherit; }
+      nav {
+        display: flex;
+        align-items: center;
+        gap: 28px;
+        height: 72px;
+        padding: 0 44px;
+        border-bottom: 1px solid var(--line);
+        color: var(--soft);
+        font-size: 18px;
+      }
+      nav b { margin-right: auto; color: var(--ink); font-size: 21px; font-weight: 600; letter-spacing: -0.01em; }
+      nav .here { color: var(--ink); }
+      main { padding: 40px 44px 56px; }
+      header { display: flex; align-items: flex-start; justify-content: space-between; gap: 32px; margin-bottom: 30px; }
+      h1 { margin: 0 0 8px; font-size: 40px; font-weight: 600; line-height: 1.1; letter-spacing: -0.025em; }
+      #intro { margin: 0; max-width: 24em; color: var(--soft); }
+      .primary {
+        flex: none;
+        padding: 14px 22px;
+        border: 0;
+        border-radius: 12px;
+        background: var(--ink);
+        color: var(--paper);
+        font-weight: 500;
+        transition: background 160ms ease, transform 160ms ease;
+      }
+      .primary:hover { background: var(--accent); }
+      .primary:active { transform: scale(0.98); }
+      ul { margin: 0; padding: 0; list-style: none; }
+      #people { border: 1px solid var(--line); border-radius: 16px; background: var(--card); overflow: hidden; }
+      #people li { display: grid; grid-template-columns: 52px 1fr auto; align-items: center; gap: 18px; padding: 17px 22px; border-bottom: 1px solid var(--line); }
+      #people li:last-child { border-bottom: 0; }
+      .face { display: grid; place-items: center; width: 52px; height: 52px; border-radius: 50%; background: var(--tone, #e9dfd1); font-size: 18px; font-weight: 600; }
+      .who strong { display: block; font-weight: 500; }
+      .who span, .role { color: var(--soft); font-size: 17px; }
+      li.new { background: var(--accent-soft); }
+      li.new .role { color: var(--accent); font-weight: 500; }
+
+      #veil { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(38, 28, 18, 0.42); }
+      #veil[hidden] { display: none; }
+      #invite {
+        width: 600px;
+        padding: 34px 38px 36px;
+        border: 0;
+        border-radius: 22px;
+        background: var(--card);
+        color: var(--ink);
+        box-shadow: 0 40px 90px rgba(40, 25, 10, 0.32);
+      }
+      #invite { animation: rise 260ms cubic-bezier(0.16, 1, 0.3, 1); }
+      @keyframes rise { from { opacity: 0; transform: translateY(18px); } }
+      h2 { margin: 0 0 22px; font-size: 29px; font-weight: 600; letter-spacing: -0.02em; }
+      .field { display: block; margin-bottom: 18px; }
+      .field span, legend { display: block; margin-bottom: 7px; padding: 0; color: var(--soft); font-size: 17px; }
+      .field input {
+        width: 100%;
+        height: 56px;
+        padding: 0 17px;
+        border: 1.5px solid var(--line);
+        border-radius: 12px;
+        outline: 0;
+        background: #fff;
+        font-size: 22px;
+        transition: border-color 160ms ease, box-shadow 160ms ease;
+      }
+      .field input:focus { border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft); }
+      fieldset { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin: 0 0 20px; padding: 0; border: 0; }
+      .choice { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 17px; border: 1.5px solid var(--line); border-radius: 12px; transition: border-color 160ms ease, background 160ms ease; }
+      .choice:hover { border-color: #cdbfac; }
+      .choice:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+      input[type='radio'], input[type='checkbox'] { width: 21px; height: 21px; margin: 0; accent-color: var(--accent); }
+      .note { display: flex; align-items: center; gap: 12px; margin-bottom: 26px; }
+      #invite .primary { width: 100%; }
+    </style>
+  </head>
+  <body>
+    <nav><b>Notebook</b><span>Notes</span><span class="here">Team</span><span>Settings</span></nav>
+    <main>
+      <header>
+        <div>
+          <h1>Team</h1>
+          <p id="intro">Everyone here can read your notes. Editors can change them too.</p>
+        </div>
+        <button class="primary" id="open" type="button">Invite someone</button>
+      </header>
+      <ul id="people">
+        <li><div class="face" style="--tone: #f1d9c0">GH</div><div class="who"><strong>Grace Hopper</strong><span>grace@notebook.example</span></div><div class="role">Owner</div></li>
+        <li><div class="face" style="--tone: #dbe3d3">AT</div><div class="who"><strong>Alan Turing</strong><span>alan@notebook.example</span></div><div class="role">Can edit</div></li>
+        <li><div class="face" style="--tone: #d9dfe9">HL</div><div class="who"><strong>Hedy Lamarr</strong><span>hedy@notebook.example</span></div><div class="role">Can edit</div></li>
+        <li><div class="face" style="--tone: #ecd8dc">KJ</div><div class="who"><strong>Katherine Johnson</strong><span>katherine@notebook.example</span></div><div class="role">Can read</div></li>
+        <li><div class="face" style="--tone: #e6dfc8">MH</div><div class="who"><strong>Margaret Hamilton</strong><span>margaret@notebook.example</span></div><div class="role">Can edit</div></li>
+        <li><div class="face" style="--tone: #dcd6ea">DR</div><div class="who"><strong>Dennis Ritchie</strong><span>dennis@notebook.example</span></div><div class="role">Can read</div></li>
+        <li><div class="face" style="--tone: #d3e2e2">JB</div><div class="who"><strong>Jean Bartik</strong><span>jean@notebook.example</span></div><div class="role">Can edit</div></li>
+        <li><div class="face" style="--tone: #efdccb">TB</div><div class="who"><strong>Tim Berners-Lee</strong><span>tim@notebook.example</span></div><div class="role">Can read</div></li>
+        <li><div class="face" style="--tone: #e3dced">RP</div><div class="who"><strong>Radia Perlman</strong><span>radia@notebook.example</span></div><div class="role">Can edit</div></li>
+      </ul>
+    </main>
+    <div id="veil" hidden>
+      <form id="invite" role="dialog" aria-modal="true" aria-labelledby="title">
+        <h2 id="title">Invite someone</h2>
+        <label class="field"><span>Name</span><input id="name" autocomplete="off" required /></label>
+        <label class="field"><span>Email</span><input id="email" type="email" autocomplete="off" required /></label>
+        <fieldset>
+          <label class="choice"><input type="radio" name="role" value="Can read" checked />Can read</label>
+          <label class="choice"><input type="radio" name="role" value="Can edit" />Can edit</label>
+        </fieldset>
+        <label class="note"><input id="welcome" type="checkbox" />Send a welcome note</label>
+        <button class="primary" type="submit">Send invite</button>
+      </form>
+    </div>
+    <script>
+      const veil = document.querySelector('#veil');
+      const form = document.querySelector('#invite');
+      document.querySelector('#open').addEventListener('click', () => { veil.hidden = false; });
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        veil.hidden = true;
+        const name = form.querySelector('#name').value;
+        const row = document.querySelector('#people li').cloneNode(true);
+        row.id = 'invited';
+        row.className = 'new';
+        row.querySelector('.face').textContent = name.split(' ').map((word) => word[0]).join('');
+        row.querySelector('strong').textContent = name;
+        row.querySelector('.who span').textContent = form.querySelector('#email').value;
+        row.querySelector('.role').textContent = 'Invited';
+        document.querySelector('#people').append(row);
+      });
+    </script>
+  </body>
+</html>

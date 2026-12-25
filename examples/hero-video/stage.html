@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Side by side</title>
+    <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&family=Instrument+Serif:ital@0;1&display=block" />
+    <style>
+      /* Tokens from apps/web/app/globals.css. */
+      :root { --ink: #020203; --canvas: #060604; --fg: #f0ece5; --muted: #8a857c; --strong: #aaa49a; --accent: #f5a55c; --cool: #8fa6dc; }
+      * { box-sizing: border-box; margin: 0; }
+      body {
+        position: relative;
+        width: 1920px;
+        height: 1080px;
+        overflow: hidden;
+        background: radial-gradient(ellipse 1100px 700px at 78% 0%, rgba(245, 165, 92, 0.1), transparent 70%), var(--canvas);
+        color: var(--fg);
+        font-family: Geist, system-ui, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      #lanes { position: absolute; inset: 0; }
+      .lane { position: absolute; top: 44px; width: 880px; }
+      .lane.left { left: 60px; --tone: var(--cool); }
+      .lane.right { left: 980px; --tone: var(--accent); }
+      .head { display: flex; align-items: baseline; gap: 20px; height: 72px; }
+      .head b { font-size: 38px; font-weight: 600; letter-spacing: -0.02em; color: var(--tone); }
+      .head code { font: 400 23px 'Geist Mono', monospace; color: var(--muted); }
+      .clock { margin-left: auto; font: 500 34px 'Geist Mono', monospace; font-variant-numeric: tabular-nums; color: var(--strong); }
+      .clock.done { color: var(--tone); }
+      .screen { position: relative; height: 760px; border-radius: 18px; overflow: hidden; box-shadow: 0 0 0 1px rgba(245, 230, 215, 0.1), 0 40px 90px rgba(0, 0, 0, 0.6); }
+      .screen img { position: absolute; inset: 0; width: 880px; height: 760px; }
+      .step { height: 34px; margin: 28px 0 20px; font: 400 25px/34px 'Geist Mono', monospace; font-feature-settings: 'liga' 0, 'calt' 0; white-space: pre; color: var(--fg); }
+      .step.done { color: var(--muted); }
+      .bars { display: flex; gap: 8px; }
+      .bars i { flex: 1; height: 6px; border-radius: 3px; overflow: hidden; background: rgba(245, 230, 215, 0.12); }
+      .bars i::after { content: ''; display: block; width: calc(100% * var(--part, 0)); height: 100%; border-radius: 3px; background: var(--tone); }
+      .card { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; text-align: center; opacity: 0; }
+      .card h1 { font-size: 104px; font-weight: 500; line-height: 1.08; letter-spacing: -0.035em; }
+      .card em { font: italic 400 116px/1.08 'Instrument Serif', serif; letter-spacing: -0.015em; color: var(--accent); }
+      .card p { margin-top: 38px; font-size: 32px; color: var(--strong); }
+      .card code { margin-top: 56px; padding: 20px 34px; border: 1px solid rgba(245, 230, 215, 0.16); border-radius: 14px; background: #0c0b0a; font: 400 30px 'Geist Mono', monospace; font-feature-settings: 'liga' 0, 'calt' 0; }
+      .card small { margin-top: 30px; font: 400 27px 'Geist Mono', monospace; color: var(--accent); }
+    </style>
+  </head>
+  <body>
+    <div id="lanes">
+      <section class="lane left">
+        <div class="head"><b>Playwright</b><code>speed: 'instant'</code><span class="clock"></span></div>
+        <div class="screen"><img alt="" /></div>
+        <div class="step"></div>
+        <div class="bars"></div>
+      </section>
+      <section class="lane right">
+        <div class="head"><b>HumanJS</b><code>speed: 'human'</code><span class="clock"></span></div>
+        <div class="screen"><img alt="" /></div>
+        <div class="step"></div>
+        <div class="bars"></div>
+      </section>
+    </div>
+    <div class="card" id="opening">
+      <h1>Same page. Same script.</h1>
+      <em>One option apart.</em>
+    </div>
+    <div class="card" id="closing">
+      <h1>The same Playwright.</h1>
+      <em>A human pace.</em>
+      <p>For AI agents, QA tests, and demos.</p>
+      <code>npm install @humanjs/playwright playwright</code>
+      <small>humanjs.dev</small>
+    </div>
+    <script>
+      const between = (value, from, to) => Math.min(1, Math.max(0, (value - from) / (to - from)));
+      const ease = (x) => 1 - (1 - x) ** 3;
+
+      /** One side: its recording, and where each step began and ended in it. */
+      function lane(selector, { frames, seconds, steps }) {
+        const root = document.querySelector(selector);
+        const [clock, picture, step, bars] = ['.clock', 'img', '.step', '.bars'].map((s) => root.querySelector(s));
+        bars.append(...steps.map(() => document.createElement('i')));
+        return async (at) => {
+          const now = Math.min(Math.max(at, 0), seconds);
+          const done = at >= seconds;
+          picture.src = frames[Math.min(frames.length - 1, Math.max(0, Math.floor(at * 30 + 0.001)))];
+          await picture.decode();
+          clock.textContent = `${now.toFixed(1)} s`;
+          clock.classList.toggle('done', done);
+          const current = steps.findLast(({ from }) => from <= now) ?? steps[0];
+          step.textContent = done ? 'done' : at < 0 ? '' : `await ${current.code};`;
+          step.classList.toggle('done', done);
+          for (const [i, { from, to }] of steps.entries()) {
+            bars.children[i].style.setProperty('--part', done ? 1 : between(now, from, to));
+          }
+        };
+      }
+
+      /** Sets the stage up. `render(t)` then draws any moment of the video, in any order. */
+      window.setUp = async ({ left, right, opening, hold }) => {
+        await document.fonts.ready;
+        const sides = [lane('.left', left), lane('.right', right)];
+        const lanes = document.querySelector('#lanes');
+        const cards = { opening: document.querySelector('#opening'), closing: document.querySelector('#closing') };
+        window.render = async (t) => {
+          await Promise.all(sides.map((side) => side(t - opening)));
+          const start = ease(between(t, opening - 0.7, opening - 0.1));
+          const end = ease(between(t, opening + right.seconds + hold, opening + right.seconds + hold + 0.7));
+          const shown = start * (1 - end);
+          lanes.style.opacity = 0.1 + 0.9 * shown;
+          lanes.style.filter = shown < 1 ? `blur(${(14 * (1 - shown)).toFixed(2)}px)` : 'none';
+          lanes.style.transform = `scale(${0.97 + 0.03 * shown})`;
+          // Readable from the first frame: it is also what a paused player shows.
+          cards.opening.style.opacity = 1 - ease(between(t, opening - 0.8, opening - 0.35));
+          cards.closing.style.opacity = ease(between(t, opening + right.seconds + hold + 0.25, opening + right.seconds + hold + 0.9));
+          await new Promise(requestAnimationFrame);
+        };
+      };
+    </script>
+  </body>
+</html>
