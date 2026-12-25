@@ -489,8 +489,13 @@ describe('the touch pointer (integration)', () => {
       await action();
       return Date.now() - started;
     };
-    await human.move('#save');
-    const moving = await timed(() => human.move('#other'));
+    // A busy machine only ever adds time, so the shortest is the closest.
+    const moves: number[] = [];
+    for (let round = 0; round < 3; round++) {
+      await human.move('#save');
+      moves.push(await timed(() => human.move('#other')));
+    }
+    const moving = Math.min(...moves);
     const hovering = await timed(() => human.hover('#save'));
     // The two buttons are 300px apart, at a second for every thousand.
     expect(moving).toBeGreaterThan(200);
