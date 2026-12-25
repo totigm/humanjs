@@ -11,7 +11,7 @@ HumanJS includes code derived from the following projects. Each entry preserves 
 - **Repository**: https://github.com/Xetera/ghost-cursor
 - **License**: MIT
 - **What HumanJS uses**: The cubic Bezier path-generation approach — control points offset perpendicular to the start→end line, scaled by a curvature factor.
-- **Where it lives in HumanJS**: [`packages/core/src/bezier.ts`](./packages/core/src/bezier.ts)
+- **Where it lives in HumanJS**: [`packages/core/src/bezier/index.ts`](./packages/core/src/bezier/index.ts)
 - **Modifications**:
   - Reimplemented in TypeScript with HumanJS's `Rng` interface for seeded determinism
   - Removed Puppeteer dependency (returns plain coordinates instead of executing on a page)

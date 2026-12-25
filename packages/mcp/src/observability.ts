@@ -15,10 +15,14 @@
  * answers and an agent must be able to tell them apart.
  *
  * These are read-only observers. They never execute page-supplied code —
- * see the note at the top of `tools/inspection.ts`.
+ * see the note at the top of `tools/inspection.ts`. Credentials in URLs are
+ * masked on the way in, so they are not even held in memory.
  */
 
+import { runInNewContext } from 'node:vm';
 import type { ConsoleMessage, Page, Request, Response } from 'playwright';
+import { labelPageContent, PAGE_CONTENT_LIMIT } from './page-content';
+import { redactUrl, redactUrls } from './redact';
 
 /** A console message, or an uncaught page error (level `'pageerror'`). */
 export interface ConsoleEntry {
@@ -95,55 +99,78 @@ export const NETWORK_BUFFER_LIMIT = 500;
 const ERROR_LEVELS = new Set(['error', 'pageerror']);
 
 /**
- * Longest filter pattern accepted.
- *
- * JavaScript cannot interrupt a regex once it is running, so a pattern
- * that backtracks catastrophically would wedge the server's event loop
- * with no way out — and the pattern here comes from the model. A length
- * cap is not a proof against that, but the patterns that blow up
- * exponentially are built from nested quantifiers that need room, and no
- * honest filter needs two hundred characters.
+ * Characters kept of one console message or URL. A page can log a whole
+ * document, and the buffers hold hundreds of entries for as long as the
+ * session lives.
  */
-const MAX_PATTERN_LENGTH = 200;
+const ENTRY_LIMIT = 2000;
+
+function capEntry(text: string): string {
+  if (text.length <= ENTRY_LIMIT) return text;
+  return `${text.slice(0, ENTRY_LIMIT)}… (${text.length - ENTRY_LIMIT} more characters)`;
+}
+
+/** How long a filter may take over the whole buffer. Honest ones need under 1ms. */
+const MATCH_TIMEOUT_MS = 250;
 
 /**
- * Compiles an AI-supplied filter pattern into a case-insensitive regex.
- * A malformed pattern is a caller mistake, not a server fault, so it fails
- * with a message that says how to fix it rather than a raw regex error.
+ * Tells which of `texts` match a filter supplied by the agent, a
+ * case-insensitive regular expression.
+ *
+ * Some patterns take longer than anyone can wait on some texts, the pattern
+ * comes from the model and the texts from a page, and JavaScript offers no
+ * way to stop a regex that is running. Except in `vm`, whose timeout
+ * interrupts whatever the script is doing. That is all it is used for here:
+ * the script is this constant, and pattern and texts are only data to it.
+ *
+ * Both ways a pattern can be wrong are mistakes by the caller, not server
+ * faults, so they fail with a message that says how to fix them.
  */
-export function compilePattern(pattern: string): RegExp {
-  if (pattern.length > MAX_PATTERN_LENGTH) {
-    throw new Error(
-      `\`pattern\` is ${pattern.length} characters; the limit is ${MAX_PATTERN_LENGTH}. Filter on something short and distinctive ("cors", "\\.png$") and narrow further with \`onlyErrors\`/\`status\` rather than one long alternation.`,
-    );
-  }
+export function matchTexts(pattern: string, texts: readonly string[]): readonly boolean[] {
   try {
-    return new RegExp(pattern, 'i');
+    return runInNewContext(
+      "const regex = new RegExp(pattern, 'i'); texts.map((text) => regex.test(text))",
+      { pattern, texts },
+      { timeout: MATCH_TIMEOUT_MS },
+    );
   } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
+    // Thrown in another context, so `instanceof Error` does not hold.
+    const { code, message } = error as { code?: string; message?: string };
+    if (code === 'ERR_SCRIPT_EXECUTION_TIMEOUT') {
+      throw new Error(
+        `\`pattern\` took too long to match and was stopped. Use a simpler one, without a repetition inside another: a short, distinctive piece of text ("cors", "\\.png$") is usually enough.`,
+      );
+    }
     throw new Error(
-      `Invalid \`pattern\` regular expression: ${detail}. Pass a valid JS regex (it is matched case-insensitively), or omit \`pattern\` to see everything.`,
+      `Invalid \`pattern\` regular expression: ${message}. Pass a valid JS regex (it is matched case-insensitively), or omit \`pattern\` to see everything.`,
     );
   }
 }
 
-export interface ConsoleQuery {
+/** Which part of the matching entries to return: the newest, by default. */
+interface Slice {
+  readonly limit?: number;
+  /** How many of the newest matches to skip, to page back through older ones. */
+  readonly offset?: number;
+}
+
+export interface ConsoleQuery extends Slice {
   readonly pattern?: string;
   readonly onlyErrors?: boolean;
-  readonly limit?: number;
 }
 
-export interface NetworkQuery {
+export interface NetworkQuery extends Slice {
   readonly pattern?: string;
   readonly onlyFailures?: boolean;
   /** Keep only responses with this exact HTTP status. */
   readonly status?: number;
-  readonly limit?: number;
 }
 
 /** Result of a buffer query: the slice to show, plus what it was drawn from. */
 export interface QueryResult<T> {
   readonly entries: readonly T[];
+  /** How many of the newest matches were skipped. */
+  readonly offset: number;
   /** Entries matching the filter, before `limit` was applied. */
   readonly matched: number;
   /** Entries in the buffer before filtering. */
@@ -156,37 +183,47 @@ export function queryConsole(
   buffer: RingBuffer<ConsoleEntry>,
   query: ConsoleQuery,
 ): QueryResult<ConsoleEntry> {
-  const all = buffer.toArray();
-  const regex = query.pattern ? compilePattern(query.pattern) : null;
-  const matches = all.filter((entry) => {
-    if (query.onlyErrors && !ERROR_LEVELS.has(entry.level)) return false;
-    if (regex && !regex.test(entry.text)) return false;
-    return true;
-  });
-  return {
-    entries: takeLast(matches, query.limit),
-    matched: matches.length,
-    total: all.length,
-    dropped: buffer.dropped,
-  };
+  const candidates = buffer
+    .toArray()
+    .filter((entry) => !query.onlyErrors || ERROR_LEVELS.has(entry.level));
+  return select(buffer, candidates, query, (entry) => entry.text);
 }
 
 export function queryNetwork(
   buffer: RingBuffer<NetworkEntry>,
   query: NetworkQuery,
 ): QueryResult<NetworkEntry> {
-  const all = buffer.toArray();
-  const regex = query.pattern ? compilePattern(query.pattern) : null;
-  const matches = all.filter((entry) => {
-    if (query.onlyFailures && !isFailure(entry)) return false;
-    if (query.status !== undefined && entry.status !== query.status) return false;
-    if (regex && !regex.test(entry.url)) return false;
-    return true;
-  });
+  const candidates = buffer
+    .toArray()
+    .filter(
+      (entry) =>
+        (!query.onlyFailures || isFailure(entry)) &&
+        (query.status === undefined || entry.status === query.status),
+    );
+  return select(buffer, candidates, query, (entry) => entry.url);
+}
+
+/** Applies the pattern, then the slice, to the entries the other filters let through. */
+function select<T>(
+  buffer: RingBuffer<T>,
+  candidates: readonly T[],
+  { pattern, limit, offset = 0 }: Slice & { readonly pattern?: string },
+  textOf: (entry: T) => string,
+): QueryResult<T> {
+  let matches = candidates;
+  if (pattern) {
+    const matched = matchTexts(pattern, candidates.map(textOf));
+    matches = candidates.filter((_, index) => matched[index]);
+  }
+  // Recency is what matters when debugging: the failure you just triggered
+  // is at the end, not the start.
+  const end = Math.max(0, matches.length - offset);
+  const start = limit === undefined ? 0 : Math.max(0, end - limit);
   return {
-    entries: takeLast(matches, query.limit),
+    entries: matches.slice(start, end),
+    offset,
     matched: matches.length,
-    total: all.length,
+    total: buffer.size,
     dropped: buffer.dropped,
   };
 }
@@ -198,44 +235,59 @@ export function isFailure(entry: NetworkEntry): boolean {
 }
 
 /**
- * The most recent `limit` entries. Recency is what matters when
- * debugging — the failure you just triggered is at the end, not the start.
- */
-function takeLast<T>(items: readonly T[], limit: number | undefined): readonly T[] {
-  if (limit === undefined || items.length <= limit) return items;
-  return items.slice(items.length - limit);
-}
-
-/**
- * Renders a console query as compact text for the agent.
+ * Renders a console query as compact text for the agent. The entries are
+ * labelled as content of the page at `url`, which wrote them.
  *
  * The footer is not decoration: it distinguishes "the page logged nothing"
  * from "the buffer overflowed and the evidence is gone", which changes what
  * the agent should do next.
  */
-export function formatConsole(result: QueryResult<ConsoleEntry>): string {
-  if (result.entries.length === 0) return emptyMessage('console messages', result);
-  const lines = result.entries.map((entry) => {
+export function formatConsole(result: QueryResult<ConsoleEntry>, url: string): string {
+  return format('message', 'console messages', result, url, (entry) => {
     const where = entry.source ? `  (${entry.source})` : '';
     return `[${entry.level}] ${entry.text}${where}`;
   });
-  return [...lines, '', summary('message', result)].join('\n');
 }
 
 /** Renders a network query as compact text for the agent. */
-export function formatNetwork(result: QueryResult<NetworkEntry>): string {
-  if (result.entries.length === 0) return emptyMessage('network requests', result);
-  const lines = result.entries.map((entry) => {
+export function formatNetwork(result: QueryResult<NetworkEntry>, url: string): string {
+  return format('request', 'network requests', result, url, (entry) => {
     const status = entry.failure !== null ? `FAILED (${entry.failure})` : String(entry.status);
     const timing = entry.ms === null ? '' : ` ${entry.ms}ms`;
     return `${status} ${entry.method} ${entry.url} [${entry.resourceType}]${timing}`;
   });
-  return [...lines, '', summary('request', result)].join('\n');
+}
+
+function format<T>(
+  noun: string,
+  plural: string,
+  result: QueryResult<T>,
+  url: string,
+  line: (entry: T) => string,
+): string {
+  if (result.entries.length === 0) return emptyMessage(plural, result);
+  const lines = newestThatFit(result.entries.map(line));
+  return `${labelPageContent(url, lines.join('\n'))}\n${summary(noun, result, lines.length)}`;
+}
+
+/** Drops lines from the front until the rest fits in one answer. */
+function newestThatFit(lines: readonly string[]): readonly string[] {
+  let size = 0;
+  let first = lines.length;
+  while (first > 0) {
+    size += (lines[first - 1] as string).length + 1;
+    if (size > PAGE_CONTENT_LIMIT && first < lines.length) break;
+    first -= 1;
+  }
+  return lines.slice(first);
 }
 
 function emptyMessage(noun: string, result: QueryResult<unknown>): string {
   if (result.total === 0 && result.dropped === 0) {
     return `No ${noun} captured yet for this session.`;
+  }
+  if (result.matched > 0) {
+    return `No ${noun} at offset ${result.offset}: only ${result.matched} matched the filter.`;
   }
   const dropped =
     result.dropped > 0
@@ -244,19 +296,27 @@ function emptyMessage(noun: string, result: QueryResult<unknown>): string {
   return `No ${noun} matched the filter (${result.total} in the buffer).${dropped}`;
 }
 
-function summary(noun: string, result: QueryResult<unknown>): string {
-  const shown =
-    result.entries.length < result.matched
-      ? `showing the ${result.entries.length} most recent of ${result.matched} matching ${noun}s`
-      : `${result.matched} matching ${noun}${result.matched === 1 ? '' : 's'}`;
-  const dropped = result.dropped > 0 ? `; ${result.dropped} older dropped (buffer full)` : '';
-  return `— ${shown} of ${result.total} captured${dropped}`;
+function summary(noun: string, result: QueryResult<unknown>, shown: number): string {
+  const { matched, offset, total, dropped } = result;
+  const count =
+    shown === matched
+      ? `${matched} matching ${noun}${matched === 1 ? '' : 's'}`
+      : `showing ${offset === 0 ? `the ${shown} most recent` : shown} of ${matched} matching ${noun}s`;
+  const parts = [`— ${count} of ${total} captured`];
+  if (offset + shown < matched) parts.push(`pass offset: ${offset + shown} for the ones before`);
+  if (dropped > 0) parts.push(`${dropped} older dropped (buffer full)`);
+  return parts.join('; ');
 }
 
 /** The pair of buffers a session observes through, and how to stop. */
 export interface SessionObservers {
   readonly console: RingBuffer<ConsoleEntry>;
   readonly network: RingBuffer<NetworkEntry>;
+  /**
+   * True once the page's renderer has crashed. Playwright keeps such a page
+   * open, and every call on it fails from then on.
+   */
+  readonly crashed: boolean;
   /**
    * Unsubscribes the page listeners. Idempotent.
    *
@@ -292,12 +352,12 @@ export function attachObservers(page: Page): SessionObservers {
   const onConsole = (message: ConsoleMessage): void => {
     const location = message.location();
     const source = location.url
-      ? `${location.url}:${location.lineNumber}:${location.columnNumber}`
+      ? `${redactUrl(location.url)}:${location.lineNumber}:${location.columnNumber}`
       : null;
     consoleBuffer.push({
       level: message.type(),
-      text: message.text(),
-      source,
+      text: capEntry(redactUrls(message.text())),
+      source: source && capEntry(source),
       at: Date.now(),
     });
   };
@@ -308,7 +368,7 @@ export function attachObservers(page: Page): SessionObservers {
   const onPageError = (error: Error): void => {
     consoleBuffer.push({
       level: 'pageerror',
-      text: error.stack ?? `${error.name}: ${error.message}`,
+      text: capEntry(redactUrls(error.stack ?? `${error.name}: ${error.message}`)),
       source: null,
       at: Date.now(),
     });
@@ -323,7 +383,7 @@ export function attachObservers(page: Page): SessionObservers {
     const start = startedAt.get(request);
     networkBuffer.push({
       method: request.method(),
-      url: response.url(),
+      url: capEntry(redactUrl(response.url())),
       status: response.status(),
       failure: null,
       resourceType: request.resourceType(),
@@ -336,7 +396,7 @@ export function attachObservers(page: Page): SessionObservers {
     const start = startedAt.get(request);
     networkBuffer.push({
       method: request.method(),
-      url: request.url(),
+      url: capEntry(redactUrl(request.url())),
       status: null,
       failure: request.failure()?.errorText ?? 'request failed',
       resourceType: request.resourceType(),
@@ -345,17 +405,26 @@ export function attachObservers(page: Page): SessionObservers {
     });
   };
 
+  let crashed = false;
+  const onCrash = (): void => {
+    crashed = true;
+  };
+
   page.on('console', onConsole);
   page.on('pageerror', onPageError);
   page.on('request', onRequest);
   page.on('response', onResponse);
   page.on('requestfailed', onRequestFailed);
+  page.on('crash', onCrash);
 
   let detached = false;
 
   return {
     console: consoleBuffer,
     network: networkBuffer,
+    get crashed() {
+      return crashed;
+    },
     detach: () => {
       if (detached) return;
       detached = true;
@@ -364,6 +433,7 @@ export function attachObservers(page: Page): SessionObservers {
       page.off('request', onRequest);
       page.off('response', onResponse);
       page.off('requestfailed', onRequestFailed);
+      page.off('crash', onCrash);
     },
   };
 }

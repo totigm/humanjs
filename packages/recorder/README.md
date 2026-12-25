@@ -6,7 +6,7 @@
   <a href="https://github.com/totigm/humanjs"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-totigm%2Fhumanjs-181717?logo=github"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/totigm/humanjs/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/recorder"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
 </p>
 
 One-call session recording for [HumanJS](https://humanjs.dev) — turn a humanized Playwright session into an mp4, an animated GIF, a structured JSON timeline, or any combination.
@@ -26,12 +26,14 @@ import { record } from '@humanjs/recorder';
 
 // Record a session to mp4
 await record({ output: 'demo.mp4' }, async (human) => {
-  await human.click('a');
+  await human.goto('https://your-app.com');
   await human.type('#search', 'humanjs');
+  await human.press('Enter');
 });
 
 // Timeline-only — no video overhead
 const rec = await record(async (human) => {
+  await human.goto('https://your-app.com');
   await human.click('#login');
 });
 await rec.toTimeline('actions.json');
