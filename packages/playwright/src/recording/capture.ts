@@ -251,19 +251,26 @@ export async function startCapture(
 
   /** Takes one shot, and stores it unless the page looks the same. Returns why it could not. */
   const shoot = async (): Promise<{ readonly error: unknown } | null> => {
-    let shotAt = Date.now();
+    const dueAt = Date.now();
     const shot = {
       type: format,
       quality: format === 'jpeg' ? quality : undefined,
       timeout: screenshotWaitMs,
     };
+    /** Keeps when it began along with the picture: of two, either may be the one. */
+    const dated = async (take: () => Promise<Buffer | null>) => {
+      const shotAt = Date.now();
+      return { buf: await take(), shotAt };
+    };
     try {
-      const buf = camera.isUsable()
-        ? await camera.take(shot)
-        : await turns.picture(() => {
-            shotAt = Date.now();
-            return page.screenshot(shot);
-          });
+      const { buf, shotAt } = camera.isUsable()
+        ? await dated(() => camera.take(shot))
+        : await turns.picture(() => dated(() => page.screenshot(shot)));
+      if (buf === null) {
+        // Not lost: the recording stays at the last picture for a moment.
+        missedAtMs ??= dueAt;
+        return null;
+      }
       screenshotWaitMs = Math.max(MIN_SCREENSHOT_WAIT_MS, 4 * (Date.now() - shotAt));
       consecutiveFailures = 0;
       screenshots += 1;
@@ -281,7 +288,7 @@ export async function startCapture(
       }
       return null;
     } catch (error) {
-      missedAtMs ??= shotAt;
+      missedAtMs ??= dueAt;
       return { error };
     }
   };

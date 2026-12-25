@@ -167,14 +167,44 @@ describe('createWindowCamera', () => {
     expect(screenshot).toHaveBeenCalledTimes(1 + 3);
   });
 
-  it('stays at the last picture while there are only others to be had', async () => {
+  it('has none while there are only others to be had', async () => {
     const { page, screenshot } = makePage({ direct: [direct(WINDOW), direct(WHOLE_PAGE)] });
     const camera = createWindowCamera(page);
     await camera.take(options);
 
-    expect(await camera.take(options)).toEqual(WINDOW);
+    expect(await camera.take(options)).toBeNull();
     expect(screenshot).toHaveBeenCalledTimes(3);
     expect(camera.isUsable()).toBe(true);
+  });
+
+  it('has none, and no error, when the time is up before the flow is done', async () => {
+    const slow = () => new Promise<Buffer>((resolve) => setTimeout(resolve, 60, WHOLE_PAGE));
+    const { page } = makePage({
+      direct: [direct(WINDOW), slow],
+      screenshot: () => new Promise((resolve) => setTimeout(resolve, 60, CUT)),
+    });
+    const camera = createWindowCamera(page);
+    await camera.take(options);
+
+    expect(await camera.take({ type: 'png', timeout: 150 })).toBeNull();
+  });
+
+  it('has none when it is stuck behind a screenshot of the whole page', async () => {
+    const { page, resize } = makePage({
+      direct: [
+        direct(WINDOW),
+        () => {
+          resize();
+          return never();
+        },
+        direct(WINDOW),
+      ],
+    });
+    const camera = createWindowCamera(page);
+    await camera.take(options);
+
+    expect(await camera.take({ type: 'png', timeout: 50 })).toBeNull();
+    expect(await camera.take(options)).toEqual(WINDOW);
   });
 
   it('leaves it to Playwright when nothing is ever the size of the window', async () => {

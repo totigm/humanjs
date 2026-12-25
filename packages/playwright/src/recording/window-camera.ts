@@ -38,8 +38,11 @@ export interface WindowCamera {
   /**
    * Takes a picture, or rejects: with a `TimeoutError` when it takes longer
    * than it may. One that never comes back does not hold up the next.
+   *
+   * `null` while the flow takes screenshots of its own and there are only those
+   * to be had. Nothing is wrong then, and the next try may well have one.
    */
-  take(options: PictureOptions): Promise<Buffer>;
+  take(options: PictureOptions): Promise<Buffer | null>;
   /** Lets go of the browser. Does not wait for it. */
   close(): void;
 }
@@ -56,6 +59,8 @@ export function createWindowCamera(page: Page): WindowCamera {
   let latest: Buffer | null = null;
   // How often the page was laid out at another size.
   let resizes = 0;
+  // How often there was only a picture of something else to be had.
+  let others = 0;
 
   const open = async (): Promise<CDPSession> => {
     const session = await page.context().newCDPSession(page);
@@ -82,8 +87,9 @@ export function createWindowCamera(page: Page): WindowCamera {
    * out at its full size and back again, so the picture was `resizedMeanwhile`.
    * When a person resizes the window it was too, and then its size is a new one.
    *
-   * With `page.screenshot({ clip })` nothing tells: the page is not laid out
-   * anew. Fewer than one in a hundred of those leave a frame that is off.
+   * For a screenshot of a part that is in view, an element or a `clip`, the page
+   * is not laid out anew, and nothing tells. Fewer than one in a hundred of
+   * those leave a frame that is off.
    */
   const isOfWindow = async (
     picture: Buffer,
@@ -130,6 +136,7 @@ export function createWindowCamera(page: Page): WindowCamera {
       latest = picture;
       return picture;
     }
+    others += 1;
     // Playwright takes one screenshot at a time, so this one comes after the
     // flow's, and that is what it is for: it is off when the page scrolls. Only
     // when there is no more time to try is it better than nothing, if the
@@ -149,13 +156,11 @@ export function createWindowCamera(page: Page): WindowCamera {
     isUsable: () => canCapture && page.viewportSize() === null,
     async take(options) {
       const deadline = Date.now() + options.timeout;
+      const seenBefore = others + resizes;
       for (let left = MAX_ATTEMPTS - 1; ; left--) {
         try {
           const picture = await attempt(options, deadline, left === 0);
-          if (picture) return picture;
-          // The flow takes one screenshot after another. Until it is done, the
-          // recording stays at what it showed before.
-          if (left === 0 && latest) return latest;
+          if (picture || left === 0) return picture;
         } catch (error) {
           // A session whose capture was overtaken by a navigation may not
           // answer again. The next picture gets a new one.
@@ -165,6 +170,8 @@ export function createWindowCamera(page: Page): WindowCamera {
             return page.screenshot(options);
           }
           const isLate = error instanceof Error && error.name === 'TimeoutError';
+          // The flow's take their time, and this one was waiting for them.
+          if (isLate && latest && others + resizes > seenBefore) return null;
           if (isLate || left === 0 || page.isClosed()) throw error;
           // A document that has only just arrived has nothing to show yet.
           await sleep(FRAME_MS);
