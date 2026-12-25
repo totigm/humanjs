@@ -208,7 +208,8 @@ async function pictureOf(
       if (!hasMoved || !hasTime || attempt === MAX_ATTEMPTS) return picture;
     } catch (error) {
       if (attempt === MAX_ATTEMPTS || page.isClosed() || !(await isGone(shown))) throw error;
-      // The page navigated meanwhile. Playwright waits for the next one.
+      // The page navigated meanwhile, and Playwright waits for the next document.
+      // Or its tab crashed, and then the attempts that are left fail as well.
       taken.last = undefined;
     } finally {
       shown?.dispose().catch(() => undefined);
@@ -219,7 +220,7 @@ async function pictureOf(
 
 type PageDocument = JSHandle<Document>;
 
-/** Whether the page has another document by now, or had none to give. */
+/** Whether the page has another document by now, or none: it had none to give, or it crashed. */
 async function isGone(shown: PageDocument | undefined): Promise<boolean> {
   if (!shown) return true;
   return shown.evaluate(() => false).catch(() => true);
