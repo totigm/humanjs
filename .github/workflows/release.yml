@@ -52,17 +52,31 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          # Two different consumers read the npm credential, under two different
-          # names, and both are required:
-          #   NODE_AUTH_TOKEN -> the .npmrc that actions/setup-node writes.
-          #   NPM_TOKEN       -> changesets/action's own check. Without it the
-          #                      action logs "No NPM_TOKEN found" and silently
-          #                      falls back to OIDC trusted publishing, which
-          #                      fails with an opaque E404 if npm has no trusted
-          #                      publisher configured for these packages.
-          # The secret must be a classic *Automation* token (or a granular token
-          # with read-write on @humanjs/*). A classic "Publish" token does not
-          # bypass 2FA and dies in CI with EOTP.
+          # Where a package's npm credential comes from, in the order
+          # `pnpm publish` tries (pnpm publishes by itself; no npm CLI is
+          # involved, so the npm version on the runner does not matter):
+          #
+          #   1. Trusted publishing. pnpm asks GitHub for an ID token (the
+          #      `id-token: write` permission above) and exchanges it with npm,
+          #      once per package. This wins whenever the package has a trusted
+          #      publisher on npmjs.com naming this repository and this
+          #      workflow file, even if a token is present too.
+          #   2. NODE_AUTH_TOKEN, through the .npmrc that actions/setup-node
+          #      writes. Only when npm refuses the exchange; the log then says
+          #      "Skipped OIDC".
+          #
+          # (2) is there for one case: the first publish of a new package. npm
+          # accepts a trusted publisher only for a package that already exists,
+          # so a new one goes out once with a token. Once every package has a
+          # trusted publisher the NPM_TOKEN secret should not exist; an unset
+          # secret does not get in the way of (1).
+          #
+          # When a token is needed it is a granular one: read-write on the
+          # @humanjs scope, "Bypass two-factor authentication" checked, and an
+          # expiry measured in days. Classic tokens are gone, and npm's docs
+          # give January 2027 for the end of token publishing altogether.
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_TOKEN: ${{ secrets.NPM_TOKEN }}
-          NPM_CONFIG_PROVENANCE: "true"
+          # Provenance. Trusted publishing attests it on its own. A token
+          # publish does only if told to, and pnpm reads its own variable for
+          # that: npm's NPM_CONFIG_PROVENANCE is ignored.
+          PNPM_CONFIG_PROVENANCE: "true"
