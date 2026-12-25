@@ -170,7 +170,7 @@ await clip.toGif('checkout.gif');
 
 `toPlaywright()` generates a real test: it runs `speed: process.env.CI ? 'instant' : …`, drops recorded `sleep()` pauses by default (`{ keepSleeps: true }` to keep them), and derives safe assertions (`toBeVisible` from reads, `toHaveValue` from captured inputs).
 
-**Captured inputs / passwords:** typed values are recorded into the timeline and code exports by default so generated scripts are runnable, **except `input[type="password"]` values, which are always masked**. Don't hand-edit a real secret back into an exported file — read it from an env var (`process.env.APP_PASSWORD`) instead. Set `captureInputs: false` on `record()` to capture no input values at all.
+**Captured inputs / passwords:** typed values are recorded into the timeline and code exports by default so generated scripts are runnable, **except passwords, one-time codes and card numbers, which are always masked** (by the field's `type` and `autocomplete`). Don't hand-edit a real secret back into an exported file — read it from an env var (`process.env.APP_PASSWORD`) instead. Set `captureInputs: false` on `record()` to capture no input values at all.
 
 ## Not in scope — do not frame HumanJS this way
 

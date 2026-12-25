@@ -103,10 +103,36 @@ export interface HumanAction {
   readonly params?: Readonly<Record<string, unknown>>;
 }
 
+/**
+ * A target that moved while the cursor was on its way to it.
+ *
+ * A humanized action aims, travels, then commits — and a page can reflow in
+ * between: an image finishes loading, a banner slides in, a list re-sorts.
+ * The adapter notices, re-aims so the action still lands on the element that
+ * was asked for, and reports the distance here.
+ *
+ * Worth surfacing because the person the motion stands in for cannot re-aim
+ * mid-reach: where a shift is reported, a real user would have clicked
+ * whatever slid under their cursor.
+ */
+export interface TargetShift {
+  /** Horizontal distance the aim point moved, in CSS pixels. Positive is right. */
+  readonly dx: number;
+  /** Vertical distance the aim point moved, in CSS pixels. Positive is down. */
+  readonly dy: number;
+}
+
 /** Outcome of a completed action, passed to `afterAction`. */
 export interface ActionResult {
   /** Echo of the originating action's `type`. */
   readonly type: ActionType;
   /** Wall-clock duration in milliseconds. */
   readonly durationMs: number;
+  /**
+   * Present only when the action's target moved during the approach — one
+   * entry per time the cursor had to re-aim, in order. Absent on a page that
+   * held still, and always absent in `speed: 'instant'`, which has no
+   * approach to be overtaken during.
+   */
+  readonly targetShifts?: readonly TargetShift[];
 }

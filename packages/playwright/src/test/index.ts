@@ -25,10 +25,17 @@
  * // Customize for a file (or a whole project via playwright.config.ts):
  * test.use({ humanOptions: { personality: 'distracted', speed: 'human' } });
  * ```
+ *
+ * When a humanized action's target moves while the cursor is on its way —
+ * the layout shifted under it — the action is re-aimed and still passes, and
+ * the test gets a `target shifted` annotation saying how far. It shows up in
+ * the HTML report next to the test. Runs at `speed: 'instant'` (the CI
+ * default) have no approach, so they never produce one.
  */
 
 import { test as base } from '@playwright/test';
 import { type CreateHumanOptions, createHuman, type Human } from '../index';
+import { targetShiftReporter } from '../target-shift';
 
 /** Test-scoped fixtures added by `@humanjs/playwright/test`. */
 export interface HumanFixtures {
@@ -67,6 +74,17 @@ export const test = base.extend<HumanFixtures & HumanOptions>({
       // screenshots; shown locally where you actually watch the run.
       cursor: !process.env.CI,
       ...humanOptions,
+      // A target that moved under the cursor is re-aimed and the step
+      // passes — but it is exactly the kind of thing a humanized run exists
+      // to notice, so leave a note on the test where the report will show it.
+      // Listed before the caller's plugins, and merged rather than replaced,
+      // so `humanOptions.plugins` keeps working unchanged.
+      plugins: [
+        targetShiftReporter((description) => {
+          testInfo.annotations.push({ type: 'target shifted', description });
+        }),
+        ...(humanOptions.plugins ?? []),
+      ],
     });
     await use(human);
   },

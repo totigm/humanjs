@@ -164,9 +164,12 @@ function StepRow({
             className="value"
             defaultValue={step.inputValue ?? ''}
             placeholder={step.inputValue === undefined ? '(masked)' : ''}
-            onBlur={(e) =>
-              send({ type: 'update', id: step.id, patch: { inputValue: e.target.value } })
-            }
+            onBlur={(e) => {
+              // Tabbing through a masked field must leave it masked: sending
+              // its empty text would record that the password is "".
+              if (e.target.value === (step.inputValue ?? '')) return;
+              send({ type: 'update', id: step.id, patch: { inputValue: e.target.value } });
+            }}
           />
         )}
 
