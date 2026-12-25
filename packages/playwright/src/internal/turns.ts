@@ -94,7 +94,9 @@ export function startTurns(page: Page, areNeeded = () => true): Turns & { end():
 
         const wasAtRest = stillPictures >= AT_REST_AFTER;
         stillPictures = (await hasLeft(page, from)) ? 0 : stillPictures + 1;
-        return wasAtRest && stillPictures === 0 ? await take() : picture;
+        if (!wasAtRest || stillPictures > 0) return picture;
+        // One that is off is still better than none.
+        return await take().catch(() => picture);
       } finally {
         finish();
       }
@@ -117,6 +119,8 @@ export function startTurns(page: Page, areNeeded = () => true): Turns & { end():
       if (captured.get(page) === turns) captured.delete(page);
     },
   };
+  // With two captures of one page, the steps take turns with the last to start.
+  // Those of the other can be off again, but nobody waits for them.
   captured.set(page, turns);
   return turns;
 }

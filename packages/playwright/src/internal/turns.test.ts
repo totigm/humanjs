@@ -216,6 +216,15 @@ describe('taking turns', () => {
       ]);
     });
 
+    it('keeps the first picture when there is no other to be had', async () => {
+      let y = 0;
+      const turns = startTurns(makePage(undefined, () => y++));
+      const take = vi.fn(() => Promise.reject(new Error('Unable to capture screenshot')));
+      take.mockImplementationOnce(() => Promise.resolve('first') as Promise<never>);
+      expect(await turns.picture<string>(take)).toBe('first');
+      expect(take).toHaveBeenCalledTimes(2);
+    });
+
     it('has it taken once when it keeps moving', async () => {
       expect(await shoot(6, () => true)).toEqual([2, 1, 1, 1, 1, 1]);
       expect(await shoot(6, (picture) => picture % 2 === 0)).toEqual([2, 1, 1, 1, 1, 1]);
