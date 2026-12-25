@@ -20,7 +20,7 @@ What HumanJS deliberately does *not* do: defeat sophisticated bot detection. Ste
 
 The closest existing project is **ghost-cursor**: Puppeteer-only, focused on coordinate generation (Bezier curves + Fitts's Law). Excellent at what it does, MIT-licensed, well-maintained.
 
-HumanJS does not compete with ghost-cursor on coordinate math. The math is sound and reusable — HumanJS uses ghost-cursor's `path()` (or an equivalent) under the hood. The differentiation is everything *above* the coordinate math:
+HumanJS does not compete with ghost-cursor on coordinate math. The math is sound and reusable: HumanJS reimplements its path approach in TypeScript over a seeded generator, with [credit](../THIRD_PARTY_NOTICES.md). The differentiation is everything *above* the coordinate math:
 
 - Native Playwright integration (Playwright is now the dominant stack for testing and AI agents)
 - Typing rhythm, reading dwell, scroll behavior — interaction layers ghost-cursor doesn't address
@@ -54,8 +54,8 @@ The most important architectural decision. Even if v1 ships no plugins, the cont
 ```ts
 interface HumanPlugin {
   name: string;
-  install(human: HumanInstance): void;
-  // hooks: beforeAction, afterAction, etc.
+  install?(context: PluginContext): void | Promise<void>; // { personality, rng }
+  // hooks: beforeAction, afterAction, onError — they observe, they do not change an action
 }
 
 await createHuman(page, { plugins: [...] });
@@ -112,7 +112,7 @@ Only gestures the browser really honors are emulated. In emulated mobile Chromiu
 We evaluated thin `wrap()` adapters for the popular agent frameworks and decided against shipping them:
 
 - **Browser Use** is Python-first — there's no clean way to wrap it from a TypeScript package.
-- **Stagehand v3** went CDP-native: its `act()` / `agent()` dispatch raw Chrome DevTools Protocol input events through an internal engine ("understudy"), bypassing Playwright entirely. HumanJS humanizes by intercepting Playwright `Page` / mouse / keyboard calls — and in v3 there's nothing to intercept, so a wrapper cannot humanize Stagehand's actions. The only fallback (`observe()` to get an xpath, then execute it yourself via HumanJS) is a ~10-line user recipe, doesn't cover `agent()`, and isn't worth a maintained package.
+- **Stagehand v3** went CDP-native: its `act()` / `agent()` dispatch raw Chrome DevTools Protocol input events through an internal engine ("understudy"), bypassing Playwright entirely. HumanJS humanizes by driving Playwright's `Page`, mouse and keyboard itself. In v3 the actions never pass through them, so a wrapper cannot humanize them. The only fallback (`observe()` to get an xpath, then execute it yourself via HumanJS) is a ~10-line user recipe, doesn't cover `agent()`, and isn't worth a maintained package.
 
 So HumanJS integrates with AI agents through two surfaces, each targeting a different audience:
 
@@ -122,7 +122,7 @@ A standalone MCP server. AI agents that speak MCP (Claude with browser tools, Pl
 
 ```bash
 npx @humanjs/mcp
-# Exposes tools: human_click, human_type, human_read, human_record, ...
+# Exposes tools: human_click, human_type, human_read, human_start_recording, ...
 ```
 
 It requires no code changes in the agent — any MCP-capable agent gets humanization for free.
@@ -141,8 +141,8 @@ In-code recording of a programmatic session, exportable to three formats:
 
 ```ts
 const rec = await human.record(async () => {
-  await human.goto('/checkout');
-  await human.click('Buy now');
+  await human.goto('https://your-app.com/checkout');
+  await human.click('role=button[name="Buy now"]');
 });
 
 rec.toVideo('checkout.mp4');           // for demos and bug repros
@@ -209,5 +209,5 @@ Built-in presets stay limited to four. Adding more presets without strong justif
 - ESM-first; dual-publish CJS where needed via `tsup`.
 - Public APIs use named exports only — never default.
 - Internal types prefixed with `_` are unstable and undocumented.
-- Tests `*.test.ts` colocated with source; e2e in `e2e/` with Playwright.
+- Tests `*.test.ts` colocated with source. What a browser has to confirm goes in `*.integration.test.ts`, run against real Chromium with `pnpm test:integration`.
 - Conventional commits, one logical change per commit.

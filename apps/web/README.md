@@ -2,7 +2,7 @@
 
 The humanjs.dev landing page. Next.js 16 + Tailwind v4 + bespoke components.
 
-See [`docs/LANDING_PLAN.md`](../../docs/LANDING_PLAN.md) for the design system, IA, motion spec, and implementation phases.
+[`docs/LANDING_PLAN.md`](../../docs/LANDING_PLAN.md) is the original plan, kept for the reasoning behind the design.
 
 ## Develop
 

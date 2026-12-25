@@ -1,5 +1,6 @@
 import type { CapturedAction } from '../capture/types';
 import { inferSelectors } from './selectors';
+import { SensitiveFields } from './sensitive';
 
 declare global {
   interface Window {
@@ -126,6 +127,7 @@ export function installRecorder(): void {
 
   // --- Text input: capture via `input` (reliable on SPA fields), debounced,
   // and flushed before any other action so [type, click] order is preserved.
+  const sensitive = new SensitiveFields(document);
   let pendingType: PendingType | null = null;
   let typeTimer: ReturnType<typeof setTimeout> | undefined;
 
@@ -200,9 +202,10 @@ export function installRecorder(): void {
       let masked = false;
       if (el instanceof HTMLInputElement && TEXT_INPUT_TYPES.has(el.type)) {
         value = el.value;
-        masked = el.type === 'password';
+        masked = sensitive.has(el);
       } else if (el instanceof HTMLTextAreaElement) {
         value = el.value;
+        masked = sensitive.has(el);
       } else if (el instanceof HTMLElement && el.isContentEditable) {
         value = el.textContent ?? '';
       }
