@@ -46,6 +46,7 @@
     "dev": "tsup --watch",
     "dev:dashboard": "vite",
     "test": "vitest run --passWithNoTests",
+    "test:integration": "vitest run -c vitest.integration.config.ts",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.injected.json && tsc --noEmit -p dashboard/tsconfig.json",
     "lint": "biome check .",

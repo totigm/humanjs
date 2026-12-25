@@ -15,6 +15,14 @@ export interface Step extends TimelineEvent {
 
 export type AssertKind = 'visible' | 'text' | 'url';
 
+/**
+ * The longest a value can be, as captured and as edited, and the longest that
+ * anything else in a command can: a selector, a label, a variable name. The
+ * dashboard's inputs stop there, so that no edit is refused or too big to send.
+ */
+export const MAX_VALUE = 100_000;
+export const MAX_TEXT = 4_000;
+
 /** Fields an `update` command can change on a step. */
 export interface StepPatch {
   /** Chosen selector (from the ranked candidates). */
@@ -33,11 +41,24 @@ export interface StepPatch {
  */
 export type ReplayStatus = 'running' | 'pass' | 'fail' | 'skipped';
 
+/**
+ * Whether new actions still become steps: `live` while the recording window is
+ * open, `full` when the recording holds as many steps as it can, `closed` once
+ * the window is gone. Editing, replaying and exporting work in all three.
+ */
+export type RecordingStatus = 'live' | 'full' | 'closed';
+
+/** What the CLI has a browser window open for. It does one of these at a time. */
+export type Activity = 'replay' | 'export';
+
 /** CLI → dashboard. */
 export type ServerMessage =
   | {
       readonly type: 'state';
       readonly targetUrl: string;
+      readonly recording: RecordingStatus;
+      /** What is running now, or null when a replay or a video export can start. */
+      readonly activity: Activity | null;
       readonly steps: readonly Step[];
       readonly personality: string;
       readonly personalities: readonly string[];
