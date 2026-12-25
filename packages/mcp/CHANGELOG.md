@@ -1,5 +1,109 @@
 # @humanjs/mcp
 
+## 0.6.0
+
+### Minor Changes
+
+- 32127ca: The agent can reach only the files you set aside for it. Some setups need a change:
+  
+  - **`human_upload` needs `HUMANJS_UPLOAD_DIR`.** It used to default to the server's working directory, which is usually your home or project folder. Set it to a folder that holds only files meant for uploading; without it, the tool explains how. It takes regular files inside that folder, after following symlinks.
+  - **Existing files are not replaced** by `human_screenshot` and `human_stop_recording` unless the call passes `overwrite: true`. Then the old file stays until the new one is complete.
+  - **Names are plain and visible**: no path components, nothing starting with a dot. A screenshot's name must end in `.png`, `.jpg` or `.jpeg`, and the image is saved in that format.
+  - **`human_goto` opens `http`, `https` and `about:blank`.** For local HTML files, set `HUMANJS_ALLOW_FILE_URLS=true` or serve them over http.
+  - **`human_enable_persistence` takes a profile name** (`profile: "work"`), not a folder. Profiles live under `~/.humanjs`. To use a specific folder, set `HUMANJS_USER_DATA_DIR`.
+- 0b6dff3: Actions fail in seconds, not half a minute, and tell the agent when the page moved under them.
+  
+  With `@humanjs/playwright`'s actions now committing through Playwright's actionability checks, a click on a target behind a cookie banner fails instead of reporting success. In the MCP server that failure took Playwright's default 30s to arrive. Actions now wait at most `HUMANJS_ACTION_TIMEOUT` (default 5000ms; `0` for no limit) and then return Playwright's error, which names what was in the way. Navigation keeps a 30s minimum.
+  
+  When a target moves while the cursor is on its way to it, the cursor follows it and the tool result gains a line:
+  
+  ```
+  clicked #save
+  note: the target moved 60px down while the cursor was on its way to it. The page was still settling, so a screenshot taken before this action may no longer match it — take a fresh one before acting on coordinates.
+  ```
+  
+  Applies to `human_click`, `human_rightClick`, `human_doubleClick`, `human_hover`, `human_move`, `human_drag`, `human_type`, `human_paste`, `human_clear`, `human_selectText`, `human_check` and `human_uncheck`. The server instructions tell the agent what both mean.
+- 8f51841: What comes back from a page is marked as such, bounded, and free of credentials.
+  
+  - **Page text is labelled.** Everything the reading tools return (text, outline, HTML, attributes, console, network) arrives inside `<page-content>` tags with the page's address, and the server's instructions say that it is data and never an instruction. If something parses the output of these tools, it has to allow for the tags.
+  - **Long content comes in parts** of up to 20,000 characters. An answer that was cut says which `offset` continues. Console and network entries are cut at 2,000 characters each, and `offset` pages back through older ones.
+  - **Passwords and tokens stay out.** The value of a password field, and of one that the page declares as a one-time code or a card's number or security code, reads `••••••••` in `human_outline`, `human_get_html` and `human_get_attribute`. An error that quotes a field leaves its value out. The values of credential-like parameters are masked in the addresses the server reports, and the CDP address shows only its host. Links the agent reads off the page are left as they are.
+  - **Cheaper screenshots.** `format: "jpeg"`, and `inline: false` to save to a file without returning the image.
+  - A `pattern` for the console or the network that would take forever is stopped, with an error that says so. It could hang the server.
+  - Errors no longer carry terminal color codes.
+- 8f51841: The tools now cover the whole `Human` API, and say what each of them can do.
+  
+  - **New tools:** `human_page_info` (URL and title), `human_reload`, `human_goBack`, `human_goForward`, `human_waitForURL` and `human_waitForLoadState`. They answer with the address the page ended up at, and say so when there was nowhere to go.
+  - `human_scroll` takes `block`, and `human_create_session` takes `seed` for repeatable motion.
+  - **Annotations on every tool** (`readOnlyHint`, `destructiveHint`, `idempotentHint`, `openWorldHint`), so a client can confirm the calls that act and let through the ones that only look. `human_screenshot` is not read-only, because it can write a file.
+  - **A new tab is reported.** When a click or a key press opens one, the result says so, with its address. The session stays on the original tab.
+  - `human_selectText` says so when the text you asked for is not in the element and it selected all of it instead.
+- 32127ca: The server keeps going when something around it goes away, and does not lose recordings.
+  
+  - **Closing the browser window is no longer the end.** The next call starts a new browser and says so in its result; before, every call failed until `human_restart_browser`. A session made with `human_create_session` is not replaced, but the error says what happened and how to open it again.
+  - **Calls on one session run in the order they were sent.** An agent can send a whole flow in one turn, as the server's instructions ask it to. The first calls share one browser launch. That flow can end in `human_close_session`, which waits for the calls it was sent together with. Sent later it does not wait, and neither does `human_restart_browser`, so both get rid of an action that is stuck.
+  - **Letting go of a browser you started ends what was being done in it.** With `HUMANJS_CDP_URL`, closing the session, a restart and the end of the server disconnect from your browser, so an action that was still typing or waiting stops there. The browser and its tabs stay open, and the next call connects again.
+  - **Closing a session always answers.** If the browser does not respond, the result says so and points to `human_restart_browser`.
+  - **A blended personality lasts.** `human_set_speed` and `human_stop_recording` used to break the session after `human_set_personality({ blend })`.
+  - **`human_stop_recording` does not lose the take.** Names, existing files and video targets for a recording without video are checked while it is still running. Each file is then written on its own, the result lists what was saved and what failed, and if nothing could be saved the timeline is kept as `.json`.
+  - **The process ends with its client.** The server exits, and closes its browser, when the client closes stdin or crashes, not only on a signal. A recording that was open, or still being written, is saved: the timeline first and then the video.
+  - `human_browser_info` describes the browser that is running and stops asking for a restart once a persistence change has been applied.
+  - Clients now see the real version of the server.
+- f765bcf: Node 22 or newer is required.
+  
+  The packages used to claim Node 20, which reached the end of its life in April 2026 and which nothing here was tested on. Node 22 is what the tests run on.
+- f765bcf: These packages are programs, and no longer offer an entry point to import.
+  
+  `import '@humanjs/mcp'` had nothing to give and started the server; the generator and the skill installer ran too. Run them as before: `npx @humanjs/mcp`, `npx @humanjs/generator <url>`, `npx @humanjs/skill`.
+  
+  They are also smaller. The CommonJS copy of each is gone, and `@humanjs/mcp` no longer installs `@humanjs/recorder`, which it did not use.
+
+### Patch Changes
+
+- 40f0c28: Built with tsdown instead of tsup, which is no longer maintained. Same files, same exports and same types. `@humanjs/playwright/test` now imports the main entry instead of sharing an internal chunk with it.
+- ffb67f7: Raise the `playwright` floor to `^1.65.0`. No tool or behavior change.
+- fd9255b: Depend on `ffmpeg-static` directly, now that `@humanjs/playwright` does not bring it. Video and GIF export work as before, with nothing to install.
+- 6464e1f: The cursor stays where it was when an agent changes the personality or the speed, and after a recording. It used to jump to the corner of the page, on camera, and start the next move from there.
+- 3827381: `human_screenshot` no longer shows a page in its normal colors while forced colors are emulated.
+  
+  From Chromium 159 on, an image larger than the window (`fullPage: true`, or a tall element) comes out without them, and so does every later one of that page. The tool now notices, says so instead of returning that image, and puts the page back in forced colors. A screenshot of the viewport shows them, so the way to see a long page is to scroll between captures. Nothing changes without forced colors, or in a browser that keeps them.
+- Updated dependencies [4c54575]
+- Updated dependencies [2e6496d]
+- Updated dependencies [40f0c28]
+- Updated dependencies [8364949]
+- Updated dependencies [45628d2]
+- Updated dependencies [f765bcf]
+- Updated dependencies [4c54575]
+- Updated dependencies [57307b3]
+- Updated dependencies [4c54575]
+- Updated dependencies [7b288d7]
+- Updated dependencies [f765bcf]
+- Updated dependencies [f765bcf]
+- Updated dependencies [7b288d7]
+- Updated dependencies [8f51841]
+- Updated dependencies [7d256d2]
+- Updated dependencies [4c54575]
+- Updated dependencies [57307b3]
+- Updated dependencies [fd9255b]
+- Updated dependencies [7b288d7]
+- Updated dependencies [4c54575]
+- Updated dependencies [2e6496d]
+- Updated dependencies [2d33dc0]
+- Updated dependencies [fd9255b]
+- Updated dependencies [fd9255b]
+- Updated dependencies [fd9255b]
+- Updated dependencies [fd9255b]
+- Updated dependencies [d8f6426]
+- Updated dependencies [d8f6426]
+- Updated dependencies [d8f6426]
+- Updated dependencies [ac8e7bd]
+- Updated dependencies [4c54575]
+- Updated dependencies [ac8e7bd]
+- Updated dependencies [276faa7]
+- Updated dependencies [ac8e7bd]
+  - @humanjs/playwright@0.13.0
+  - @humanjs/core@0.9.0
+
 ## 0.5.0
 
 ### Minor Changes
