@@ -15,11 +15,11 @@
   "dependencies": {
     "@humanjs/core": "workspace:^",
     "@vercel/analytics": "^2.0.1",
-    "@vercel/speed-insights": "^2.0.0",
+    "@vercel/speed-insights": "^2.1.1",
     "clsx": "^2.1.1",
     "framer-motion": "^14.12.0",
-    "lucide-react": "^1.72.0",
-    "next": "^16.4.6",
+    "lucide-react": "^1.94.0",
+    "next": "^16.5.3",
     "react": "^19.3.0",
     "react-dom": "^19.3.0"
   },
