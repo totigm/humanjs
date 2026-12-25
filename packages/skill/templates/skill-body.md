@@ -225,15 +225,17 @@ Only when the user asks for it: **what runs there acts with their accounts**, on
 import { createHuman, openInMyBrowser } from '@humanjs/playwright'; // needs Playwright 1.61
 
 const { page, close } = await openInMyBrowser(); // or { browser: 'dia' }
-const human = await createHuman(page);
-await human.goto('https://your-app.com/dashboard');
-await close();
+try {
+  const human = await createHuman(page);
+  await human.goto('https://your-app.com/dashboard');
+} finally {
+  await close(); // without it the window stays there
+}
 ```
 
 `record({ myBrowser: true }, fn)` of `@humanjs/recorder` does the same for a recording, and `--my-browser` for the commands below, except `check`.
 
 - **The user has two things to do, and you cannot do them:** once, tick the checkbox at `chrome://inspect/#remote-debugging`; and each time something connects, choose Allow in the browser. The steps are written to stderr while it waits, so pass them on.
-- Always `close()`, also when the flow fails (`try … finally`), or the window stays there.
 - The page has the size of the window, so do not set a viewport. `page.context()` is their profile: `clearCookies()` signs them out.
 - For a test, a CI run or anything that needs a clean start, launch a browser instead.
 
