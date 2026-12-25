@@ -20,9 +20,8 @@
  * In every case the reader gets a sentence and a command, never Playwright's
  * stack trace. Anything this module does not recognise is rethrown untouched.
  *
- * Every command opens its browser through here — directly with
- * {@link launchBrowser}, or inside the recorder with {@link record} — so
- * the handling cannot be forgotten at one call site.
+ * Every command opens its browser through {@link launchBrowser}, so the
+ * handling cannot be forgotten at one call site.
  *
  * The download mirrors `withBrowserInstall` in `@humanjs/mcp`
  * (`packages/mcp/src/session.ts`). It is repeated rather than shared on
@@ -36,12 +35,6 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { chromium } from '@humanjs/playwright';
-import {
-  type RecordCallback,
-  type Recording,
-  type RecordOptions,
-  record as recordSession,
-} from '@humanjs/recorder';
 import type { Browser } from 'playwright';
 import { parseArgs } from './args';
 import { onEarlyExit } from './exit';
@@ -295,29 +288,22 @@ function instructionFor(error: unknown, attempt: Attempt, host: Host): SetupErro
 interface Attempt {
   /** Whether a window was asked for. */
   readonly headless: boolean;
-  /**
-   * False once the caller's own code has started running against the
-   * browser. From then on a failure belongs to that code: it is neither
-   * relabelled nor retried, since running a flow twice repeats whatever it
-   * already did to the page.
-   */
-  readonly stillOpening?: () => boolean;
 }
 
 /**
- * Runs something that opens a browser, turning the two known first-run
- * failures into a download or an instruction.
+ * Runs something that opens a browser, turning the known first-run failures
+ * into a download or an instruction.
  *
- * Exported for its tests; commands use {@link launchBrowser} and
- * {@link record}.
+ * It may run `open` twice, so nothing but the opening belongs in there: a
+ * flow run a second time would repeat whatever it had already done.
+ *
+ * Exported for its tests; commands use {@link launchBrowser}.
  */
 export async function opening<T>(
   open: () => Promise<T>,
   attempt: Attempt,
   host: Host = thisHost(),
 ): Promise<T> {
-  const stillOpening = attempt.stillOpening ?? (() => true);
-
   // Known before a process is spawned, so say it before spawning one.
   if (!attempt.headless && lacksDisplay(host.platform, host.env)) {
     throw new SetupError(noDisplayMessage(host.argv));
@@ -326,7 +312,6 @@ export async function opening<T>(
   try {
     return await open();
   } catch (error) {
-    if (!stillOpening()) throw error;
     const instruction = instructionFor(error, attempt, host);
     if (instruction) throw instruction;
     if (classifyLaunchError(error) !== 'missing-browser') throw error;
@@ -335,7 +320,6 @@ export async function opening<T>(
     try {
       return await open();
     } catch (retryError) {
-      if (!stillOpening()) throw retryError;
       // The usual sequel on a bare Linux image: now that Chromium exists,
       // it turns out it cannot load.
       const next = instructionFor(retryError, attempt, host);
@@ -367,24 +351,4 @@ export function launchBrowser(options: {
   const { headless, highContrast } = options;
   const args = highContrast ? ['--force-high-contrast'] : [];
   return opening(() => chromium.launch({ headless, args }), options);
-}
-
-/**
- * `record()` from `@humanjs/recorder`, with the same first-run handling.
- *
- * The recorder launches its own browser, so the launch cannot be wrapped
- * from outside without also wrapping the callback. The flag is what keeps
- * the two apart: once the callback has been entered the browser is plainly
- * open, and whatever goes wrong next is the flow's to report.
- */
-export function record(options: RecordOptions, fn: RecordCallback): Promise<Recording> {
-  let entered = false;
-  return opening(
-    () =>
-      recordSession(options, (human, page) => {
-        entered = true;
-        return fn(human, page);
-      }),
-    { headless: options.headless ?? false, stillOpening: () => !entered },
-  );
 }

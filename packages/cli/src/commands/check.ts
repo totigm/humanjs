@@ -21,12 +21,14 @@
  * implying a verdict it cannot support.
  */
 
-import { mkdir, writeFile } from 'node:fs/promises';
+import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright';
 import type { CliOptions } from '../args';
 import { launchBrowser } from '../browser';
+import { errorPageLine } from '../error-page';
 import type { MediaSettings } from '../media';
+import { openContext } from '../session';
 
 /** Where the screenshots land when `--out` is not given. */
 export const DEFAULT_OUT_DIR = 'humanjs-check';
@@ -175,14 +177,8 @@ async function capture(
   media: MediaSettings | null,
   options: CliOptions,
 ): Promise<Capture> {
-  // On the context, so a page that reads the preference once at boot sees it.
-  const context = await browser.newContext({
-    viewport: options.viewport,
-    ...BASELINE_MEDIA,
-    ...media,
-  });
+  const context = await openContext(browser, options, { ...BASELINE_MEDIA, ...media });
   try {
-    if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
     const page = await context.newPage();
     // Paused before the first script runs, not after load: a clock that
     // runs in real time until the capture puts every timer-driven element
@@ -313,8 +309,6 @@ export async function measureMovement(
 /** Returns false when what answered was an error page. */
 export async function runCheck(url: string, options: CliOptions): Promise<boolean> {
   const outDir = options.outDir ?? DEFAULT_OUT_DIR;
-  await mkdir(outDir, { recursive: true });
-
   const { headless } = options;
   const browser = await launchBrowser({ headless });
   const load = async (media: MediaSettings | null): Promise<Capture> => {
@@ -361,9 +355,7 @@ export async function runCheck(url: string, options: CliOptions): Promise<boolea
   }
 
   console.log(`\nchecked ${url} at ${options.viewport.width}×${options.viewport.height}\n`);
-  if (failedWith !== null) {
-    console.log(`The site answered ${failedWith}, so this is its error page.\n`);
-  }
+  if (failedWith !== null) console.log(`${errorPageLine(failedWith)}\n`);
   const movementLine = describeMovement(movement);
   if (movementLine) console.log(`${movementLine}\n`);
   for (const result of results) console.log(describeResult(result, movement));

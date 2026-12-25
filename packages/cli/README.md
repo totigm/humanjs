@@ -28,6 +28,8 @@ Two machines it cannot fix for you, and says so instead of printing a stack trac
 
 ## Commands
 
+Where a command takes a URL, `example.com` and `localhost:3000` work as typed: a missing scheme is `https`, or `http` for your own machine.
+
 ### `demo <url>`
 
 Drives any page the way a person would skim it.
@@ -44,7 +46,7 @@ Every step is optional at runtime: a page with no heading, nothing to scroll, or
 Records the same tour twice — once as straight Playwright, once humanized — and stacks them side by side into one video.
 
 ```bash
-npx @humanjs/cli compare https://tu-app.com --record before-after.mp4
+npx @humanjs/cli compare https://example.com --record before-after.mp4
 ```
 
 ```
@@ -53,19 +55,19 @@ recording the HumanJS lane (careful)…
 combining…
 
   before-after.mp4
-  Playwright 1.9s · HumanJS 8.6s (4.4× longer, and that is the point)
+  Playwright 2.2s · HumanJS 13.3s (6.2× longer, and that is the point)
 ```
 
 The robotic lane is not a caricature: it is `speed: 'instant'`, the documented mode that bypasses humanization and runs as plain Playwright. Both lanes execute the identical tour, so the only variable on screen is the motion.
 
-The lanes rarely last the same time, and that asymmetry is the message — the robotic side finishes early and **holds on its final frame** while the other is still moving. Writes `humanjs-compare.mp4` unless you pass `--record`.
+The lanes rarely last the same time, and that asymmetry is the message — the robotic side finishes early and **holds on its final frame** while the other is still moving. Writes `humanjs-compare.mp4` unless you pass `--record`, which takes an `.mp4`, a `.webm` or a `.gif`. A GIF is made to be embedded: at most 1200 pixels wide, 15 frames a second. Each lane has a pace of its own, so it does not take `--speed`.
 
 ### `check <url>`
 
 Renders the page under each accessibility and theming condition a real machine can be in, writes a screenshot of each, and reports which ones the page actually responds to.
 
 ```bash
-npx @humanjs/cli check https://tu-app.com
+npx @humanjs/cli check https://example.com
 ```
 
 ```
@@ -73,7 +75,7 @@ checked https://example.com at 1280×800
 
   baseline       humanjs-check/baseline.png
   dark           humanjs-check/dark.png
-                 identical to baseline — the page may have no branch for it
+                 renders differently from baseline
   forced-colors  humanjs-check/forced-colors.png
                  renders differently from baseline
   reduced-motion humanjs-check/reduced-motion.png
@@ -81,7 +83,7 @@ checked https://example.com at 1280×800
                  humanjs demo <url> --reduced-motion --record motion.mp4
 ```
 
-Four screenshots on their own are four screenshots you have to compare by eye. The comparison is the point: **a condition that renders the same as baseline is a page that very likely has no branch for it**, which is a finding you can act on.
+Four screenshots on their own are four screenshots you have to compare by eye. The comparison is the point: **a condition reported as identical to baseline is a page that very likely has no branch for it**, which is a finding you can act on.
 
 The baseline is light with no accessibility preference set — what a fresh browser reports — whatever your own machine is set to. Each condition changes one thing from there.
 
@@ -91,15 +93,15 @@ An error page is not the page you asked about. When the site answers with one, t
 
 Reduced motion is the honest exception, and the command says so rather than implying a verdict it cannot support. The difference there is in movement, not layout, so proving it needs a recording — see below.
 
-Writes to `humanjs-check/` unless you pass `--out <dir>`.
+Writes to `humanjs-check/` unless you pass `--out <dir>`. With [several sizes](#checking-several-sizes-at-once), each one gets a folder of its own in there.
 
 ### `replay <timeline.json>`
 
 Re-runs a recorded session and reports whether it still works.
 
 ```bash
-npx @humanjs/cli demo https://tu-app.com --record flow.json   # capture
-npx @humanjs/cli replay flow.json --headless                  # verify
+npx @humanjs/cli demo https://example.com --record flow.json   # capture
+npx @humanjs/cli replay flow.json --headless --timeout 3000   # verify
 ```
 
 ```
@@ -107,13 +109,15 @@ replaying flow.json — 6 steps (careful, human)
 
   ✓  1  goto
   ✓  2  sleep
-  ✗  3  hover
-        locator.boundingBox: Timeout 3000ms exceeded.
+  ✓  3  read
+  ✓  4  sleep
+  ✗  5  hover
+        locator.waitFor: Timeout 3000ms exceeded.
 
-  FAIL  step 3 of 6 (hover) · 5.3s
+  FAIL  step 5 of 6 (hover) · 13.6s
 ```
 
-**It exits 1 on the first failed step**, which is the whole point — it drops into a CI job with no test framework and no code. A clean run exits 0.
+**It exits 1 on the first failed step**, which is the whole point — it drops into a CI job with no test framework and no code. A clean run exits 0. A step that opens a page fails when the site answers with an error page (404, 500): the page is there, and it is not the one that was recorded.
 
 The personality, speed and seed the timeline was recorded with are reused unless you override them. A run captured as `distracted` replays differently under `careful`, so reproducing the original conditions is the only sane default for a regression check.
 
@@ -139,11 +143,22 @@ npx @humanjs/cli run flow.ts --record login.spec.ts --headless
 
 `.ts` files run directly — no build step, no tsconfig. A named `run` export works as well as the default one. The flow receives `(human, page)`, so the raw Playwright `Page` is there when you need it.
 
+`--record flow.ts` writes a flow of this same form, from any command, so a tour or a replay can be turned into a script to edit and run:
+
+```bash
+npx @humanjs/cli demo https://example.com --record tour.ts
+npx @humanjs/cli run tour.ts
+```
+
+The scripts that `recording.toHumanJS()` writes in the library are programs that open their own browser. Run those with `npx tsx`, or export them with `{ flow: true }`.
+
 ## Options
+
+A command refuses a flag it does nothing with, rather than ignoring it. `demo`, `run` and `replay` take all of these but `--out`; `compare` takes the same without `--speed`; `check` takes `--viewport`, `--timeout`, `--out`, `--headed` and `--headless`.
 
 | Option | Purpose |
 |---|---|
-| `--record <file>` | Also record the session. The extension picks the format: `.mp4` `.webm` `.gif` `.json` (timeline) `.ts` (HumanJS script) `.spec.ts` (Playwright test) |
+| `--record <file>` | Also record the session. The extension picks the format: `.mp4` `.webm` `.gif` `.json` (timeline) `.ts` (HumanJS flow, for `run`) `.spec.ts` (Playwright test) |
 | `--personality <name>` | `careful` · `fast` · `distracted` · `precise` (default `careful`) |
 | `--speed <pace>` | `human` · `fast` · `instant` (default `human`) |
 | `--seed <string>` | Deterministic run — same seed, same trajectory, every time |
@@ -153,30 +168,34 @@ npx @humanjs/cli run flow.ts --record login.spec.ts --headless
 | `--forced-colors` | Render under `forced-colors: active` (Windows High Contrast) |
 | `--out <dir>` | Where `check` writes its screenshots (default `humanjs-check`) |
 | `--timeout <ms>` | Per-action timeout. Playwright's default is 30000, which makes a failing CI step wait half a minute to report something it knew immediately |
-| `--headless` | Run without a window. The default is headed, because the point of `demo` is watching it |
+| `--headed`, `--headless` | With a window, or without one. The default is headed, because the point of `demo` is watching it |
 | `-h`, `--help` | Usage |
 | `-v`, `--version` | Version |
 
 ## Testing the reduced-motion path
 
-Every command takes `--reduced-motion`, `--color-scheme <light|dark>` and `--forced-colors`, applied before the first navigation so a page that reads the preference once at boot still sees it.
+`demo`, `compare`, `run` and `replay` take `--reduced-motion`, `--color-scheme <light|dark>` and `--forced-colors`, applied before the first navigation so a page that reads the preference once at boot still sees it.
 
 `--reduced-motion` is the one worth calling out. It is normally impossible to exercise without changing an OS setting, so the reduced-motion branch tends to ship unverified — and it fails quietly, because the people who depend on it are the least likely to report it. Pair it with `--record` and you get a video of the path actually running:
 
 ```bash
-npx @humanjs/cli demo https://tu-app.com --reduced-motion --record motion.mp4
+npx @humanjs/cli demo https://example.com --reduced-motion --record motion.mp4
 ```
 
 That is the check a screenshot cannot make.
 
 ## Checking several sizes at once
 
-`--viewport` takes a list, and the command runs once per size with the size appended to each output filename:
+`--viewport` takes a list, and the command runs once per size, with the size in the name of everything it writes:
 
 ```bash
-npx @humanjs/cli demo https://tu-app.com --viewport 1440x900,390x844 --record tour.gif
+npx @humanjs/cli demo https://example.com --viewport 1440x900,390x844 --record tour.gif
 # → tour-1440x900.gif
 # → tour-390x844.gif
+
+npx @humanjs/cli check https://example.com --viewport 1440x900,390x844
+# → humanjs-check/1440x900/dark.png …
+# → humanjs-check/390x844/dark.png …
 ```
 
 It applies to every command, so a responsive regression check is one invocation rather than two that someone has to remember to keep in sync:
@@ -209,11 +228,20 @@ npx @humanjs/cli run checkout.ts --record checkout.spec.ts --headless
 
 That writes a `@playwright/test` spec with assertions derived from the run. Typed text is captured so the test is runnable — **except password fields, which are always masked**. That is deliberate: read the value from an env var in the generated file rather than pasting the secret back in.
 
+## Exit codes
+
+| Code | Meaning |
+|---|---|
+| `0` | It ran. For `replay`, every step passed |
+| `1` | It ran and failed: a step of a `replay`, an action in a `run`, a page that did not load, a `check` or a `replay` that got an error page, a machine that needs something installed |
+| `2` | The command was typed wrong, and nothing was run |
+| `130`, `143` | It was interrupted, by Ctrl-C or by `kill`. Nothing is left behind |
+
 ## Honest limits
 
 - Built on Playwright — humanizes it, does not replace it. Will not defeat sophisticated bot detection, and is not meant to.
 - `demo` runs against pages it has never seen. It is defensive by design, so on an unusual layout it does less rather than failing.
-- Recording video or GIF needs `ffmpeg`, bundled via `ffmpeg-static`. `.json` timelines and code exports have no such dependency.
+- Recording video or GIF needs `ffmpeg`, which comes with it as `ffmpeg-static`. If its install script did not run, install an `ffmpeg` from your system or set `FFMPEG_PATH`; without any, the command says so before it opens a browser. `.json` timelines and code exports have no such dependency.
 - `compare` runs the tour twice and then encodes, so it takes roughly twice as long as `demo` plus the stack.
 
 ## License

@@ -547,6 +547,7 @@ With none of them the export fails and says what to do. To find out before a lon
 
 ```ts
 await rec.toHumanJS('session.ts');         // standalone HumanJS script
+await rec.toHumanJS('flow.ts', { flow: true }); // a flow for `npx @humanjs/cli run flow.ts`
 await rec.toPlaywright('session.spec.ts'); // @playwright/test spec (humanized)
 ```
 
