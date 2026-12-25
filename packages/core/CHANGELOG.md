@@ -1,5 +1,123 @@
 # @humanjs/core
 
+## 0.9.0
+
+### Minor Changes
+
+- 45628d2: Humanized actions now keep Playwright's guarantees: they land on the element that was asked for, and fail when a plain Playwright action would.
+  
+  A humanized click measures its target, walks the cursor there for most of a second, and then pressed **at the coordinates it had measured before the walk**. Whatever the page did in between was ignored, and the action reported success:
+  
+  | Page | `speed: 'human'` (before) | `speed: 'instant'` |
+  |---|---|---|
+  | Target covered by an overlay | resolved; the overlay got the click | throws |
+  | Target is `disabled` | resolved; nothing was clicked | throws |
+  | Layout shifts 60px during the approach | resolved; asked for **Save**, clicked **Delete account** | clicks Save |
+  
+  So the same test could pass humanized and fail in CI, and an agent could be told `clicked #buy` about a click that went to a cookie banner.
+  
+  The press now goes through the locator — `locator.click()` at the exact spot the cursor is resting on — so it carries Playwright's actionability checks at the moment it happens. Both speeds give the same answer on all three pages above. The same applies to `rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`, `hover`, and the grab of a `drag`. An element that is attached but not visible yet is now waited for, as Playwright does, instead of failing immediately.
+  
+  **This can turn a passing humanized run into a failing one.** Where it does, the click was not reaching its target before either; the error now says what was in the way.
+  
+  Before pressing, the cursor looks again and walks to a target that moved, also when the page is still busy with whatever moved it. Each correction is reported:
+  
+  - `ActionResult.targetShifts` — `{ dx, dy }` in CSS pixels, one entry per re-aim — on the result every plugin's `afterAction` receives, and on the matching event of a recorded timeline. New `TargetShift` type exported from `@humanjs/core`.
+  - `targetShiftReporter(report)` — a ready-made plugin that turns those into one line each (`click #save: target moved 60px down while the cursor was on its way to it`) — and `describeTargetShifts(shifts)`, the formatter behind it.
+  - The `@humanjs/playwright/test` fixture attaches each one to the test as a `target shifted` annotation, visible in the HTML report.
+  
+  A reported shift is a place where a real user, who cannot re-aim mid-reach, would have clicked whatever slid under their cursor. A target that moved and is still under the cursor, like a button that lifts on `:hover`, is not one, and neither is a scroll the library did itself.
+  
+  The spot is picked on the element, not only inside its box. A link that wraps onto a second line, or anything rotated or round, has a box with parts that belong to something else, and those are avoided.
+  
+  `drag` reaches further, and always lets go:
+  
+  - A drop target that is off screen is scrolled to: before the grab if both ends fit on the screen together, otherwise with the button held.
+  - A drop target that changes when the drag starts ("Drag files here" becoming "Release to drop") is still the one that was asked for, and gets the drop.
+  - If the drop cannot be reached, the action fails with the button released and the source not clicked. The button used to stay down for whatever came next.
+  
+  After an action that had to scroll, the next one starts from where the cursor really is, also in `speed: 'instant'`.
+  
+  Not changed: raw `Point` targets are clicked as given (there is no element to check against), and the drop of a `drag` is not checked (mid-drag, the element under the cursor is the one being dragged). `speed: 'instant'` hover and the instant-mode grab of a drag now go through `locator.hover()` as well, so they agree with their humanized counterparts. Seeded runs on a page that holds still are unchanged, and on one that moves only the correction differs: it is drawn from a stream of its own.
+- 4c54575: Keys reach the page the way a keyboard sends them, at every speed.
+  
+  - `human.press('a')` types `a`. It typed `A`.
+  - In a chord, a letter is lower-case unless `Shift` is part of it: the page sees `event.key === 's'` for `Mod+S`, so shortcut handlers that compare with `'s'` fire. `press('Mod+S')` is still how to write it.
+  - The plus key works: `press('+')`, `press('Mod++')`.
+  - A `human.press` right after another key waits for as long as the personality takes between two keys. Two of them arrived in the same instant, and a page that handles the first a moment later, like a select that moves its highlight, had the second act on what was there before. Not in `speed: 'instant'`. The gaps have a stream of their own, so seeded runs keep their draws.
+  - `human.type` types an emoji as one character. It was sent in halves.
+  - A line break is one press of Enter however it is written, and a tab is the Tab key, in `speed: 'instant'` too. Instant mode pressed Enter twice for `\r\n`, and put a tab character in the field where the other speeds moved to the next one.
+  - `human.type` and `human.paste` put the text after what the field already holds. In the humanized speeds it landed wherever the click fell, which in a field full of text was in the middle of it and depended on the seed; in instant mode it landed at the start. A page that selects a field's content when it is entered, or an input mask that places the caret, still has its way.
+  - `human.type` and `human.paste` can set `date`, `time`, `month`, `week`, `datetime-local` and `color` inputs, with the value written as HTML writes it (`'2026-02-02'`). Keys typed into a date go to its day, month and year one at a time, and came out as another date. A value the field cannot take is an error, and leaves the field as it was.
+  - `human.type`, `human.paste` and `human.clear` click the field at every speed. Instant mode did not, and could report text it had typed nowhere: into a field that was covered or disabled, or through an element that hands the focus on to the field. The first two now fail like the click does, and the last one works. A read-only field is an error at every speed.
+  - The target of those three can be the `<label>` of a field, or part of a rich-text editor. The text goes after what the field, or that part, already holds, and `clear` empties no more than that part.
+  - `human.clear` empties a date, time or color input at every speed. The humanized ones cleared one part of a date and left the rest.
+  - An error from any of them does not contain the text that was being typed, in what is thrown, in what plugins receive or in a recorded timeline.
+  
+  `planTypeKeystrokes` in `@humanjs/core` plans one keystroke per character a reader sees. Plans for text without emoji or combining characters are the same as before.
+  
+  **On upgrade:** in `speed: 'instant'`, typing into a filled field used to put the text in front, and typing over a selection made with `selectText` replaced it. Both now add to the end, as in the other speeds. `clear` the field first to replace what it holds. The page also gets a click before the keys, and a field that cannot be clicked or is read-only fails the action instead of staying as it was.
+- 7b288d7: `mouse.overshootProbability` does what it says.
+  
+  The setting has been in every personality and nothing read it. With that probability the cursor now passes its target by a few pixels, stops, and comes back, on `click` and everything that clicks, `hover`, `move`, the approach of `selectOption` / `upload` / `selectText`, and the grab of a `drag`. Not on the drop, not on short moves, and never on a touch pointer. The action lands on the same point either way.
+  
+  The presets already had values for it: 0.05 for `careful`, 0.03 for `fast`, 0.15 for `distracted`, 0.005 for `precise`. Set it to 0 for a cursor that always goes straight there.
+  
+  **Seeded runs:** overshoots are drawn from a stream of their own. A seeded run without one is identical to the same run before, and in a run with one everything else stays the same: the clicks land on the same points, and the typing has the same rhythm.
+- f765bcf: Node 22 or newer is required.
+  
+  The packages used to claim Node 20, which reached the end of its life in April 2026 and which nothing here was tested on. Node 22 is what the tests run on.
+- 7b288d7: Plugins observe: a hook that throws never changes what an action does or reports.
+  
+  An error in `beforeAction`, `afterAction` or `onError` used to reach the action. A click that had landed was reported as failed and written to the timeline twice, the plugins after the broken one were not called, and an error in `onError` replaced the one that mattered. Now the action goes on and returns or throws what it would have, it is recorded once, and every other hook still runs. The first error from each hook is reported as a console warning that names the plugin and the hook. An error in `install` still fails `createHuman`.
+  
+  `afterAction` gets what the action found out: `result.value` is the `ScrollResult`, `ReadResult` or `ClickResult` of a `scroll`, `read` or click. It is absent for every other action, and never contains text that was typed, pasted or read.
+  
+  The docs now say what hooks receive. They promised a `words` param on reads and a scroll result that never arrived, and said that `sleep` fires no events, which it does.
+  
+  **On upgrade:** a `beforeAction` that throws no longer prevents the action. To stop a run on what a plugin sees, keep it in the plugin and check it from the script.
+- 4c54575: `human.scroll` ends where it says it does, and fails when it cannot.
+  
+  - **It lands on the target.** An overshoot no longer goes past the edge of the page or container, where the browser absorbed the way out and still obeyed the way back: `scroll('end')` could stop a quarter of the distance short. Fractions of a pixel are carried from one wheel event to the next instead of being lost on each. After the motion the position is read back and whatever is missing is made up, so `'human'` and `'instant'` end in the same place, also on pages with `scroll-behavior: smooth` or scroll snapping.
+  - **`ScrollResult.to` is measured**, not the position that was planned.
+  - **A page scroll moves the page**, also when the cursor is resting on a list, panel or iframe that scrolls on its own.
+  - **`within` finds the element through its locator.** Selectors with quotes, `getByRole` / `getByText` locators and `text=` selectors work; before, they scrolled to the wrong element or not at all. A selector still means what it means on the page, and only what the container holds counts, so it no longer has to be unique on the page. A `Locator` that resolves to something outside the container is an error.
+  - **It scrolls what the page scrolls.** Where that is `<body>` inside a fixed `<html>`, the body moves. A page that is locked with `overflow: hidden`, as behind an open dialog, stays where it is at every speed; the humanized ones still turn the wheel. Content that starts at the far edge can be scrolled: a chat thread laid out with `column-reverse`, a row that runs from right to left.
+  - **`{ by }` and `{ to }` refuse what is not a number**, and the error names the option. `NaN` used to scroll to the top.
+  - **A missing or ambiguous target throws** Playwright's own error (a timeout, or a strict mode violation), like in every other primitive. It used to report success without moving. An element that is on the page but not rendered still leaves the scroll where it is.
+  - If images load above an element while the page is on its way to it, the scroll follows the element. A feed that grows as it is scrolled is not chased.
+  - The cursor walks to a container instead of appearing there, and the next action starts from it. The walk is drawn from a stream of its own, so the rest of a seeded run keeps its draws.
+  
+  `planScroll` in `@humanjs/core` takes optional `bounds`, which limit the overshoot. The plan makes the same number of random draws with and without them.
+  
+  **On upgrade:** a `human.scroll('#typo')` that went unnoticed now fails after the page's timeout. In `speed: 'instant'` a locked page used to be moved, and is not any more. Seeded wheel deltas differ by less than a pixel each.
+- 276faa7: Point with a finger on touch contexts.
+  
+  On a browser context created with `hasTouch: true` (a Playwright device descriptor, a mobile project), `createHuman` now drives the page with touch instead of a mouse, and the same script runs unchanged:
+  
+  - `click`, `check`, the focusing press of `type` — a tap through `locator.tap()`, with the same actionability checks and `targetShifts` reporting as a click. The reach keeps its timing but dispatches nothing; there is no misclick.
+  - `doubleClick` — two taps the page receives as one `dblclick`.
+  - `hover` / `move` — bring the target into view and take the time a hand takes to reach it, `hover` with a dwell at the end; nothing is dispatched, because a touch screen has no hover.
+  - `scroll` — a swipe that comes to rest before lifting and is measured after every stroke and corrected until it lands within 2px.
+  - `drag` — press, hold, slide, lift. Both ends have to fit on the screen together, because a finger that holds something cannot scroll; if they do not, it fails before touching anything. A drag that fails later is cancelled (`touchcancel`), so it does not tap its source.
+  - The cursor overlay becomes a contact point with a tap ripple, visible in recordings.
+  
+  New option `pointer: 'auto' | 'mouse' | 'touch'` (default `'auto'`), and `human.pointer` reports which one the session uses. `'auto'` asks Playwright whether the context accepts taps, so a touchscreen laptop on a desktop context keeps the mouse. `pointer` never emulates a device; the context does.
+  
+  Swipes and touch drags use the Chrome DevTools Protocol and are Chromium-only; elsewhere scroll uses plain humanized scrolling and drag uses the mouse. `rightClick` stays a right-button click: in emulated mobile Chromium a long press fires no `contextmenu`.
+  
+  `@humanjs/core` exports the `Pointer` type and `PluginContext.pointer`, so plugins can tell which input a session uses.
+- ac8e7bd: A personality name that does not exist is an error, with the valid names in it.
+  
+  `resolvePersonality('carefull')` returned `undefined`, and so did `{ extends: 'carefull' }`. TypeScript catches the typo in a literal, but not a name that arrives through a cast, a config file or plain JavaScript, and the session then failed on its first humanized action with a message about something else. It now throws where the name is resolved, which includes `createHuman()` and `blend()`.
+  
+  `isPresetName(name)` is new, to check a name before using it.
+
+### Patch Changes
+
+- 40f0c28: Built with tsdown instead of tsup, which is no longer maintained. Same files, same exports and same types. `@humanjs/playwright/test` now imports the main entry instead of sharing an internal chunk with it.
+- f765bcf: `VERSION` is the version of the package. It was `'0.0.0'` in every release.
+
 ## 0.8.0
 
 ### Minor Changes

@@ -1,5 +1,89 @@
 # @humanjs/recorder
 
+## 0.4.0
+
+### Minor Changes
+
+- f765bcf: Node 22 or newer is required.
+  
+  The packages used to claim Node 20, which reached the end of its life in April 2026 and which nothing here was tested on. Node 22 is what the tests run on.
+- fd9255b: `recording.save(path)` writes a recording in the format its filename asks for.
+  
+  ```ts
+  await recording.save('checkout.mp4');     // video (.webm too)
+  await recording.save('checkout.gif');
+  await recording.save('checkout.json');    // timeline
+  await recording.save('checkout.spec.ts'); // Playwright test (.test.ts too)
+  await recording.save('checkout.ts');      // HumanJS script
+  ```
+  
+  `record({ output })` in `@humanjs/recorder` uses it, so `output` now takes all of those and not only video and GIF. For the ones that are written from the action log it captures no frames. An extension that is not supported, or a missing ffmpeg, is reported before a browser is opened; it used to surface after the session, and take the recording with it.
+  
+  `@humanjs/playwright` also exports `resolveRecordingFormat(path)` and `recordingNeedsFrames(format)`, the rule behind it.
+
+### Patch Changes
+
+- 40f0c28: Built with tsdown instead of tsup, which is no longer maintained. Same files, same exports and same types. `@humanjs/playwright/test` now imports the main entry instead of sharing an internal chunk with it.
+- fd9255b: Depend on `ffmpeg-static` directly, now that `@humanjs/playwright` does not bring it. Video and GIF export work as before, with nothing to install.
+- f765bcf: `@humanjs/playwright` and `@humanjs/recorder` accept any compatible patch of the `@humanjs` package they depend on, where they used to ask for one exact version. Upgrading one of them no longer leaves two copies of the other in your project.
+  
+  `@humanjs/recorder` now states the Playwright version it needs: 1.49 or newer. It said 1.40, but `@humanjs/playwright`, which it is built on, has required 1.49 for some time.
+- 45628d2: `record({ cursor: false })` now actually records without the cursor overlay.
+  
+  `record()` installs the overlay on the browser context and correctly skipped that for `cursor: false` — but then created its `Human` without passing the option on, and `createHuman` installs an overlay of its own by default. The cursor came back on the page that had asked to be kept clean.
+  
+  The integration test for this has existed since the option shipped. It was never run: CI had no browser. It runs now.
+- fd9255b: `record()` closes what it opens, and lets go of what it borrows.
+  
+  If the page could not be opened, because of a bad context option for instance, the browser it had just launched stayed running. It is now closed before the error reaches you.
+  
+  With `cdpUrl`, `record()` now disconnects from your browser when it is done. The browser, its tabs and its logins stay as they are; what goes away is the connection, which kept a finished script from exiting, and the cursor overlay, which stayed on the page until it was reloaded.
+- fd9255b: A recording knows the page it started on.
+  
+  `record({ url })` opened the page before the recording began, so the timeline, the exported test and the exported script all left that step out and started on an empty page. It is now their first step. The video is as before: it starts with the page loaded.
+  
+  `human.record()` takes the same option:
+  
+  ```ts
+  const rec = await human.record({ url: 'https://example.com' }, async () => {
+    await human.click('#start');
+  });
+  ```
+- Updated dependencies [4c54575]
+- Updated dependencies [2e6496d]
+- Updated dependencies [40f0c28]
+- Updated dependencies [8364949]
+- Updated dependencies [45628d2]
+- Updated dependencies [4c54575]
+- Updated dependencies [57307b3]
+- Updated dependencies [4c54575]
+- Updated dependencies [7b288d7]
+- Updated dependencies [f765bcf]
+- Updated dependencies [f765bcf]
+- Updated dependencies [7b288d7]
+- Updated dependencies [8f51841]
+- Updated dependencies [7d256d2]
+- Updated dependencies [4c54575]
+- Updated dependencies [57307b3]
+- Updated dependencies [fd9255b]
+- Updated dependencies [7b288d7]
+- Updated dependencies [4c54575]
+- Updated dependencies [2e6496d]
+- Updated dependencies [2d33dc0]
+- Updated dependencies [fd9255b]
+- Updated dependencies [fd9255b]
+- Updated dependencies [fd9255b]
+- Updated dependencies [fd9255b]
+- Updated dependencies [d8f6426]
+- Updated dependencies [d8f6426]
+- Updated dependencies [d8f6426]
+- Updated dependencies [ac8e7bd]
+- Updated dependencies [4c54575]
+- Updated dependencies [ac8e7bd]
+- Updated dependencies [276faa7]
+- Updated dependencies [ac8e7bd]
+  - @humanjs/playwright@0.13.0
+
 ## 0.3.5
 
 ### Patch Changes

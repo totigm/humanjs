@@ -1,5 +1,312 @@
 # @humanjs/playwright
 
+## 0.13.0
+
+### Minor Changes
+
+- 4c54575: Actions take the time the personality plans for them.
+  
+  Every mouse move, key and wheel turn is a round trip to the browser, and that time was added on top of the pauses in between. Steps now run against the clock, making up at most 50ms: after a page froze, the rest of a text is not typed in one burst. With `careful`, a 1000px mouse move planned at 594ms took 830ms and now takes 610ms; a 900px scroll planned at 2.3s took 2.9s and now takes 2.3s.
+  
+  **Motion is a little faster than it was**, most visibly when scrolling. To keep the pace of an earlier version, raise the personality's `speed`: `{ extends: 'careful', speed: 1.3 }`. A browser handles one mouse move per frame, so the quickest moves of the `fast` preset still take around 430ms, longer than planned.
+- 45628d2: Humanized actions now keep Playwright's guarantees: they land on the element that was asked for, and fail when a plain Playwright action would.
+  
+  A humanized click measures its target, walks the cursor there for most of a second, and then pressed **at the coordinates it had measured before the walk**. Whatever the page did in between was ignored, and the action reported success:
+  
+  | Page | `speed: 'human'` (before) | `speed: 'instant'` |
+  |---|---|---|
+  | Target covered by an overlay | resolved; the overlay got the click | throws |
+  | Target is `disabled` | resolved; nothing was clicked | throws |
+  | Layout shifts 60px during the approach | resolved; asked for **Save**, clicked **Delete account** | clicks Save |
+  
+  So the same test could pass humanized and fail in CI, and an agent could be told `clicked #buy` about a click that went to a cookie banner.
+  
+  The press now goes through the locator — `locator.click()` at the exact spot the cursor is resting on — so it carries Playwright's actionability checks at the moment it happens. Both speeds give the same answer on all three pages above. The same applies to `rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`, `hover`, and the grab of a `drag`. An element that is attached but not visible yet is now waited for, as Playwright does, instead of failing immediately.
+  
+  **This can turn a passing humanized run into a failing one.** Where it does, the click was not reaching its target before either; the error now says what was in the way.
+  
+  Before pressing, the cursor looks again and walks to a target that moved, also when the page is still busy with whatever moved it. Each correction is reported:
+  
+  - `ActionResult.targetShifts` — `{ dx, dy }` in CSS pixels, one entry per re-aim — on the result every plugin's `afterAction` receives, and on the matching event of a recorded timeline. New `TargetShift` type exported from `@humanjs/core`.
+  - `targetShiftReporter(report)` — a ready-made plugin that turns those into one line each (`click #save: target moved 60px down while the cursor was on its way to it`) — and `describeTargetShifts(shifts)`, the formatter behind it.
+  - The `@humanjs/playwright/test` fixture attaches each one to the test as a `target shifted` annotation, visible in the HTML report.
+  
+  A reported shift is a place where a real user, who cannot re-aim mid-reach, would have clicked whatever slid under their cursor. A target that moved and is still under the cursor, like a button that lifts on `:hover`, is not one, and neither is a scroll the library did itself.
+  
+  The spot is picked on the element, not only inside its box. A link that wraps onto a second line, or anything rotated or round, has a box with parts that belong to something else, and those are avoided.
+  
+  `drag` reaches further, and always lets go:
+  
+  - A drop target that is off screen is scrolled to: before the grab if both ends fit on the screen together, otherwise with the button held.
+  - A drop target that changes when the drag starts ("Drag files here" becoming "Release to drop") is still the one that was asked for, and gets the drop.
+  - If the drop cannot be reached, the action fails with the button released and the source not clicked. The button used to stay down for whatever came next.
+  
+  After an action that had to scroll, the next one starts from where the cursor really is, also in `speed: 'instant'`.
+  
+  Not changed: raw `Point` targets are clicked as given (there is no element to check against), and the drop of a `drag` is not checked (mid-drag, the element under the cursor is the one being dragged). `speed: 'instant'` hover and the instant-mode grab of a drag now go through `locator.hover()` as well, so they agree with their humanized counterparts. Seeded runs on a page that holds still are unchanged, and on one that moves only the correction differs: it is drawn from a stream of its own.
+- 4c54575: `human.cursorPosition` says where the session left the cursor.
+  
+  Speed and personality are fixed when a session is created, so changing them means creating another `Human` on the same page. Pass the old one's position on, and the cursor carries on from where it is instead of jumping to the corner first:
+  
+  ```ts
+  const quick = await createHuman(page, {
+    personality: 'fast',
+    initialMousePosition: slow.cursorPosition,
+  });
+  ```
+- 4c54575: Keys reach the page the way a keyboard sends them, at every speed.
+  
+  - `human.press('a')` types `a`. It typed `A`.
+  - In a chord, a letter is lower-case unless `Shift` is part of it: the page sees `event.key === 's'` for `Mod+S`, so shortcut handlers that compare with `'s'` fire. `press('Mod+S')` is still how to write it.
+  - The plus key works: `press('+')`, `press('Mod++')`.
+  - A `human.press` right after another key waits for as long as the personality takes between two keys. Two of them arrived in the same instant, and a page that handles the first a moment later, like a select that moves its highlight, had the second act on what was there before. Not in `speed: 'instant'`. The gaps have a stream of their own, so seeded runs keep their draws.
+  - `human.type` types an emoji as one character. It was sent in halves.
+  - A line break is one press of Enter however it is written, and a tab is the Tab key, in `speed: 'instant'` too. Instant mode pressed Enter twice for `\r\n`, and put a tab character in the field where the other speeds moved to the next one.
+  - `human.type` and `human.paste` put the text after what the field already holds. In the humanized speeds it landed wherever the click fell, which in a field full of text was in the middle of it and depended on the seed; in instant mode it landed at the start. A page that selects a field's content when it is entered, or an input mask that places the caret, still has its way.
+  - `human.type` and `human.paste` can set `date`, `time`, `month`, `week`, `datetime-local` and `color` inputs, with the value written as HTML writes it (`'2026-02-02'`). Keys typed into a date go to its day, month and year one at a time, and came out as another date. A value the field cannot take is an error, and leaves the field as it was.
+  - `human.type`, `human.paste` and `human.clear` click the field at every speed. Instant mode did not, and could report text it had typed nowhere: into a field that was covered or disabled, or through an element that hands the focus on to the field. The first two now fail like the click does, and the last one works. A read-only field is an error at every speed.
+  - The target of those three can be the `<label>` of a field, or part of a rich-text editor. The text goes after what the field, or that part, already holds, and `clear` empties no more than that part.
+  - `human.clear` empties a date, time or color input at every speed. The humanized ones cleared one part of a date and left the rest.
+  - An error from any of them does not contain the text that was being typed, in what is thrown, in what plugins receive or in a recorded timeline.
+  
+  `planTypeKeystrokes` in `@humanjs/core` plans one keystroke per character a reader sees. Plans for text without emoji or combining characters are the same as before.
+  
+  **On upgrade:** in `speed: 'instant'`, typing into a filled field used to put the text in front, and typing over a selection made with `selectText` replaced it. Both now add to the end, as in the other speeds. `clear` the field first to replace what it holds. The page also gets a click before the keys, and a field that cannot be clicked or is read-only fails the action instead of staying as it was.
+- 7b288d7: `mouse.overshootProbability` does what it says.
+  
+  The setting has been in every personality and nothing read it. With that probability the cursor now passes its target by a few pixels, stops, and comes back, on `click` and everything that clicks, `hover`, `move`, the approach of `selectOption` / `upload` / `selectText`, and the grab of a `drag`. Not on the drop, not on short moves, and never on a touch pointer. The action lands on the same point either way.
+  
+  The presets already had values for it: 0.05 for `careful`, 0.03 for `fast`, 0.15 for `distracted`, 0.005 for `precise`. Set it to 0 for a cursor that always goes straight there.
+  
+  **Seeded runs:** overshoots are drawn from a stream of their own. A seeded run without one is identical to the same run before, and in a run with one everything else stays the same: the clicks land on the same points, and the typing has the same rhythm.
+- f765bcf: Node 22 or newer is required.
+  
+  The packages used to claim Node 20, which reached the end of its life in April 2026 and which nothing here was tested on. Node 22 is what the tests run on.
+- fd9255b: `@humanjs/playwright` no longer installs ffmpeg.
+  
+  Only video and GIF export need it, and it came with every install: a 45–80 MB binary under the GPL, for people who wanted `click` and `type`. It is now looked up when an export starts, in this order:
+  
+  1. `FFMPEG_PATH`, the path of an ffmpeg binary;
+  2. `ffmpeg-static`, if it is installed next to this package;
+  3. `ffmpeg` on the `PATH`.
+  
+  **What you have to do**
+  
+  - You call `toVideo()` or `toGif()` on a recording made with `human.record()` or `recordReplay()`, from `@humanjs/playwright` directly: install it yourself, with `npm install ffmpeg-static`, or have an ffmpeg by one of the other two routes. With pnpm, also run `pnpm approve-builds` once, because pnpm does not run the script that downloads the binary until you allow it.
+  - You use `@humanjs/recorder`, `@humanjs/cli`, `@humanjs/mcp` or `@humanjs/generator`: nothing. They depend on `ffmpeg-static` themselves.
+  - You do not export video or GIFs: nothing, and your next install is smaller.
+  
+  When there is none, the export fails and says which of the three to do. `FFMPEG_PATH` was already in the old error message, but nothing read it; now it works. The new `resolveFfmpeg()` returns the binary an export would use or throws that same error, for finding out before a long recording instead of after it.
+- 7b288d7: Plugins observe: a hook that throws never changes what an action does or reports.
+  
+  An error in `beforeAction`, `afterAction` or `onError` used to reach the action. A click that had landed was reported as failed and written to the timeline twice, the plugins after the broken one were not called, and an error in `onError` replaced the one that mattered. Now the action goes on and returns or throws what it would have, it is recorded once, and every other hook still runs. The first error from each hook is reported as a console warning that names the plugin and the hook. An error in `install` still fails `createHuman`.
+  
+  `afterAction` gets what the action found out: `result.value` is the `ScrollResult`, `ReadResult` or `ClickResult` of a `scroll`, `read` or click. It is absent for every other action, and never contains text that was typed, pasted or read.
+  
+  The docs now say what hooks receive. They promised a `words` param on reads and a scroll result that never arrived, and said that `sleep` fires no events, which it does.
+  
+  **On upgrade:** a `beforeAction` that throws no longer prevents the action. To stop a run on what a plugin sees, keep it in the plugin and check it from the script.
+- 4c54575: `human.read` fails when there is nothing to read, and takes the time it planned.
+  
+  - A target that is missing, or that matches several elements, throws Playwright's own error. It used to count as zero words and return at once.
+  - The text of an SVG is read too.
+  - The cursor sweeps only the lines that are on screen, not ones below the fold or scrolled out of their container. In an iframe, too, it goes over the text; it went to the same spot counted from the corner of the page.
+  - Its moves are limited to what fits in the read: one per frame. A table of 75 cells, planned as a 33 second read, took 75 seconds, because every cell got 60 moves. It takes 33 now. Where there is no time for a proper sweep of every line, some are skipped.
+  
+  Seeded scans are unchanged for text that is on screen and has time for all its moves, which is most prose at the default speed. Where either limit applies the scan is another one, and everything after it in the run stays the same.
+- 2d33dc0: `recording.toHumanJS(path, { flow: true })` writes the session as a flow for the `humanjs` command: a file that exports the actions and leaves the browser to `npx @humanjs/cli run`. It needs nothing installed next to it, and every flag of the command applies. Without the option it is still the standalone script that opens its own browser. `generateHumanJS(timeline, { flow: true })` returns the same as text.
+- fd9255b: `recording.save(path)` writes a recording in the format its filename asks for.
+  
+  ```ts
+  await recording.save('checkout.mp4');     // video (.webm too)
+  await recording.save('checkout.gif');
+  await recording.save('checkout.json');    // timeline
+  await recording.save('checkout.spec.ts'); // Playwright test (.test.ts too)
+  await recording.save('checkout.ts');      // HumanJS script
+  ```
+  
+  `record({ output })` in `@humanjs/recorder` uses it, so `output` now takes all of those and not only video and GIF. For the ones that are written from the action log it captures no frames. An extension that is not supported, or a missing ffmpeg, is reported before a browser is opened; it used to surface after the session, and take the recording with it.
+  
+  `@humanjs/playwright` also exports `resolveRecordingFormat(path)` and `recordingNeedsFrames(format)`, the rule behind it.
+- fd9255b: A recording knows the page it started on.
+  
+  `record({ url })` opened the page before the recording began, so the timeline, the exported test and the exported script all left that step out and started on an empty page. It is now their first step. The video is as before: it starts with the page loaded.
+  
+  `human.record()` takes the same option:
+  
+  ```ts
+  const rec = await human.record({ url: 'https://example.com' }, async () => {
+    await human.click('#start');
+  });
+  ```
+- ac8e7bd: `replayTimeline` reports what it did not do, and runs the way the recording did.
+  
+  - **`skipped` is a new step status**, with a `reason`, and the result counts them in `skipped`. A masked password, a read recorded only as a word count, a step that failed while recording and an action type this version does not know were all reported as `pass` without anything having happened. If you `switch` over a step's status, add the case.
+  - **Settings come from the timeline.** `personality`, `speed` and `seed` are the recorded ones unless you pass others. They used to be `careful`, `human` and no seed, whatever the recording said, so a timeline recorded at `speed: 'instant'` now replays instantly: pass `speed: 'human'` to watch it. The clip `recordReplay` returns is stamped with the settings it really used.
+  - **Secrets replay.** A `type` or `paste` step with `params.secret` reads its text from that environment variable, as exported code does, and fails naming it when it is not set. The replay reads only the variables you list in `secrets: ['APP_PASSWORD']`, and does not start when the timeline asks for another. `timelineSecrets(timeline)` says which ones it asks for.
+  - **`parseTimeline(json)` is new.** It checks a timeline that comes from a file and says which event is wrong and why. It rejects unknown action types, missing or mistyped params, and files written by a newer version of the format.
+  - **A page that is closed during a pause fails the replay.** With a pause at the end, a browser that had quit in the middle of it was reported as `pass`. So was a check of the URL after the page was gone.
+  - The events are copied when the run starts, so changing your list meanwhile does not change the run.
+- 4c54575: `human.scroll` ends where it says it does, and fails when it cannot.
+  
+  - **It lands on the target.** An overshoot no longer goes past the edge of the page or container, where the browser absorbed the way out and still obeyed the way back: `scroll('end')` could stop a quarter of the distance short. Fractions of a pixel are carried from one wheel event to the next instead of being lost on each. After the motion the position is read back and whatever is missing is made up, so `'human'` and `'instant'` end in the same place, also on pages with `scroll-behavior: smooth` or scroll snapping.
+  - **`ScrollResult.to` is measured**, not the position that was planned.
+  - **A page scroll moves the page**, also when the cursor is resting on a list, panel or iframe that scrolls on its own.
+  - **`within` finds the element through its locator.** Selectors with quotes, `getByRole` / `getByText` locators and `text=` selectors work; before, they scrolled to the wrong element or not at all. A selector still means what it means on the page, and only what the container holds counts, so it no longer has to be unique on the page. A `Locator` that resolves to something outside the container is an error.
+  - **It scrolls what the page scrolls.** Where that is `<body>` inside a fixed `<html>`, the body moves. A page that is locked with `overflow: hidden`, as behind an open dialog, stays where it is at every speed; the humanized ones still turn the wheel. Content that starts at the far edge can be scrolled: a chat thread laid out with `column-reverse`, a row that runs from right to left.
+  - **`{ by }` and `{ to }` refuse what is not a number**, and the error names the option. `NaN` used to scroll to the top.
+  - **A missing or ambiguous target throws** Playwright's own error (a timeout, or a strict mode violation), like in every other primitive. It used to report success without moving. An element that is on the page but not rendered still leaves the scroll where it is.
+  - If images load above an element while the page is on its way to it, the scroll follows the element. A feed that grows as it is scrolled is not chased.
+  - The cursor walks to a container instead of appearing there, and the next action starts from it. The walk is drawn from a stream of its own, so the rest of a seeded run keeps its draws.
+  
+  `planScroll` in `@humanjs/core` takes optional `bounds`, which limit the overshoot. The plan makes the same number of random draws with and without them.
+  
+  **On upgrade:** a `human.scroll('#typo')` that went unnoticed now fails after the page's timeout. In `speed: 'instant'` a locked page used to be moved, and is not any more. Seeded wheel deltas differ by less than a pixel each.
+- ac8e7bd: A recording holds everything a replay needs, and exports only claim what was seen.
+  
+  Recorded now, and honoured by `replayTimeline`, `toPlaywright()` and `toHumanJS()`:
+  
+  - **Scroll and read options.** `scroll('end', { within: '#chat' })` used to come back as a scroll of the page, and `{ axis: 'x' }` as a vertical one.
+  - **`Locator` targets**, as the selector behind them. `human.click(page.getByRole('button', { name: 'Save' }))` was written down in its printed form, which is not a selector: the replay failed and the exported test could not run. The one kind still without a selector, a Locator made from an iframe's `Frame` object, is marked as such.
+  - **The seed as you gave it.** `seed: 42` was exported as `'42'`, which is a different session.
+  - **The whole personality** when it is a blend, an extension or your own, in a new `personalityProfile` field. Only its name was kept, and exported code named a preset that does not exist.
+  - **The size of the page**, in a new `viewport` field. Exported code opens the page at that size. A replay runs on the page you give it: open that one with `viewport: timeline.viewport`.
+  - **Options given as elements.** `selectOption('#size', await page.$('option'))` is recorded as the value of the option. It used to leave a timeline that could not be read back.
+  - **That a file came from memory.** An upload of `{ name, mimeType, buffer }` keeps the name and says that there is no path. Replaying it asks for one, where it used to attach whatever file had that name.
+  
+  Exported tests assert less, and what they assert holds. `toHaveValue` now comes from what an empty field held after the text went in, so a phone number the page reformats is right and a `contenteditable` gets no assertion. A step that failed while recording and was caught by your script, such as a cookie banner that was not there, is left out as a comment instead of exported as a step. Keys outside the typed vocabulary compile under `tsc --strict`.
+  
+  The JSON format is still version 1. Timelines recorded before this keep replaying, without the parts they never had. `params.target` for a `Locator` is now the selector, also for plugins, and `Timeline.seed` can be a number.
+- 276faa7: Point with a finger on touch contexts.
+  
+  On a browser context created with `hasTouch: true` (a Playwright device descriptor, a mobile project), `createHuman` now drives the page with touch instead of a mouse, and the same script runs unchanged:
+  
+  - `click`, `check`, the focusing press of `type` — a tap through `locator.tap()`, with the same actionability checks and `targetShifts` reporting as a click. The reach keeps its timing but dispatches nothing; there is no misclick.
+  - `doubleClick` — two taps the page receives as one `dblclick`.
+  - `hover` / `move` — bring the target into view and take the time a hand takes to reach it, `hover` with a dwell at the end; nothing is dispatched, because a touch screen has no hover.
+  - `scroll` — a swipe that comes to rest before lifting and is measured after every stroke and corrected until it lands within 2px.
+  - `drag` — press, hold, slide, lift. Both ends have to fit on the screen together, because a finger that holds something cannot scroll; if they do not, it fails before touching anything. A drag that fails later is cancelled (`touchcancel`), so it does not tap its source.
+  - The cursor overlay becomes a contact point with a tap ripple, visible in recordings.
+  
+  New option `pointer: 'auto' | 'mouse' | 'touch'` (default `'auto'`), and `human.pointer` reports which one the session uses. `'auto'` asks Playwright whether the context accepts taps, so a touchscreen laptop on a desktop context keeps the mouse. `pointer` never emulates a device; the context does.
+  
+  Swipes and touch drags use the Chrome DevTools Protocol and are Chromium-only; elsewhere scroll uses plain humanized scrolling and drag uses the mouse. `rightClick` stays a right-button click: in emulated mobile Chromium a long press fires no `contextmenu`.
+  
+  `@humanjs/core` exports the `Pointer` type and `PluginContext.pointer`, so plugins can tell which input a session uses.
+- ac8e7bd: A personality name that does not exist is an error, with the valid names in it.
+  
+  `resolvePersonality('carefull')` returned `undefined`, and so did `{ extends: 'carefull' }`. TypeScript catches the typo in a literal, but not a name that arrives through a cast, a config file or plain JavaScript, and the session then failed on its first humanized action with a message about something else. It now throws where the name is resolved, which includes `createHuman()` and `blend()`.
+  
+  `isPresetName(name)` is new, to check a name before using it.
+
+### Patch Changes
+
+- 2e6496d: `goBack()`, `goForward()`, `waitForURL()` and `waitForLoadState()` work in a browser that keeps pages in memory.
+  
+  Chrome shows a page you go back to as it was, without loading it again. Playwright starts its own browsers with this switched off, but not one you attach to: there, going back showed the page and then failed at the timeout, waiting for a load that never came.
+- 40f0c28: Built with tsdown instead of tsup, which is no longer maintained. Same files, same exports and same types. `@humanjs/playwright/test` now imports the main entry instead of sharing an internal chunk with it.
+- 8364949: Report dropped frames once, in one line, instead of a stack trace each.
+  
+  A recording survives a failed screenshot — it drops that frame and carries on — but it used to announce each one with the full Playwright error: about twenty lines of call log and stack for something nobody can act on. A page that missed a frame now and then buried the output of a run that had, in fact, succeeded.
+  
+  The capture now counts what it loses and says so once, when it finishes:
+  
+  ```
+  humanjs capture: dropped 2 of 412 frames (page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot). The recording is otherwise complete; set HUMANJS_DEBUG=1 to see each failure.
+  ```
+  
+  A run that lost nothing prints nothing. `HUMANJS_DEBUG=1` brings back the full error for every lost frame, for chasing a page that drops more than it should. Frames lost to a failed write are counted the same way.
+  
+  What is still reported immediately, and still loudly: ten consecutive failures stop the capture and say the recording ends early, and exporting a recording with no frames at all still throws.
+- 57307b3: Recorded text stays text in exported code.
+  
+  `toPlaywright()`, `toHumanJS()` and the generator's exports now treat every recorded string as data, including the type of an action they do not recognise, which used to go into a comment as it was. The generator also accepts only the actions its own recorder sends, rebuilt from their known fields.
+  
+  A step marked secret is now rendered by the code generator itself, as `fromEnv('APP_PASSWORD')` with a small helper that fails by name when the variable is not set. It no longer gets a derived `toHaveValue`, which would print the secret when it failed.
+  
+  Step labels typed into the generator's dashboard appear in the exported code, as a comment above the step and as the title of the `test.step` they open. They were documented, and dropped.
+- f765bcf: `@humanjs/playwright` and `@humanjs/recorder` accept any compatible patch of the `@humanjs` package they depend on, where they used to ask for one exact version. Upgrading one of them no longer leaves two copies of the other in your project.
+  
+  `@humanjs/recorder` now states the Playwright version it needs: 1.49 or newer. It said 1.40, but `@humanjs/playwright`, which it is built on, has required 1.49 for some time.
+- 7b288d7: The cursor overlay shows one cursor.
+  
+  - A page has one, however many times it is installed. Installing it on a context and then creating a session on one of its pages drew two cursors and two click ripples after each navigation. The first install stays, with its options.
+  - An iframe shows none until the pointer enters it, and the page's own hides while it is in there. That holds for one that opens under a pointer at rest, as a payment dialog does. Every ad and payment form used to have an arrow parked in its corner, in recordings too.
+- 8f51841: `human.outline()` no longer includes passwords, one-time codes or card numbers.
+  
+  The outline gives the current value of every text field, and that included these. They now read `••••••••`, also where an element takes its name from what is inside it (a table row, a button). It goes by the field's type, and by its `autocomplete`: `current-password`, `new-password` (which covers a "show password" toggle that turns the field into plain text), `one-time-code`, `cc-number` and `cc-csc`. Fields inside open shadow roots are covered.
+- 7d256d2: The cursor overlay works on pages with a strict content security policy.
+  
+  On a page that requires Trusted Types there was no cursor, and an error in the page. On one that forbids inline styles the click ripple did not play and was off to the side of the click, and the console got three errors for each page load. The overlay is now drawn without markup strings, `style` attributes or `<style>` elements, so there is nothing for a policy to refuse.
+- 4c54575: A target inside a list, a sidebar, a board or an embedded document is scrolled to in there.
+  
+  A click on a row further down a scrollable list scrolled the whole page to where the row would have been, and back, with the list jumping to the row at the last moment. Now the list scrolls, with the same motion as `human.scroll({ within })`, and the page only moves if the list itself is off screen. A target off to the side is scrolled to sideways.
+  
+  A `drag` can go from one end of such a list to the other: the list is scrolled with the button held. With a finger both ends have to show at once.
+- 57307b3: Passwords stay out of recordings in the cases that slipped through.
+  
+  `human.record()` decided whether a field was a password before the action ran, and recorded the value anyway when it could not tell within a second. A password field that took longer to appear had its value written to the timeline and to exported code. The decision is now made with the field found and focused, right before the text goes in. It also recognises a field reached through its label, and one a "show password" toggle has turned into plain text when the page declares `autocomplete="current-password"` or `"new-password"`. When the field cannot be inspected, the value is left out.
+  
+  The text is also followed to the end. `human.type('#user', 'ada\tsecret')` goes on into the next field, and a page can move the focus by itself, on Enter or once a field is full. If any of the fields it went into holds a password, none of the text is recorded.
+  
+  Fields declared as a one-time code or a card number (`autocomplete="one-time-code"`, `"cc-number"`, `"cc-csc"`) are masked as well. An exported flow that fills one now has a blank to complete, as it has for a password.
+  
+  In the generator, a field that was ever a password stays masked after such a toggle, and so does the field a page puts in its place to show it. The same fields are masked by `autocomplete`, and tabbing through a masked value in the dashboard no longer turns it into an empty one.
+  
+  If you have committed a timeline or a spec recorded against a login form, check it for the password, and for the text of a step that typed a user name and a password in one go.
+- 2e6496d: Actions scroll in a page that is as big as its window.
+  
+  With `viewport: null`, and in a browser you attach to, Playwright does not know the size of the page, and HumanJS took that as "nothing to scroll to": the page jumped to an element below instead of scrolling to it, and a drag to a target further down was dropped outside the window. The size is now read from the page.
+- fd9255b: Video and GIF exports are correct in the cases where they were not, and a GIF no longer needs gigabytes of memory.
+  
+  - **`.mp4` works at any size.** H.264 only accepts even sides, so a viewport such as 375×667 failed after the whole session. The last column or row of pixels is now left out; the rest is untouched.
+  - **`toVideo()` uses the quality the recording was made with.** It always used `'high'`, so a `'fast'` recording got the slow encode and a `'lossless'` one lost quality. `toVideo(path, { quality })` still wins. If you recorded with another quality and relied on the `'high'` encode, ask for it there.
+  - **The file lasts as long as the recording did**, with the bundled ffmpeg 6 and with a recent one from your system alike, and plays at the frame rate it was captured at instead of 25.
+  - **A recording that starts by navigating keeps its frames.** Chromium drops a screenshot that a navigation overtakes, or never answers it. The capture waited 30 seconds for it, without taking any other, so a short recording could end with no frames at all. The first picture is now taken before your callback starts, the capture moves on from a stuck one after half a second (longer on a page that is slow), and it takes the last picture again if that was the one that got lost.
+  - **"Dropped frames" counts only real losses.** A screenshot that a navigation or the end of the recording overtakes was of a page that is gone, and is no longer reported.
+  - **A page can change size while it is recorded.** The part before a `setViewportSize()`, or before you resized the window, was missing from an `.mp4` without a word, and a GIF failed. The video now has room for the largest size, with each one shown whole, at its own scale and in the middle.
+  - **An export replaces a file only when it is finished.** One that failed or was interrupted left a short file that plays, or an empty one, where a good one may have been.
+  - **Any filename works**, also one with a colon such as `take:1.mp4`, which ffmpeg took for a protocol.
+  - **A GIF keeps the colours of its last scene.** Whatever appeared near the end and stayed on screen was left out of the palette and drawn in the nearest colours from earlier on.
+  - **Memory.** `toGif()` held every frame uncompressed until the palette was ready. It now goes over the frames twice instead: on a one-minute recording at 1920×1080, ffmpeg's peak went from 8.0 GB to 0.14 GB, in about the same time.
+- fd9255b: Recording uses less disk and memory, and leaves nothing behind when it is interrupted.
+  
+  - A frame identical to the one before it is not stored again, so pauses and dwells no longer fill the disk.
+  - When the disk cannot keep up, the frame rate drops. Frames used to queue in memory, at up to 15 MB each.
+  - The temp directory is registered for removal as soon as the capture starts, not when the recording is finished, and names the process it belongs to. If that process is killed, as Ctrl-C does, the next recording on the machine deletes it. Directories left by earlier versions do not say whose they are and are not touched: look for `humanjs-capture-*` in your temp directory once and delete them.
+- d8f6426: A recording of a browser that is zoomed shows the whole page.
+  
+  This is about pages as big as their window: `viewport: null`, or a browser that was attached to. Playwright cuts a screenshot out by the size of the page in CSS pixels, which in a zoomed browser are not the pixels of the window. At 125% the right and the bottom were missing from the video, cursor included, and at 80% there was a blank margin.
+  
+  In Chromium, frames of such a page are now what the window shows, at its full size. They are not off while the page scrolls either, whatever scrolls it, so there the scroll does not wait for them. A screenshot that the flow takes meanwhile does not end up in the recording. One of an element or with a `clip` can still leave a frame that is off, which fewer than one in a hundred did.
+  
+  You may notice two things in these recordings. The text caret is there, and blinks. And text shows as it does on screen while its font is still loading. Playwright hides the first and waits for the second, and still does for pages with a viewport of their own, and in Firefox and WebKit.
+- d8f6426: A recording shows how the flow ended.
+  
+  The last picture used to be the one that was under way when the flow ended. If the page changed after that one was asked for, as it does when a click opens another page, the recording ended on what was there before. Now there is one more picture at the end, so `human.record()` returns later by the time of one screenshot: about 30 ms on an ordinary page.
+  
+  A picture from just before the end could also be missing from the video or the GIF. Now it is in the file, which can be about one frame longer than the recording for it.
+  
+  A video or a GIF shows up to as many different pictures a second as its frame rate. It was 25 at most, so at 30 frames a second one picture in six was left out when the page never stood still.
+- d8f6426: A recording no longer flickers while the page scrolls.
+  
+  A screenshot is of the place the page was at when it was asked for. When the scroll moved on before it was taken, everything in the frame was off by the length of the step, fixed headers included, with a blank strip at the top or the bottom. During `human.scroll()` that was about two fifths to four fifths of the frames, depending on the browser.
+  
+  Now the scroll and the screenshots take turns. The scroll ends where it would have, and does not take longer; while a video is being recorded it gets there in fewer, longer steps, about 14 to 19 a second with a wheel. The same goes for the scroll that brings a target into view before a click or a drag, and for a finger's swipe. Nothing changes when no video is recorded, and with the mouse a seeded session goes on the same way either way.
+  
+  A page that jumps by itself, to an anchor for instance, has its frame taken again. While a page keeps moving by itself (`page.mouse.wheel()`, `scroll-behavior: smooth`, a smooth-scrolling library), most frames are still off.
+- Updated dependencies [40f0c28]
+- Updated dependencies [45628d2]
+- Updated dependencies [f765bcf]
+- Updated dependencies [4c54575]
+- Updated dependencies [7b288d7]
+- Updated dependencies [f765bcf]
+- Updated dependencies [7b288d7]
+- Updated dependencies [4c54575]
+- Updated dependencies [276faa7]
+- Updated dependencies [ac8e7bd]
+  - @humanjs/core@0.9.0
+
 ## 0.12.0
 
 ### Minor Changes
