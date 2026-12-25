@@ -493,7 +493,7 @@ await rec.toTimeline('demo.json');
 await browser.close();
 ```
 
-`human.record(cb)` polls `page.screenshot()` at the target FPS, writes each frame to a temp directory, then assembles them via ffmpeg when you call an exporter:
+`human.record(cb)` takes a screenshot of the page at the target FPS, writes each frame to a temp directory, then assembles them via ffmpeg when you call an exporter:
 
 - `rec.save(path)` — picks the exporter from the extension: `.mp4` `.webm` `.gif` `.json` `.spec.ts` / `.test.ts` `.ts`. Anything else is refused before any work is done.
 - `rec.toVideo(path)` — `.mp4` (H.264 / yuv420p) or `.webm` (VP9). H.264 needs even sides, so an `.mp4` of an odd viewport (375×667, say) loses its last column or row of pixels. If the page changes size while you record, the video has room for the largest, and shows each at its own scale.
@@ -510,9 +510,9 @@ await rec.toGif('demo.gif', { width: 720 });
 // No explicit cleanup needed for one-shot scripts — see below.
 ```
 
-While the page scrolls, the scroll and the screenshots take turns. A screenshot is of the place the page was at when it was asked for, and one that the scroll overtakes would show everything in the wrong place, fixed headers included. So `human.scroll()`, and the scroll that brings a target into view, take fewer and longer steps while a video is recorded. They end where and when they would have, and nothing changes with `{ video: false }`. A scroll that HumanJS does not do cannot take turns: with `page.mouse.wheel()`, or an animation of the page's own (`scroll-behavior: smooth`, a smooth-scrolling library), most of the frames on the way are still off.
+While the page scrolls, the scroll and the screenshots take turns. A screenshot is of the place the page was at when it was asked for, and one that the scroll overtakes would show everything in the wrong place, fixed headers included. So `human.scroll()`, and the scroll that brings a target into view, take fewer and longer steps while a video is recorded. They end where they would have and take no longer, and nothing changes with `{ video: false }`. A scroll that HumanJS does not do cannot take turns: with `page.mouse.wheel()`, or an animation of the page's own (`scroll-behavior: smooth`, a smooth-scrolling library), most of the frames on the way are still off.
 
-In Chromium, a page that is as big as its window (`viewport: null`, or a browser you attached to) needs no turns: its frames are what the window shows, whatever scrolls it, and at whatever zoom. They show the blinking text caret too, which Playwright's screenshots hide.
+In Chromium, a page that is as big as its window (`viewport: null`, or a browser you attached to) needs no turns: its frames are what the window shows, whatever scrolls it, and at whatever zoom. The screenshots you take in the flow stay out of them, but for one with a `clip`, which now and then leaves a frame that is off. They show the blinking text caret too, which Playwright's screenshots hide.
 
 A screenshot can fail on a page under load — a heavy animation or a font swap is enough. The recording carries on without that frame and holds its neighbour a moment longer, and the capture reports the total once, when it finishes:
 

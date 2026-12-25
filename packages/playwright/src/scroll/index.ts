@@ -625,8 +625,8 @@ async function walkSegments(
  *
  * While pictures are taken of the page the two take turns, see {@link Turns}.
  * A picture lasts longer than the time between two segments, so the ones that
- * fell due in the meantime are covered in one go: the scroll is over when it
- * would have been, in fewer steps.
+ * fell due in the meantime are covered in one go: the scroll takes no longer
+ * than it would have, in fewer steps.
  */
 async function followPlan(
   surface: Surface,
