@@ -1,6 +1,7 @@
 import type { Page } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
 import { createHuman } from '../index';
+import { actionablePage } from '../internal/mock-actions';
 
 const defaultBox = { x: 100, y: 200, width: 80, height: 30 };
 
@@ -35,6 +36,7 @@ function makeMock(opts: MockLocatorOptions = {}) {
     },
     viewportSize: () => ({ width: 1280, height: 720 }),
   } as unknown as Page;
+  actionablePage(page);
   return { page, locator, mouseMove, mouseClick };
 }
 
