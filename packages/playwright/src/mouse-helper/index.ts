@@ -22,6 +22,21 @@ export interface InstallMouseHelperOptions {
   readonly showClicks?: boolean;
   /** Halo opacity behind the cursor. Defaults to `0.18`. */
   readonly haloOpacity?: number;
+  /**
+   * Which pointer to draw. Defaults to `'auto'`.
+   *
+   * - `'mouse'` — the arrow, following every mouse move.
+   * - `'touch'` — no arrow. A contact point appears where a finger touches
+   *   the page, follows it through a swipe or drag, and fades when it lifts.
+   * - `'auto'` — shows whichever input the page is actually receiving. It
+   *   starts as the page describes its own primary pointer (`pointer:
+   *   coarse` means touch) and switches the moment the other kind of input
+   *   arrives. This is what makes a context-wide install — before any page
+   *   or session exists — draw the right thing on a phone context.
+   *
+   * `createHuman` passes the session's resolved pointer here.
+   */
+  readonly pointer?: 'auto' | 'mouse' | 'touch';
 }
 
 /**
@@ -33,8 +48,18 @@ export interface InstallMouseHelperOptions {
  * events and follows them, making the motion visible in headed demos and
  * screen recordings.
  *
+ * On a touch pointer there is no cursor to draw. The overlay shows the
+ * finger instead: a contact point where it touches down, with the same
+ * ripple a click gets, for as long as it is on the glass. See the `pointer`
+ * option.
+ *
  * Re-runs on every navigation via `addInitScript`, so the overlay survives
- * page reloads. Idempotent — guard flag on `window` prevents double-install.
+ * page reloads.
+ *
+ * There is one cursor per page, however many times this is called and on
+ * whichever of the page and its context: the first install stays, with its
+ * options. An embedded document has its own, which shows only while the
+ * pointer is over it.
  *
  * Accepts either a `Page` (overlay applies to that page) or a
  * `BrowserContext` (overlay applies to every page in the context, including
@@ -56,6 +81,12 @@ export interface InstallMouseHelperOptions {
 // in node_modules (e.g. peer-dep resolution quirks).
 const INSTALLED_FLAG = Symbol.for('@humanjs/playwright:mouse-helper:installed');
 
+type Tagged = { [INSTALLED_FLAG]?: true };
+
+function isInstalledOn(target: BrowserContext | Page): boolean {
+  return (target as Tagged)[INSTALLED_FLAG] === true;
+}
+
 export async function installMouseHelper(
   target: BrowserContext | Page,
   options: InstallMouseHelperOptions = {},
@@ -64,9 +95,10 @@ export async function installMouseHelper(
   // call adds another 'domcontentloaded' and 'page' listener, multiplying
   // the per-navigation evaluate() round-trips (the DOM guard in
   // `installScript` makes them no-ops, but the round-trips still cost).
-  const tagged = target as unknown as { [k: symbol]: true | undefined };
-  if (tagged[INSTALLED_FLAG]) return;
-  tagged[INSTALLED_FLAG] = true;
+  // An install on the page's context covers the page too.
+  const context = 'context' in target ? target.context() : null;
+  if (isInstalledOn(target) || (context && isInstalledOn(context))) return;
+  (target as Tagged)[INSTALLED_FLAG] = true;
 
   const config: HelperConfig = {
     color: options.color ?? '#f5a55c',
@@ -75,6 +107,7 @@ export async function installMouseHelper(
     showClicks: options.showClicks ?? true,
     haloOpacity: options.haloOpacity ?? 0.18,
     path: CURSOR_PATH,
+    pointer: options.pointer ?? 'auto',
   };
 
   // Register for every future navigation. Fires on goto, reload, frame
@@ -118,6 +151,7 @@ interface HelperConfig {
   showClicks: boolean;
   haloOpacity: number;
   path: string;
+  pointer: 'auto' | 'mouse' | 'touch';
 }
 
 /**
@@ -133,7 +167,22 @@ function installScript(config: HelperConfig) {
   // reliable check.
   if (document.querySelector('[data-humanjs-cursor]')) return;
 
+  // The frame a page is, as opposed to one it embeds: an ad, a payment form.
+  // The script runs in those as well, because once the pointer is over one its
+  // document is the only one that hears about it.
+  const isEmbedded = window !== window.top;
+
   const attach = () => {
+    // Asked again: this may have waited for the document to load, and another
+    // install on the same page waited with it.
+    if (document.querySelector('[data-humanjs-cursor]')) return;
+
+    // Which input the overlay is drawing right now. `'auto'` starts from what
+    // the page says its primary pointer is and follows the events from there.
+    let touchMode =
+      config.pointer === 'touch' ||
+      (config.pointer === 'auto' && window.matchMedia('(pointer: coarse)').matches);
+
     const cursor = document.createElement('div');
     cursor.setAttribute('aria-hidden', 'true');
     cursor.setAttribute('data-humanjs-cursor', 'true');
@@ -147,8 +196,10 @@ function installScript(config: HelperConfig) {
       'z-index: 2147483647',
       // Start visible at (0, 0) so the cursor is on screen from the moment
       // the page loads — without this the helper looks like nothing happened
-      // until the first mousemove arrives.
-      'opacity: 1',
+      // until the first mousemove arrives. Not on a touch pointer: a phone
+      // has no arrow parked in its corner. Nor in an embedded document, where
+      // it would be a second arrow, in the corner of every one of them.
+      `opacity: ${touchMode || isEmbedded ? 0 : 1}`,
       'transform: translate(0px, 0px)',
       // CSS interpolates between successive `mousemove` updates so the
       // cursor reads as continuous motion instead of discrete hops. Slightly
@@ -166,9 +217,138 @@ function installScript(config: HelperConfig) {
     `;
     document.body.appendChild(cursor);
 
+    // The finger's contact point. Sized off the cursor (about a fingertip at
+    // the default size), in the cursor's color, hidden until something
+    // touches the page.
+    const touchSize = Math.round(config.size * 1.45);
+    const contact = document.createElement('div');
+    contact.setAttribute('aria-hidden', 'true');
+    contact.setAttribute('data-humanjs-touch', 'true');
+    contact.style.cssText = [
+      'position: fixed',
+      'left: 0',
+      'top: 0',
+      `width: ${touchSize}px`,
+      `height: ${touchSize}px`,
+      `margin: -${touchSize / 2}px 0 0 -${touchSize / 2}px`,
+      'box-sizing: border-box',
+      'border-radius: 50%',
+      `border: 1.5px solid ${config.color}`,
+      `background: ${config.color}`,
+      'background-clip: padding-box',
+      'pointer-events: none',
+      'z-index: 2147483647',
+      'opacity: 0',
+      'transform: translate(0px, 0px)',
+      'will-change: transform, opacity',
+    ].join('; ');
+    document.body.appendChild(contact);
+
+    // A tap is over in an instant — `touchstart` and `touchend` arrive
+    // together. The contact point stays up this long regardless, so a tap is
+    // something a viewer (and a 24fps recording) actually sees.
+    const MIN_CONTACT_MS = 320;
+    const CONTACT_OPACITY = '0.5';
+    let contactShownAt = 0;
+    let contactHideTimer = 0;
+    const showContact = (x: number, y: number) => {
+      window.clearTimeout(contactHideTimer);
+      contact.style.transition = 'none';
+      contact.style.transform = `translate(${x}px, ${y}px)`;
+      contact.style.opacity = CONTACT_OPACITY;
+      contactShownAt = Date.now();
+    };
+    const moveContact = (x: number, y: number) => {
+      contact.style.transform = `translate(${x}px, ${y}px)`;
+    };
+    const hideContact = () => {
+      const remaining = Math.max(0, MIN_CONTACT_MS - (Date.now() - contactShownAt));
+      window.clearTimeout(contactHideTimer);
+      contactHideTimer = window.setTimeout(() => {
+        contact.style.transition = 'opacity 0.2s ease-out';
+        contact.style.opacity = '0';
+      }, remaining);
+    };
+
+    const ripple = (x: number, y: number, size: number) => {
+      if (!config.showClicks) return;
+      const el = document.createElement('div');
+      el.style.cssText = [
+        'position: fixed',
+        `left: ${x}px`,
+        `top: ${y}px`,
+        `width: ${size}px`,
+        `height: ${size}px`,
+        'border-radius: 50%',
+        `border: 1.5px solid ${config.color}`,
+        'pointer-events: none',
+        'z-index: 2147483646',
+        'animation: humanjs-ripple 0.45s ease-out forwards',
+      ].join('; ');
+      document.body.appendChild(el);
+      window.setTimeout(() => el.remove(), 500);
+    };
+    if (config.showClicks) {
+      const styleEl = document.createElement('style');
+      styleEl.textContent =
+        '@keyframes humanjs-ripple { 0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0.9; } 100% { transform: translate(-50%, -50%) scale(2); opacity: 0; } }';
+      document.head.appendChild(styleEl);
+    }
+
+    // After a touch the browser replays it as mouse events (`mousemove`,
+    // `mousedown`, `mouseup`) for pages that only listen for a mouse. Those
+    // are echoes of the touch, not a mouse: for this long after one, mouse
+    // events neither move the arrow nor count as a click.
+    const TOUCH_ECHO_MS = 700;
+    let lastTouchAt = 0;
+    const isTouchEcho = () => Date.now() - lastTouchAt < TOUCH_ECHO_MS;
+
+    const onTouchStart = (e: TouchEvent) => {
+      if (config.pointer === 'mouse') return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      lastTouchAt = Date.now();
+      touchMode = true;
+      cursor.style.opacity = '0';
+      showContact(touch.clientX, touch.clientY);
+      ripple(touch.clientX, touch.clientY, touchSize);
+    };
+    const onTouchMove = (e: TouchEvent) => {
+      if (config.pointer === 'mouse') return;
+      const touch = e.touches[0];
+      if (!touch) return;
+      lastTouchAt = Date.now();
+      moveContact(touch.clientX, touch.clientY);
+    };
+    const onTouchEnd = () => {
+      if (config.pointer === 'mouse') return;
+      lastTouchAt = Date.now();
+      hideContact();
+    };
+    window.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+    window.addEventListener('touchmove', onTouchMove, { capture: true, passive: true });
+    window.addEventListener('touchend', onTouchEnd, { capture: true, passive: true });
+    window.addEventListener('touchcancel', onTouchEnd, { capture: true, passive: true });
+
     let lastX = 0;
     let lastY = 0;
+    // On a touch pointer a few actions still have to go through the mouse
+    // (a right click; a drag on a browser with no touch gestures). They are
+    // drawn as what they stand in for — a press of the finger — not as an
+    // arrow appearing on a phone.
+    let mousePressed = false;
     const onMove = (e: MouseEvent) => {
+      if (isTouchEcho()) return;
+      if (config.pointer === 'touch') {
+        if (mousePressed) moveContact(e.clientX, e.clientY);
+        return;
+      }
+      // A real mouse move: whatever this was showing, it is a mouse now.
+      if (touchMode) {
+        touchMode = false;
+        window.clearTimeout(contactHideTimer);
+        contact.style.opacity = '0';
+      }
       lastX = e.clientX;
       lastY = e.clientY;
       cursor.style.transform = `translate(${lastX}px, ${lastY}px)`;
@@ -187,34 +367,56 @@ function installScript(config: HelperConfig) {
       { capture: true, passive: true },
     );
 
-    if (config.showClicks) {
-      const styleEl = document.createElement('style');
-      styleEl.textContent =
-        '@keyframes humanjs-ripple { 0% { transform: translate(-50%, -50%) scale(0.4); opacity: 0.9; } 100% { transform: translate(-50%, -50%) scale(2); opacity: 0; } }';
-      document.head.appendChild(styleEl);
+    // Entering an embedded document is the last this one hears of the pointer.
+    // The cursor in there takes over, and hands it back.
+    //
+    // The pointer does not have to move for that: a dialog with a document in
+    // it can open under one that is resting, and close again. All that either
+    // side gets then is this event, with where the pointer is.
+    //
+    // Chromium sends it with a frame it draws after the one that shows the
+    // change, and a page that holds still may not have another. So as long as
+    // the cursor is in there, anything that changes out here asks for two.
+    const changes = new MutationObserver(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => undefined));
+    });
+    document.addEventListener(
+      'mouseover',
+      (e: MouseEvent) => {
+        changes.disconnect();
+        if (e.target instanceof Element && /^i?frame$/i.test(e.target.tagName)) {
+          cursor.style.opacity = '0';
+          changes.observe(document, { attributes: true, childList: true, subtree: true });
+        } else if (!touchMode && cursor.style.opacity === '0') {
+          onMove(e);
+        }
+      },
+      { capture: true, passive: true },
+    );
 
-      window.addEventListener(
-        'mousedown',
-        () => {
-          const ripple = document.createElement('div');
-          ripple.style.cssText = [
-            'position: fixed',
-            `left: ${lastX}px`,
-            `top: ${lastY}px`,
-            'width: 28px',
-            'height: 28px',
-            'border-radius: 50%',
-            `border: 1.5px solid ${config.color}`,
-            'pointer-events: none',
-            'z-index: 2147483646',
-            'animation: humanjs-ripple 0.45s ease-out forwards',
-          ].join('; ');
-          document.body.appendChild(ripple);
-          window.setTimeout(() => ripple.remove(), 500);
-        },
-        { capture: true, passive: true },
-      );
-    }
+    window.addEventListener(
+      'mousedown',
+      (e: MouseEvent) => {
+        if (isTouchEcho()) return;
+        if (config.pointer === 'touch') {
+          mousePressed = true;
+          showContact(e.clientX, e.clientY);
+          ripple(e.clientX, e.clientY, touchSize);
+          return;
+        }
+        ripple(lastX, lastY, 28);
+      },
+      { capture: true, passive: true },
+    );
+    window.addEventListener(
+      'mouseup',
+      () => {
+        if (!mousePressed) return;
+        mousePressed = false;
+        hideContact();
+      },
+      { capture: true, passive: true },
+    );
   };
 
   if (document.body) attach();

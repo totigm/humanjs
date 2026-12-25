@@ -60,10 +60,10 @@ export interface RecordOptions extends CreateHumanOptions {
   readonly quality?: RecordingQuality;
   /**
    * Capture actual typed/pasted text into the timeline, so `toHumanJS()` /
-   * `toPlaywright()` exports include the values. Defaults to `true`; password
-   * fields are always masked. Set `false` to record no input values (exports
-   * emit empty-string placeholders). See `@humanjs/playwright`'s
-   * `HumanRecordOptions.captureInputs`.
+   * `toPlaywright()` exports include the values. Defaults to `true`; fields
+   * for passwords, one-time codes and card numbers are always masked. Set
+   * `false` to record no input values (exports emit empty-string placeholders).
+   * See `@humanjs/playwright`'s `HumanRecordOptions.captureInputs`.
    */
   readonly captureInputs?: boolean;
   /** Optional URL to navigate to before the callback runs. */
@@ -217,7 +217,12 @@ export async function record(
   try {
     if (url) await page.goto(url);
 
-    const human = await createHuman(page, createHumanOptions);
+    // The overlay is the context's business here: `acquireRecordingContext`
+    // installed it above (or did not, for `cursor: false`), which also covers
+    // popups and pages opened later. `createHuman` installs one of its own by
+    // default, so it has to be told not to — otherwise it puts the cursor
+    // back on the very page `cursor: false` asked to keep clean.
+    const human = await createHuman(page, { ...createHumanOptions, cursor: false });
 
     // Capture runs only when the caller asked for an output file — saves
     // the screenshot + disk-write overhead for timeline-only recordings.

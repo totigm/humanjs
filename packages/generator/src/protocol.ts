@@ -23,7 +23,7 @@ export interface StepPatch {
   readonly inputValue?: string;
   /** Free-text annotation, emitted as a comment above the step. */
   readonly label?: string;
-  /** Env var name to export the value as `process.env.*`; `null` clears it. */
+  /** Environment variable the exported code reads the value from; `null` clears it. */
   readonly secret?: string | null;
 }
 

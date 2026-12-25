@@ -6,7 +6,7 @@
   <a href="https://github.com/totigm/humanjs"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-totigm%2Fhumanjs-181717?logo=github"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/totigm/humanjs/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/generator"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
 </p>
 
 Visual recorder for [HumanJS](https://humanjs.dev) — record your clicks in a real browser and export a clean, **humanized** Playwright test.
@@ -33,7 +33,7 @@ It launches a real Chromium window and a local dashboard. You click through your
 - **Delete** junk steps, **relabel** any step (the label becomes a comment), and **edit captured values**.
 - **Pick a selector** per step from the ranked candidates (role + accessible name → label → text → test id → `#id` → CSS → XPath).
 - **Add assertions** by pointing at a step: `toBeVisible`, `toHaveText`, or `toHaveURL`.
-- **Mark a field secret** so its value exports as `process.env.X` instead of a literal.
+- **Mark a field secret** so the exported code reads its value from an environment variable instead of carrying it. An unset variable fails by name on the line that needs it.
 - **Switch personality** (`careful` / `fast` / `distracted` / `precise`) — the same recording, re-shaped, no re-recording.
 - **Run / verify** — replay the curated recording in a fresh window; each step shows a live pass/fail badge and an overall result banner, stopping at the first failure. Cancellable, and it never re-records itself.
 - **Export video** — `.mp4` / `.gif` of the clean replayed flow (no fumbles or pauses), with the humanized cursor visible — for demos, tutorials, and side-by-side clips.
@@ -73,9 +73,9 @@ Export as `.spec.ts` / `.test.ts` for the spec above, or `.ts` for a standalone 
 
 - Records in a real browser (no iframe), so it works on sites that block framing — but it does not, and will not, defeat bot detection, fingerprinting, or captchas.
 - The local dashboard binds to `127.0.0.1` only.
-- Captured passwords are always masked; use the secret-field toggle to wire other sensitive values to environment variables.
+- Password fields are masked, also after a "show password" toggle, and so are fields the page declares as a one-time code or a card number (`autocomplete`). A page can show a password in a way that says nothing of the sort, such as a different field somewhere else, so look through the steps of a login before you share them. Use the secret-field toggle to wire masked fields, or anything else, to environment variables.
 
-See [`ROADMAP.md`](./ROADMAP.md) for what's next (in-app replay, video/GIF export, mid-timeline re-record).
+See [`ROADMAP.md`](./ROADMAP.md) for what's next (inserting and re-recording steps mid-timeline).
 
 ## License
 

@@ -1,5 +1,8 @@
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { type KeyOrChord, resolveChord } from './index';
+import { careful, createRng } from '@humanjs/core';
+import type { Page } from 'playwright';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { Speed } from '../index';
+import { executePress, type KeyOrChord, resolveChord } from './index';
 
 // Many tests below pass deliberately type-invalid strings to verify the
 // parser's runtime robustness — lowercase modifiers, whitespace tokens,
@@ -38,11 +41,8 @@ describe('resolveChord', () => {
   });
 
   describe('plain key (no modifier)', () => {
-    it('returns single-letter keys upper-cased', () => {
-      // Lowercase 's' isn't a valid `KeyOrChord` literal (canonical is 'S'),
-      // but the runtime parser still upper-cases it — so we cast for the
-      // test. Real callers should write 'S'.
-      expect(resolveChord(asChord('s'))).toBe('S');
+    it('keeps a letter in the case it was written in', () => {
+      expect(resolveChord('s')).toBe('s');
       expect(resolveChord('S')).toBe('S');
     });
 
@@ -84,24 +84,24 @@ describe('resolveChord', () => {
   describe('Mod (cross-platform magic token)', () => {
     it('maps to Meta on macOS', () => {
       setPlatform('darwin');
-      expect(resolveChord('Mod+S')).toBe('Meta+S');
+      expect(resolveChord('Mod+S')).toBe('Meta+s');
     });
 
     it('maps to Control on Windows', () => {
       setPlatform('win32');
-      expect(resolveChord('Mod+S')).toBe('Control+S');
+      expect(resolveChord('Mod+S')).toBe('Control+s');
     });
 
     it('maps to Control on Linux', () => {
       setPlatform('linux');
-      expect(resolveChord('Mod+S')).toBe('Control+S');
+      expect(resolveChord('Mod+S')).toBe('Control+s');
     });
 
     it('CmdOrCtrl behaves identically to Mod', () => {
       setPlatform('darwin');
-      expect(resolveChord('CmdOrCtrl+S')).toBe('Meta+S');
+      expect(resolveChord('CmdOrCtrl+S')).toBe('Meta+s');
       setPlatform('linux');
-      expect(resolveChord('CmdOrCtrl+S')).toBe('Control+S');
+      expect(resolveChord('CmdOrCtrl+S')).toBe('Control+s');
     });
   });
 
@@ -110,21 +110,21 @@ describe('resolveChord', () => {
       // Test on Windows to prove these do NOT auto-translate to Control —
       // they're literal Meta keycodes (= Win key on Windows).
       setPlatform('win32');
-      expect(resolveChord('Cmd+S')).toBe('Meta+S');
-      expect(resolveChord('Command+S')).toBe('Meta+S');
-      expect(resolveChord('Meta+S')).toBe('Meta+S');
-      expect(resolveChord('Win+S')).toBe('Meta+S');
-      expect(resolveChord('Super+S')).toBe('Meta+S');
+      expect(resolveChord('Cmd+S')).toBe('Meta+s');
+      expect(resolveChord('Command+S')).toBe('Meta+s');
+      expect(resolveChord('Meta+S')).toBe('Meta+s');
+      expect(resolveChord('Win+S')).toBe('Meta+s');
+      expect(resolveChord('Super+S')).toBe('Meta+s');
     });
   });
 
   describe('literal Control', () => {
     it('Ctrl and Control resolve to Control on every platform', () => {
       setPlatform('darwin');
-      expect(resolveChord('Ctrl+C')).toBe('Control+C');
-      expect(resolveChord('Control+C')).toBe('Control+C');
+      expect(resolveChord('Ctrl+C')).toBe('Control+c');
+      expect(resolveChord('Control+C')).toBe('Control+c');
       setPlatform('win32');
-      expect(resolveChord('Ctrl+C')).toBe('Control+C');
+      expect(resolveChord('Ctrl+C')).toBe('Control+c');
     });
   });
 
@@ -143,14 +143,18 @@ describe('resolveChord', () => {
       // — but the parser handles them. Casting here verifies the runtime
       // forgiveness; production code should write canonical case.
       setPlatform('darwin');
-      expect(resolveChord(asChord('mod+s'))).toBe('Meta+S');
-      expect(resolveChord(asChord('MOD+S'))).toBe('Meta+S');
-      expect(resolveChord(asChord('Mod+s'))).toBe('Meta+S');
+      expect(resolveChord(asChord('mod+s'))).toBe('Meta+s');
+      expect(resolveChord(asChord('MOD+S'))).toBe('Meta+s');
+      expect(resolveChord(asChord('Mod+s'))).toBe('Meta+s');
     });
 
-    it('single-letter keys are case-insensitive (always uppercased)', () => {
+    it('a letter in a chord is upper-case with Shift and lower-case without', () => {
+      setPlatform('linux');
       expect(resolveChord(asChord('Shift+a'))).toBe('Shift+A');
       expect(resolveChord('Shift+A')).toBe('Shift+A');
+      expect(resolveChord('Mod+S')).toBe('Control+s');
+      expect(resolveChord(asChord('Mod+s'))).toBe('Control+s');
+      expect(resolveChord('Mod+Shift+P')).toBe('Control+Shift+P');
     });
   });
 
@@ -170,6 +174,16 @@ describe('resolveChord', () => {
       // so users opt in with `as KeyOrChord`.
       setPlatform('darwin');
       expect(resolveChord(asChord('Mod+Shift+Alt+K'))).toBe('Meta+Shift+Alt+K');
+    });
+  });
+
+  describe('the plus key', () => {
+    it('is a key on its own and at the end of a chord', () => {
+      setPlatform('linux');
+      expect(resolveChord('+')).toBe('+');
+      expect(resolveChord('Mod++')).toBe('Control++');
+      expect(resolveChord('Mod+Shift++')).toBe('Control+Shift++');
+      expect(resolveChord(asChord('Mod + +'))).toBe('Control++');
     });
   });
 
@@ -204,8 +218,86 @@ describe('resolveChord', () => {
       // expects exact 'Mod+S' form), but the runtime parser trims tokens —
       // useful for config files or user input. Casting to exercise that path.
       setPlatform('darwin');
-      expect(resolveChord(asChord('Mod + S'))).toBe('Meta+S');
-      expect(resolveChord(asChord(' Mod+S '))).toBe('Meta+S');
+      expect(resolveChord(asChord('Mod + S'))).toBe('Meta+s');
+      expect(resolveChord(asChord(' Mod+S '))).toBe('Meta+s');
     });
+  });
+});
+
+/**
+ * How long a press waits. On a clock that only those waits move, so what is
+ * checked is what was asked for and not how busy the machine is. The events a
+ * page gets are in the integration suite.
+ */
+describe('executePress', () => {
+  let clock = 0;
+  let sent: number[] = [];
+
+  beforeEach(() => {
+    clock = 1000;
+    sent = [];
+    vi.spyOn(performance, 'now').mockImplementation(() => clock);
+    vi.stubGlobal('setTimeout', (wake: () => void, ms: number) => {
+      clock += ms;
+      queueMicrotask(wake);
+    });
+  });
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  const session = (speed: Speed) => {
+    const page = { keyboard: { press: async () => void sent.push(clock) } } as unknown as Page;
+    const ctx = { page, personality: careful, rng: createRng('press'), speed };
+    return (key: KeyOrChord) => executePress(key, ctx);
+  };
+  /** What the personality can take between two keys at full speed. */
+  const { baseDelayMs, delayJitter } = careful.typing;
+  const shortest = baseDelayMs * (1 - delayJitter);
+  const longest = baseDelayMs * (1 + delayJitter);
+
+  it('waits between two keys, and not before the first', async () => {
+    const press = session('human');
+    await press('ArrowDown');
+    await press('Enter');
+    const [first = 0, second = 0] = sent;
+    expect(first).toBe(1000);
+    expect(second - first).toBeGreaterThanOrEqual(shortest);
+    expect(second - first).toBeLessThanOrEqual(longest);
+  });
+
+  it('waits only for what is left after something else took its time', async () => {
+    const press = session('human');
+    await press('ArrowDown');
+    clock += shortest / 2;
+    await press('ArrowDown');
+    clock += longest;
+    const before = clock;
+    await press('Enter');
+    const [first = 0, second = 0, third] = sent;
+    expect(second - first).toBeGreaterThanOrEqual(shortest);
+    expect(second - first).toBeLessThanOrEqual(longest);
+    expect(third).toBe(before);
+  });
+
+  it('does not wait in instant mode', async () => {
+    const press = session('instant');
+    await press('ArrowDown');
+    await press('Enter');
+    expect(sent).toEqual([1000, 1000]);
+  });
+
+  it('draws the same whether or not there was anything to wait for', async () => {
+    const lastGap = async (pause: number) => {
+      const press = session('human');
+      await press('ArrowDown');
+      clock += pause;
+      await press('ArrowDown');
+      await press('Enter');
+      const [, second = 0, third = 0] = sent.splice(0);
+      return third - second;
+    };
+    expect(await lastGap(longest)).toBeCloseTo(await lastGap(0));
   });
 });
