@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import {
   displayName,
+  goesByChromiumVersion,
   type Machine,
   MY_BROWSER_NAMES,
   type MyBrowserName,
@@ -26,6 +27,7 @@ export interface FoundBrowser {
   readonly id: MyBrowserName;
   /** What people call it: 'Google Chrome', 'Dia'. */
   readonly name: string;
+  /** Of the Chromium it is made from. Null when it does not say. */
   readonly majorVersion: number | null;
   /** The `ws://` address when it accepts connections. */
   readonly endpoint: string | null;
@@ -101,7 +103,10 @@ async function majorVersionOf(folder: string): Promise<number | null> {
 async function lookFor(id: MyBrowserName, machine: Machine): Promise<FoundBrowser | null> {
   const folder = profileFolder(id, machine);
   if (folder === null || !(await isOpen(folder, machine.platform))) return null;
-  const [majorVersion, endpoint] = await Promise.all([majorVersionOf(folder), endpointOf(folder)]);
+  const [majorVersion, endpoint] = await Promise.all([
+    goesByChromiumVersion(id) ? majorVersionOf(folder) : null,
+    endpointOf(folder),
+  ]);
   return { id, name: displayName(id), majorVersion, endpoint };
 }
 
@@ -151,13 +156,15 @@ function pick(open: readonly FoundBrowser[], name: MyBrowserName | undefined): F
 /**
  * The browser to use: the one asked for, or else the only one that accepts
  * connections, or else the only one open. Throws with what the person has to do
- * when there is no such browser, or it is too old.
+ * when there is no such browser, or it is too old to have the setting that makes
+ * it accept connections.
  */
 export function chooseBrowser(open: readonly FoundBrowser[], name?: MyBrowserName): FoundBrowser {
   const chosen = pick(open, name);
-  if (chosen.majorVersion !== null && chosen.majorVersion < MINIMUM_VERSION) {
+  const { endpoint, majorVersion } = chosen;
+  if (endpoint === null && majorVersion !== null && majorVersion < MINIMUM_VERSION) {
     throw new Error(
-      `${chosen.name} is version ${chosen.majorVersion}. ` +
+      `${chosen.name} is version ${majorVersion}. ` +
         `This needs ${MINIMUM_VERSION} or later: update it and try again.`,
     );
   }

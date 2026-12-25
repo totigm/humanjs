@@ -31,6 +31,8 @@ interface Browser {
   readonly id: MyBrowserName;
   readonly name: string;
   readonly folders: ProfileFolders;
+  /** Whether it counts its versions its own way. The others go by that of Chromium. */
+  readonly hasOwnVersions?: boolean;
 }
 
 const BROWSERS: readonly Browser[] = [
@@ -90,6 +92,7 @@ const BROWSERS: readonly Browser[] = [
     id: 'vivaldi',
     name: 'Vivaldi',
     folders: { darwin: 'Vivaldi', win32: 'Vivaldi/User Data', linux: 'vivaldi' },
+    hasOwnVersions: true,
   },
   {
     id: 'opera',
@@ -99,6 +102,7 @@ const BROWSERS: readonly Browser[] = [
       win32: 'Opera Software/Opera Stable',
       linux: 'opera',
     },
+    hasOwnVersions: true,
   },
   {
     id: 'chromium',
@@ -125,6 +129,11 @@ function browserById(id: MyBrowserName): Browser {
 /** What people call the browser. */
 export function displayName(id: MyBrowserName): string {
   return browserById(id).name;
+}
+
+/** Whether the version it writes in its profile is that of the Chromium it is made from. */
+export function goesByChromiumVersion(id: MyBrowserName): boolean {
+  return !browserById(id).hasOwnVersions;
 }
 
 /** Where this browser keeps its profile on this system, or null if it is not offered there. */

@@ -199,6 +199,19 @@ describe('findOpenBrowsers', () => {
     expect((await onlyFound()).majorVersion).toBe(159);
   });
 
+  it.each([
+    ['Vivaldi', () => macFolder('Vivaldi')],
+    ['Opera', () => macFolder('com.operasoftware.Opera')],
+  ])('leaves the version of %s unknown, which has numbers of its own', async (_, folder) => {
+    await openProfile(folder());
+    await writeFile(join(folder(), 'Last Version'), '7.6.3797.63');
+
+    const found = await onlyFound();
+
+    expect(found.majorVersion).toBeNull();
+    expect(chooseBrowser([found])).toBe(found);
+  });
+
   it('leaves the version unknown when the file does not say', async () => {
     await openProfile(chromeFolder());
     await writeFile(join(chromeFolder(), 'Last Version'), '');
@@ -268,6 +281,12 @@ describe('chooseBrowser', () => {
 
     expect(() => chooseBrowser([old])).toThrow(message);
     expect(() => chooseBrowser([old], 'chrome')).toThrow(message);
+  });
+
+  it('takes one that accepts connections, whatever its version', () => {
+    const old = accepting({ ...chrome, majorVersion: 143 });
+    expect(chooseBrowser([old, dia])).toBe(old);
+    expect(chooseBrowser([old, dia], 'chrome')).toBe(old);
   });
 
   it('accepts the oldest version that works, and one it cannot read', () => {
