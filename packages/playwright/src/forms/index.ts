@@ -58,7 +58,10 @@ export async function executeSetChecked(
 ): Promise<void> {
   const locator = toLocator(target, ctx);
 
-  if (ctx.speed === 'instant') {
+  // `locator.check()` clicks with the mouse. On a touch pointer the toggle
+  // has to be a tap in every speed, so instant mode takes the path below —
+  // where `executeClick` is an immediate `locator.tap()`.
+  if (ctx.speed === 'instant' && !ctx.touch) {
     if (checked) await locator.check();
     else await locator.uncheck();
     return;

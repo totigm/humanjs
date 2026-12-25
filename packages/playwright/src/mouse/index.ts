@@ -11,6 +11,7 @@ import type { Speed } from '../index';
 import { walkMouseAlongPath } from '../internal/mouse-walk';
 import { computeDwellTime, sleep, speedModeFactor } from '../internal/timing';
 import { executeScroll } from '../scroll';
+import type { TouchGestures } from '../touch/gestures';
 import { type Aim, type BoundingBox, inspectSpot, LOOK_TIMEOUT_MS, untilPageAnswers } from './spot';
 
 /** Runtime dependencies for a humanized mouse action. */
@@ -29,6 +30,27 @@ export interface MouseContext {
    * only lets the host report it.
    */
   readonly onTargetShift?: (shift: TargetShift) => void;
+  /**
+   * Set when the session's pointer is a finger rather than a cursor. Every
+   * primitive below hands over to it first thing, so the rest of this file
+   * is the mouse, and what the two have in common.
+   */
+  readonly touch?: TouchPointer;
+}
+
+/**
+ * The same primitives, performed by a finger on a touch screen — see
+ * `../touch`. Declared here, and injected through {@link MouseContext},
+ * so this module does not have to import the one that builds on it.
+ */
+export interface TouchPointer {
+  /** Multi-step touch gestures, or `null` where the browser cannot dispatch them. */
+  gestures(): Promise<TouchGestures | null>;
+  click(target: MouseTarget, ctx: MouseContext, options: ClickOptions): Promise<ClickResult>;
+  hover(target: Locator | string, ctx: MouseContext): Promise<HoverResult>;
+  approach(target: Locator | string, ctx: MouseContext): Promise<void>;
+  drag(from: MouseTarget, to: MouseTarget, ctx: MouseContext): Promise<DragResult>;
+  move(target: MouseTarget, ctx: MouseContext): Promise<MoveResult>;
 }
 
 /** Anything that can resolve to a click/move point. */
@@ -121,6 +143,7 @@ export async function executeClick(
   ctx: MouseContext,
   options: ClickOptions = {},
 ): Promise<ClickResult> {
+  if (ctx.touch) return ctx.touch.click(target, ctx, options);
   const button = options.button ?? 'left';
   const clickCount = options.clickCount ?? 1;
   // Only surface `clickCount` when it's a double-click — keeps the common
@@ -216,6 +239,7 @@ export async function executeHover(
   target: Locator | string,
   ctx: MouseContext,
 ): Promise<HoverResult> {
+  if (ctx.touch) return ctx.touch.hover(target, ctx);
   const locator = toLocator(target, ctx);
 
   if (ctx.speed === 'instant') {
@@ -252,6 +276,7 @@ export async function executeHover(
  * callers can skip the motion and proceed.
  */
 export async function executeApproach(target: Locator | string, ctx: MouseContext): Promise<void> {
+  if (ctx.touch) return ctx.touch.approach(target, ctx);
   const locator = toLocator(target, ctx);
   const arrived = await approach(target, ctx, { waitForVisible: false });
   await followTarget(locator, arrived, ctx);
@@ -341,51 +366,20 @@ export async function executeDrag(
   from: MouseTarget,
   to: MouseTarget,
   ctx: MouseContext,
+  options: { readonly withMouse?: boolean } = {},
 ): Promise<DragResult> {
+  // `withMouse` is how the touch pointer asks for this, the mouse drag, on a
+  // browser where it has no way to dispatch a touch one.
+  if (ctx.touch && !options.withMouse) return ctx.touch.drag(from, to, ctx);
   const isInstant = ctx.speed === 'instant';
-  const viewport = ctx.page.viewportSize();
-
-  // What to grab comes first, scrolling to it if needed.
-  //
-  // We bracket that with `scrollY` reads to detect the scroll, then shift a
-  // raw `to` by the same delta. That preserves the *visual relationship*
-  // a raw Point has to the view at the time of call — callers typically
-  // compute raw Points from element positions they see right now, so when
-  // the page scrolls during resolution, the Point should follow. Otherwise
-  // a horizontal slider drag ('#thumb' → { x, y }) silently becomes
-  // diagonal as soon as the thumb auto-scrolls and the raw Point stays put.
-  const scrollYBeforeGrab = await readScrollY(ctx.page);
-  let { point: fromPoint, box: fromBox } = await resolveTargetPointAndBox(from, ctx, 'drag');
-  let toPoint: Point;
-  let toBox: BoundingBox | null = null;
-  if (isPoint(to)) {
-    const scrolled = (await readScrollY(ctx.page)) - scrollYBeforeGrab;
-    toPoint = scrolled === 0 ? to : { x: to.x, y: to.y - scrolled };
-  } else {
-    // Measured, not scrolled to: that could take `from` off screen again.
-    ({ point: toPoint, box: toBox } = await aimAt(to, ctx, 'drag'));
-  }
 
   // 0. Both ends on screen, with headroom for the curve between them.
-  if (viewport && toBox && !isPoint(to)) {
-    const scrollDelta = computeDragScrollDelta(
-      { point: fromPoint, box: fromBox },
-      { point: toPoint, box: toBox },
-      viewport,
-      isInstant ? null : ctx.personality.mouse.curvature,
-    );
-    if (scrollDelta !== 0) {
-      const scrollYBefore = await readScrollY(ctx.page);
-      await executeScroll({ by: scrollDelta }, ctx, {});
-      if (isPoint(from)) {
-        const scrolled = (await readScrollY(ctx.page)) - scrollYBefore;
-        fromPoint = { x: fromPoint.x, y: fromPoint.y - scrolled };
-      } else {
-        ({ point: fromPoint, box: fromBox } = await aimAt(from, ctx, 'drag'));
-      }
-      ({ point: toPoint, box: toBox } = await aimAt(to, ctx, 'drag'));
-    }
-  }
+  const ends = await locateDragEnds(from, to, ctx, {
+    curvature: isInstant ? null : ctx.personality.mouse.curvature,
+  });
+  let { point: fromPoint } = ends.from;
+  const { box: fromBox } = ends.from;
+  let { point: toPoint, box: toBox } = ends.to;
 
   if (!isInstant) {
     // 1. Maybe near-miss the grab. Same shape as click's misclick beat;
@@ -474,6 +468,60 @@ export async function executeDrag(
   return { from: fromPoint, to: toPoint };
 }
 
+/** One end of a drag: a spot, and the box it is in unless it is a raw `Point`. */
+interface DragEnd {
+  readonly point: Point;
+  readonly box: BoundingBox | null;
+}
+
+/**
+ * Finds both ends of a drag, and scrolls so that both are on screen if they
+ * fit. If they do not, `from` is on screen and `to` is wherever that leaves it.
+ *
+ * `curvature` is that of the path between them, for the mouse, which must not
+ * leave the viewport with the button held; `null` if there is no such path.
+ */
+export async function locateDragEnds(
+  from: MouseTarget,
+  to: MouseTarget,
+  ctx: MouseContext,
+  { curvature }: { readonly curvature: number | null },
+): Promise<{ readonly from: DragEnd; readonly to: DragEnd }> {
+  // What to grab comes first, scrolling to it if needed.
+  //
+  // We bracket that with `scrollY` reads to detect the scroll, then shift a
+  // raw `to` by the same delta. That preserves the *visual relationship*
+  // a raw Point has to the view at the time of call — callers typically
+  // compute raw Points from element positions they see right now, so when
+  // the page scrolls during resolution, the Point should follow. Otherwise
+  // a horizontal slider drag ('#thumb' → { x, y }) silently becomes
+  // diagonal as soon as the thumb auto-scrolls and the raw Point stays put.
+  const scrollYBeforeGrab = await readScrollY(ctx.page);
+  const source = await resolveTargetPointAndBox(from, ctx, 'drag');
+  if (isPoint(to)) {
+    const scrolled = (await readScrollY(ctx.page)) - scrollYBeforeGrab;
+    return {
+      from: source,
+      to: { point: scrolled === 0 ? to : { x: to.x, y: to.y - scrolled }, box: null },
+    };
+  }
+
+  // Measured, not scrolled to: that could take `from` off screen again.
+  const drop = await aimAt(to, ctx, 'drag');
+  const viewport = await readViewport(ctx);
+  const scrollDelta = viewport ? computeDragScrollDelta(source, drop, viewport, curvature) : 0;
+  if (scrollDelta === 0) return { from: source, to: drop };
+
+  const scrollYBefore = await readScrollY(ctx.page);
+  await executeScroll({ by: scrollDelta }, ctx, {});
+  if (isPoint(from)) {
+    const scrolled = (await readScrollY(ctx.page)) - scrollYBefore;
+    const point = { x: source.point.x, y: source.point.y - scrolled };
+    return { from: { point, box: null }, to: await aimAt(to, ctx, 'drag') };
+  }
+  return { from: await aimAt(from, ctx, 'drag'), to: await aimAt(to, ctx, 'drag') };
+}
+
 /**
  * Where to drop, now that the button is down and nothing has been dragged yet.
  * This is the one moment the target can be measured again without mistaking
@@ -492,7 +540,7 @@ export async function executeDrag(
 async function findDropTarget(target: Locator | string, aim: Aim, ctx: MouseContext): Promise<Aim> {
   const locator = toLocator(target, ctx);
   const { aim: found } = await lookAgain(locator, aim, ctx);
-  const viewport = ctx.page.viewportSize();
+  const viewport = await readViewport(ctx);
   if (!viewport || isInViewport(found.point, viewport)) return found;
 
   const { x, y } = found.point;
@@ -567,6 +615,7 @@ async function letGo(ctx: MouseContext): Promise<void> {
  * primitives in instant mode.
  */
 export async function executeMove(target: MouseTarget, ctx: MouseContext): Promise<MoveResult> {
+  if (ctx.touch) return ctx.touch.move(target, ctx);
   const { point, box } = await resolveTargetPointAndBox(target, ctx, 'move');
 
   if (ctx.speed === 'instant') {
@@ -592,7 +641,7 @@ export async function executeMove(target: MouseTarget, ctx: MouseContext): Promi
  * it, so that has to happen before as well, or the answer is a place that is
  * not on the screen. `null` when there is nothing to measure yet.
  */
-async function locateInstantClick(locator: Locator): Promise<Point | null> {
+export async function locateInstantClick(locator: Locator): Promise<Point | null> {
   const box = await locator.boundingBox();
   if (!box) return null;
   const aim = { box, point: centerOf(box) };
@@ -616,7 +665,7 @@ async function walkBezierTo(to: Point, ctx: MouseContext): Promise<void> {
 type PointerAction = 'click' | 'hover' | 'drag' | 'move';
 
 /** Element-bound actions take a selector or a ready-made `Locator`. */
-function toLocator(target: Locator | string, ctx: MouseContext): Locator {
+export function toLocator(target: Locator | string, ctx: MouseContext): Locator {
   return typeof target === 'string' ? ctx.page.locator(target) : target;
 }
 
@@ -634,7 +683,7 @@ function toLocator(target: Locator | string, ctx: MouseContext): Locator {
  * `action` only makes the error message meaningful when an element lookup
  * fails — "Cannot drag: …" reads better than a generic "cannot resolve".
  */
-async function resolveTargetPointAndBox(
+export async function resolveTargetPointAndBox(
   target: MouseTarget,
   ctx: MouseContext,
   action: PointerAction,
@@ -654,13 +703,13 @@ async function aimAt(
 }
 
 /** Picks the spot of an element to aim at, on the element itself — see {@link inspectSpot}. */
-async function pickAim(locator: Locator, box: BoundingBox, ctx: MouseContext): Promise<Aim> {
+export async function pickAim(locator: Locator, box: BoundingBox, ctx: MouseContext): Promise<Aim> {
   const point = pickClickPoint(box, ctx.rng, ctx.personality.mouse.clickSpread);
   return ontoElement(locator, { box, point });
 }
 
 /** The same aim, moved onto the element if the spot was beside it. */
-async function ontoElement(locator: Locator, aim: Aim): Promise<Aim> {
+export async function ontoElement(locator: Locator, aim: Aim): Promise<Aim> {
   const spot = await inspectSpot(locator, aim);
   return spot ? { box: aim.box, point: spot.point } : aim;
 }
@@ -692,7 +741,7 @@ async function ontoElement(locator: Locator, aim: Aim): Promise<Aim> {
  * the spot where the plain one would have waited. {@link executeApproach}
  * turns it off: there a missing box means "nothing to walk to", right away.
  */
-async function readBoxWithAutoScroll(
+export async function readBoxWithAutoScroll(
   target: Locator | string,
   ctx: MouseContext,
   action: PointerAction,
@@ -705,7 +754,7 @@ async function readBoxWithAutoScroll(
   // is set (rare — requires omitting `viewport` from newContext options).
   // In that case we fall back to the pre-fix behavior; nothing better to do
   // without a known viewport size to compare against.
-  const viewport = ctx.page.viewportSize();
+  const viewport = await readViewport(ctx);
   if (viewport && !isBoxCenterInViewport(box, viewport)) {
     if (ctx.speed === 'instant') {
       await locator.scrollIntoViewIfNeeded();
@@ -775,11 +824,19 @@ const MAX_REAIMS = 3;
  * person corrects when the thing they were reaching for jumps. Repeat until
  * it holds still, up to {@link MAX_REAIMS} times.
  *
+ * `travel` is how the pointer gets there: a walk for the cursor, and only the
+ * time it takes for a finger.
+ *
  * Each correction is reported through `ctx.onTargetShift`. On a page that
  * holds still this costs one extra measurement and consumes no randomness,
  * so seeded runs are unchanged.
  */
-async function followTarget(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Aim> {
+export async function followTarget(
+  locator: Locator,
+  aim: Aim,
+  ctx: MouseContext,
+  travel: (to: Point, ctx: MouseContext) => Promise<void> = walkBezierTo,
+): Promise<Aim> {
   let current = aim;
   for (let reaims = 0; reaims < MAX_REAIMS; reaims++) {
     const look = await lookAgain(locator, current, ctx);
@@ -787,7 +844,7 @@ async function followTarget(locator: Locator, aim: Aim, ctx: MouseContext): Prom
     if (!look.hasShifted) return current;
 
     // A shift can push the target out of view altogether.
-    const viewport = ctx.page.viewportSize();
+    const viewport = await readViewport(ctx);
     if (viewport && !isBoxCenterInViewport(current.box, viewport)) {
       await executeScroll(locator, ctx, { block: 'center' });
       const scrolled = await measure(locator);
@@ -797,7 +854,7 @@ async function followTarget(locator: Locator, aim: Aim, ctx: MouseContext): Prom
       }
     }
 
-    await walkBezierTo(current.point, ctx);
+    await travel(current.point, ctx);
     ctx.setMousePosition(current.point);
 
     const settleMs = computeDwellTime(
@@ -823,7 +880,7 @@ async function followTarget(locator: Locator, aim: Aim, ctx: MouseContext): Prom
  * One that currently has no box is left for the action's own actionability
  * wait to sort out, rather than guessed at here.
  */
-async function lookAgain(
+export async function lookAgain(
   locator: Locator,
   aim: Aim,
   ctx: MouseContext,
@@ -855,12 +912,14 @@ async function measure(locator: Locator): Promise<BoundingBox | null> {
   return locator.boundingBox({ timeout: LOOK_TIMEOUT_MS }).catch(() => null);
 }
 
-/** An aim the cursor is resting on, ready for Playwright to act at. */
-interface Rested extends Aim {
+/** An aim the pointer is resting on, ready for Playwright to act at. */
+export interface Rested extends Aim {
   /** The spot, as the `position` option of `locator.click()` / `locator.hover()`. */
   readonly position: Point;
   /** Something is on top of it, so Playwright will wait, and scroll, before it acts. */
   readonly isCovered: boolean;
+  /** See {@link Spot.isEmbedded}. */
+  readonly isEmbedded: boolean;
 }
 
 /**
@@ -870,10 +929,10 @@ interface Rested extends Aim {
  * the action, leaving the cursor behind; doing it first lets the cursor go to
  * where the action will be.
  */
-async function restOn(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Rested> {
+export async function restOn(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Rested> {
   let box = aim.box;
   let spot = await inspectSpot(locator, aim);
-  const viewport = ctx.page.viewportSize();
+  const viewport = await readViewport(ctx);
   if (spot && !(spot.isOnElement && (!viewport || isInViewport(spot.point, viewport)))) {
     const shown = await scrollSpotIntoView(locator, { box, point: spot.point });
     box = shown.box;
@@ -882,16 +941,17 @@ async function restOn(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Re
   if (!spot) {
     // Gone since a moment ago. The action will wait for it, or say so.
     const position = { x: aim.point.x - aim.box.x, y: aim.point.y - aim.box.y };
-    return { ...aim, position, isCovered: true };
+    return { ...aim, position, isCovered: true, isEmbedded: false };
   }
 
-  const { point, position, isCovered } = spot;
+  const { point, position, isCovered, isEmbedded } = spot;
   if (distanceBetween(point, ctx.getMousePosition()) >= TARGET_SHIFT_TOLERANCE_PX) {
-    // In instant mode the action itself is what brings the cursor over.
-    if (ctx.speed !== 'instant') await walkBezierTo(point, ctx);
+    // In instant mode the action itself is what brings the cursor over, and a
+    // finger is not on the glass yet.
+    if (ctx.speed !== 'instant' && !ctx.touch) await walkBezierTo(point, ctx);
     ctx.setMousePosition(point);
   }
-  return { box, point, position, isCovered };
+  return { box, point, position, isCovered, isEmbedded };
 }
 
 /** Scrolls an element into view the way Playwright would, and finds the spot again. */
@@ -914,7 +974,7 @@ async function hoverSpot(locator: Locator, aim: Aim, ctx: MouseContext): Promise
  * Finds the cursor after an action that Playwright may have scrolled for. The
  * action landed on the same spot of the element, wherever that is by now.
  */
-async function catchUp(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Point> {
+export async function catchUp(locator: Locator, aim: Aim, ctx: MouseContext): Promise<Point> {
   const box = await measure(locator);
   const point = box ? reproject(aim.point, aim.box, box) : aim.point;
   ctx.setMousePosition(point);
@@ -932,7 +992,7 @@ function reproject(point: Point, from: BoundingBox, to: BoundingBox): Point {
   return { x: to.x + fx * to.width, y: to.y + fy * to.height };
 }
 
-function centerOf(box: BoundingBox): Point {
+export function centerOf(box: BoundingBox): Point {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 }
 
@@ -949,7 +1009,7 @@ function isInside(point: Point, box: BoundingBox): boolean {
   );
 }
 
-function isInViewport(
+export function isInViewport(
   point: Point,
   viewport: { readonly width: number; readonly height: number },
 ): boolean {
@@ -986,9 +1046,24 @@ function isBoxCenterInViewport(
  * (returns `0`, matching "no scroll happened"). Real Playwright `Page`
  * always has `evaluate`.
  */
-async function readScrollY(page: Page): Promise<number> {
+export async function readScrollY(page: Page): Promise<number> {
   if (typeof page.evaluate !== 'function') return 0;
   return page.evaluate(() => window.scrollY);
+}
+
+/**
+ * The size of what is on screen, in the pixels everything else is measured in.
+ *
+ * A phone page without a viewport meta tag is laid out wider than the phone
+ * and zoomed out to fit, so there it is not the size the context was created
+ * with. `null` when the context has none (`viewport: null`): with no size to
+ * compare against, nothing is scrolled to.
+ */
+export async function readViewport(
+  ctx: MouseContext,
+): Promise<{ readonly width: number; readonly height: number } | null> {
+  if (!ctx.touch) return ctx.page.viewportSize();
+  return ctx.page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
 }
 
 /** Both axes, for a drop target that has to be scrolled to with the button held. */
@@ -1014,7 +1089,7 @@ const CURVE_VIEWPORT_MARGIN = 20;
  * target is scrolled to once the source is in hand.
  */
 function computeDragScrollDelta(
-  from: { readonly point: Point; readonly box: BoundingBox | null },
+  from: DragEnd,
   to: Aim,
   viewport: { readonly width: number; readonly height: number },
   curvature: number | null,
@@ -1087,7 +1162,7 @@ function computeCurveScrollDelta(
 }
 
 /** Type guard for raw `Point` targets — distinguishes them from Locator/string. */
-function isPoint(target: MouseTarget): target is Point {
+export function isPoint(target: MouseTarget): target is Point {
   return (
     typeof target === 'object' &&
     target !== null &&
@@ -1144,7 +1219,7 @@ async function maybeMisclickBeat(
   // start, preserving seed-level determinism across runs.
   if (cursorAlreadyOnTarget(ctx.getMousePosition(), box, targetPoint)) return;
 
-  const viewport = ctx.page.viewportSize();
+  const viewport = await readViewport(ctx);
   const misclickPoint = box
     ? pickMisclickOutsideBox(box, ctx.rng, viewport)
     : pickMisclickAroundPoint(targetPoint, ctx.rng, viewport);
@@ -1310,7 +1385,7 @@ function pickClickPoint(box: BoundingBox, rng: Rng, clickSpread: number): Point 
  *   jitter = base * Personality.mouse.travelTimeJitter * rand[-1, 1]
  *   total = (base + jitter) * Personality.speed * speedModeFactor
  */
-function computeTravelTime(
+export function computeTravelTime(
   path: readonly Point[],
   personality: Personality,
   speed: Speed,
