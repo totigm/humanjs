@@ -60,3 +60,38 @@ export async function installTarget(
     }
   }
 }
+
+/** What came of installing several targets. */
+export interface InstallReport {
+  /** The paths written, in order. */
+  readonly written: readonly string[];
+  /** Targets with nowhere to install in this scope. */
+  readonly skipped: readonly Target[];
+  readonly failed: ReadonlyArray<{ readonly target: Target; readonly reason: string }>;
+}
+
+/**
+ * Installs each target. One that fails does not keep the others from being
+ * installed, nor from being reported: what is on disk has to be known either
+ * way.
+ */
+export async function installTargets(
+  targets: readonly Target[],
+  body: string,
+  cwd: string,
+  opts: InstallOptions = {},
+): Promise<InstallReport> {
+  const written: string[] = [];
+  const skipped: Target[] = [];
+  const failed: { target: Target; reason: string }[] = [];
+  for (const target of targets) {
+    try {
+      const path = await installTarget(target, body, cwd, opts);
+      if (path === null) skipped.push(target);
+      else written.push(path);
+    } catch (error) {
+      failed.push({ target, reason: error instanceof Error ? error.message : String(error) });
+    }
+  }
+  return { written, skipped, failed };
+}

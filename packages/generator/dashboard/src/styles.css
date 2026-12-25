@@ -156,6 +156,10 @@ input::placeholder {
   margin: 0.35rem 0 0.75rem;
   word-break: break-all;
 }
+.recording-note {
+  color: var(--accent);
+  margin: 0 0 0.75rem;
+}
 .controls {
   display: flex;
   align-items: end;
@@ -211,6 +215,11 @@ li.step {
   word-break: break-all;
   font-size: 0.8rem;
 }
+.step-note {
+  color: var(--accent);
+  font-size: 0.75rem;
+  margin: 0.35rem 0 0 1.1rem;
+}
 .step-edit {
   display: flex;
   align-items: center;
@@ -264,6 +273,9 @@ button.run:disabled {
 }
 .replay-badge.fail {
   color: #f87171;
+}
+.replay-badge.skipped {
+  color: var(--muted);
 }
 .replay-badge.running {
   width: 0.55rem;
