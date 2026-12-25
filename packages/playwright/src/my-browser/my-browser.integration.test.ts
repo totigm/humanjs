@@ -9,6 +9,7 @@ import { openPersonsBrowser, type PersonsBrowser, type PersonsTab } from '@human
 import { type CDPSession, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
+import { createHuman } from '../index';
 import type { Machine } from './browsers';
 import {
   connectToMyBrowser,
@@ -376,6 +377,55 @@ describe.skipIf(!works)('my browser (integration)', () => {
     );
     await person.closeTab(moved);
   });
+
+  it.each<[string, (page: Page) => Promise<unknown>]>([
+    ['by itself', (page) => popupOf(page, '/popup')],
+    [
+      'after a click',
+      (page) => Promise.all([page.waitForEvent('popup'), page.click('a', { timeout: 5000 })]),
+    ],
+    [
+      'and was brought to the front',
+      async (page) => (await popupOf(page, '/popup')).bringToFront(),
+    ],
+  ])(
+    'works on a page that is behind a tab it opened %s',
+    async (_, openTab) => {
+      const { openWindow } = await connect();
+      const { page } = await openWindow();
+      await show(page, '<a href="/popup" target="_blank">open</a><input><button>Go</button>');
+      await openTab(page);
+      const human = await createHuman(page, { speed: 'fast' });
+      page.setDefaultTimeout(5000);
+
+      /** What came of it, for all of them to be in the message when one is stuck. */
+      const ends = (action: Promise<unknown>) =>
+        Promise.race([
+          action.then(
+            () => 'done',
+            (error: Error) => error.message.split('\n')[0],
+          ),
+          wait(8000).then(() => 'stuck'),
+        ]);
+      const result = {
+        frame: await ends(page.evaluate(() => new Promise((next) => requestAnimationFrame(next)))),
+        move: await ends(human.move({ x: 200, y: 200 })),
+        type: await ends(human.type('input', 'hello')),
+        click: await ends(human.click('button')),
+        screenshot: await ends(human.screenshot()),
+        value: await page.locator('input').inputValue(),
+      };
+      expect(result).toEqual({
+        frame: 'done',
+        move: 'done',
+        type: 'done',
+        click: 'done',
+        screenshot: 'done',
+        value: 'hello',
+      });
+    },
+    90_000,
+  );
 
   it('closes a tab whose opener is gone', async () => {
     const ours = await (await connect()).openWindow();
