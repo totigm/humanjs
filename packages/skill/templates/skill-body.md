@@ -49,10 +49,10 @@ Not sure what's on the page? `await human.outline()` returns the accessibility-t
 ## Personalities
 
 ```ts
-createHuman(page, { personality: 'careful' });    // slow, precise, few mistakes
-createHuman(page, { personality: 'fast' });       // quick but still natural
-createHuman(page, { personality: 'distracted' }); // scrolls back, retypes, hovers
-createHuman(page, { personality: 'precise' });    // minimal noise, smooth motion
+await createHuman(page, { personality: 'careful' });    // slow, precise, few mistakes
+await createHuman(page, { personality: 'fast' });       // quick but still natural
+await createHuman(page, { personality: 'distracted' }); // scrolls back, retypes, hovers
+await createHuman(page, { personality: 'precise' });    // minimal noise, smooth motion
 ```
 
 Extend, override, or blend (the `Personality` type is exported and stable):
@@ -60,9 +60,11 @@ Extend, override, or blend (the `Personality` type is exported and stable):
 ```ts
 import { blend } from '@humanjs/playwright';
 
-createHuman(page, { personality: { extends: 'careful', typing: { typoProbability: 0.1 } } });
-createHuman(page, { personality: blend('careful', 'distracted', 0.3) });
+await createHuman(page, { personality: { extends: 'careful', typing: { typoProbability: 0.1 } } });
+await createHuman(page, { personality: blend('careful', 'distracted', 0.3) });
 ```
+
+To change personality or speed halfway, create another session and hand it the cursor: `createHuman(page, { personality: 'fast', initialMousePosition: human.cursorPosition })`.
 
 ## Determinism and CI
 
@@ -96,11 +98,13 @@ test('checkout flow', async ({ page }) => {
 });
 ```
 
-`'instant'` uses Playwright's native methods (no curved paths or per-key timing) so tests stay quick; local runs get the full human treatment for catching real-pace bugs.
+`'instant'` uses Playwright's native methods (no curved paths or per-key timing) so tests stay quick; local runs get the full human treatment for catching real-pace bugs. An action ends in the same place at every speed.
+
+The fixture also reports a target that moved while the cursor was on its way: a layout shift that makes real users click the wrong thing. Outside the fixture, add the plugin: `plugins: [targetShiftReporter(console.warn)]`. Plugins observe; they do not change an action.
 
 ## Primitives
 
-All await; selectors are strings or Playwright `Locator`s (`move`/`drag` also accept a `{ x, y }` Point).
+Await all of them. A target is a selector string or a Playwright `Locator`; the clicks, `move` and `drag` also accept a `{ x, y }` Point.
 
 | Call | Behavior |
 |---|---|
@@ -110,22 +114,52 @@ All await; selectors are strings or Playwright `Locator`s (`move`/`drag` also ac
 | `human.doubleClick(target)` | Same motion as click; double-click dispatch. |
 | `human.hover(target)` | Hover and settle (no click). |
 | `human.move(target)` | Positional move, no dwell. |
-| `human.drag(from, to)` | Humanized drag; endpoints are selector / Locator / Point. |
-| `human.type(target, value)` | Click to focus, then realistic typing rhythm (+ optional typos/backspace). |
-| `human.paste(target, value)` | Cmd-V style insert — no per-char timing. |
+| `human.drag(from, to)` | Humanized drag. Scrolls to a drop target that is off screen. |
+| `human.type(target, value)` | Click to focus, then realistic typing rhythm (+ optional typos/backspace). **Adds to what the field holds.** |
+| `human.paste(target, value)` | Cmd-V style insert, no per-char timing. Adds as well. |
 | `human.clear(target)` | Wipe a field — select-all + delete. Use before `type` to replace a value. |
 | `human.check(target)` / `human.uncheck(target)` | Tick/untick a checkbox or radio — clicks only if the state needs to change. |
 | `human.selectOption(target, values)` | Choose option(s) in a native `<select>` (cursor moves to it, then sets the value). |
 | `human.selectText(target, options?)` | Highlight text inside an element (cursor moves to it, then selects). Selects all of it by default; pass `{ text }` to select just that substring. |
 | `human.upload(target, files)` | Attach file(s) to a file input (no OS dialog). |
 | `human.press(key)` | Single key (`'Tab'`) or chord (`'Mod+S'` — `Mod` = Meta on macOS, Control elsewhere). |
-| `human.read(target)` | Dwell based on word count. |
-| `human.scroll('natural')` | Humanized scroll; also `{ by }` / `{ to }` / a selector. |
+| `human.read(target)` | Dwell based on word count. Also takes `{ text }` or `{ words }`; the option `kind: 'code'` or `'scan'` changes the pace. |
+| `human.scroll('natural')` | Humanized scroll; also `'top'`, `'end'`, `{ by }`, `{ to }` or an element. Options: `within` a scrollable container, `axis: 'x'`, `block`. |
 | `human.sleep(ms)` | Pause (also exported standalone as `sleep`). |
 | `human.outline(target?)` / `human.pageText()` | What is on the page: the accessibility outline, or its visible text. |
 | `human.emulateMedia(options)` | Render under `reducedMotion`, `colorScheme`, `forcedColors` or print. Set it before `goto`. |
 
-Navigation and waiting forward to Playwright: `reload`, `goBack`, `goForward`, `waitForURL`, `waitForLoadState`, `url`, `title`, `setViewportSize`, `screenshot`, `content`, `pdf`.
+Navigation and waiting forward to Playwright: `reload`, `goBack`, `goForward`, `waitForURL`, `waitForLoadState`, `url` (the only one that is not async), `title`, `setViewportSize`, `screenshot`, `content`, `pdf`.
+
+### Filling in fields
+
+```ts
+await human.clear(page.getByLabel('Name')); // `type` alone would add to "Ana"
+await human.type(page.getByLabel('Name'), 'Ada Lovelace');
+
+await human.type(page.getByLabel('Check-in'), '2026-02-02'); // date, time, month, week and color
+await human.type(page.getByLabel('Search'), 'shoes\n'); // \n presses Enter
+```
+
+- Date, time, month, week and color inputs take the value as HTML writes it, whatever the page displays.
+- `\t` is the Tab key, so the rest of the text goes into the next field. Use one `type` per field instead.
+
+### When an action fails
+
+A covered, disabled, missing or ambiguous target fails with Playwright's own error, the same in `'human'` and `'instant'`. The message names the cause: close the banner, wait for the button, or narrow the selector. Do not work around it with coordinates or `page.evaluate`: someone using the page could not have done it either.
+
+There is no need to scroll before an action: it brings its target into view, inside panels and lists too. Only `read` stays where it is, unless you pass `{ scrollIntoView: true }`.
+
+### Touch
+
+On a context created with `hasTouch: true`, such as a Playwright device, the same script is driven with a finger: `click` taps, `scroll` swipes. `hover` and `move` reach nothing there, as on a phone. `pointer: 'mouse'` keeps the cursor.
+
+```ts
+import { devices } from 'playwright';
+
+const context = await browser.newContext({ ...devices['Pixel 7'] });
+const human = await createHuman(await context.newPage()); // human.pointer === 'touch'
+```
 
 ## Recording and code export
 
@@ -143,7 +177,12 @@ await rec.toGif('checkout.gif');            // animated gif
 await rec.toTimeline('checkout.json');      // structured JSON timeline
 await rec.toHumanJS('checkout.ts');         // runnable HumanJS script
 await rec.toPlaywright('checkout.spec.ts'); // @playwright/test spec (humanized)
+await rec.save('checkout.webm');            // any of them, picked by the extension
 ```
+
+`human.record()` works once per session. To start on a page, pass it as `human.record({ url }, fn)`: it opens before the video starts, and is the first step of the exports.
+
+**Video and GIF need ffmpeg**, which `@humanjs/playwright` does not install: `npm install ffmpeg-static` (with pnpm, also `pnpm approve-builds`), an `ffmpeg` on the `PATH`, or `FFMPEG_PATH`. `await resolveFfmpeg()` finds out before a long recording instead of after it. `@humanjs/recorder` and `@humanjs/cli` bring their own. The other formats need nothing.
 
 Or one call that owns the browser lifecycle (`@humanjs/recorder`):
 
@@ -162,15 +201,32 @@ Replay a recorded timeline against a live page, as a check or to film a clean ta
 import { recordReplay, replayTimeline } from '@humanjs/playwright';
 
 const result = await replayTimeline(page, rec.timeline); // stops at the first failure
-console.log(result.status, result.steps);
+console.log(result.status, result.skipped, result.steps);
 
 const clip = await recordReplay(page, rec.timeline);     // the same run, with frames
 await clip.toGif('checkout.gif');
 ```
 
-`toPlaywright()` generates a real test: it runs `speed: process.env.CI ? 'instant' : …`, drops recorded `sleep()` pauses by default (`{ keepSleeps: true }` to keep them), and derives safe assertions (`toBeVisible` from reads, `toHaveValue` from captured inputs).
+- **A step can be `'skipped'`** when there is nothing to replay, such as a masked password, and `status` can still be `'pass'`. Check `skipped` too when a replay is your test.
+- Personality, speed and seed come from the timeline. The page is yours: `browser.newPage({ viewport: timeline.viewport })` gives it the recorded size.
+- A timeline from a file goes through `parseTimeline(JSON.parse(text))`, which says what is wrong with it.
 
-**Captured inputs / passwords:** typed values are recorded into the timeline and code exports by default so generated scripts are runnable, **except passwords, one-time codes and card numbers, which are always masked** (by the field's `type` and `autocomplete`). Don't hand-edit a real secret back into an exported file — read it from an env var (`process.env.APP_PASSWORD`) instead. Set `captureInputs: false` on `record()` to capture no input values at all.
+`toPlaywright()` generates a real test: it runs `speed: process.env.CI ? 'instant' : …`, drops recorded `sleep()` pauses by default (`{ keepSleeps: true }` to keep them), and derives safe assertions (`toBeVisible` from reads, `toHaveValue` from text typed into an empty field). Add the assertion that matters, the outcome of the flow, by hand.
+
+**Captured inputs / passwords:** typed values are recorded into the timeline and code exports by default so generated scripts are runnable, **except passwords, one-time codes and card numbers**, which are masked by the field's `type` and `autocomplete`, and whenever the field could not be inspected. `captureInputs: false` on `record()` captures no input values at all.
+
+Never write a real secret into an exported file. Name an environment variable in the step, `"params": { "target": "#password", "secret": "APP_PASSWORD" }`, and allow it when replaying: `replayTimeline(page, timeline, { secrets: ['APP_PASSWORD'] })`. Exported code reads it through a `fromEnv('APP_PASSWORD')` helper.
+
+## From the command line
+
+`@humanjs/cli` does the common jobs without a project. It is `npx @humanjs/cli`; `npx humanjs` is an unrelated package.
+
+```bash
+npx @humanjs/cli demo https://your-app.com --record tour.gif   # tour a page the way a person skims it
+npx @humanjs/cli run flow.ts --record login.spec.ts            # run a flow: export default async (human) => { … }
+npx @humanjs/cli replay flow.json --headless                   # a timeline as a CI check; exits 1 on failure
+npx @humanjs/cli check https://your-app.com                    # screenshots in dark mode, forced colors, reduced motion
+```
 
 ## Not in scope — do not frame HumanJS this way
 

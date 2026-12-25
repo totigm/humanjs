@@ -112,9 +112,8 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 Includes types that are not exported themselves and that an export mentions.
 
 ```ts
-import * as _humanjs_core from '@humanjs/core';
-import { BrowserContext, Locator, Page } from 'playwright';
-import { HumanPlugin, Personality, PersonalityConfig, Point, Pointer, ReadKind, TargetShift } from '@humanjs/core';
+import { ActionResult, ActionType, BezierPathOptions, ComputeReadingDwellOptions, DwellProfile, HumanAction, HumanPlugin, HumanizePathOptions, Keystroke, KnownActionType, MouseProfile, Personality, PersonalityConfig, PersonalityExtension, PlanTypingOptions, PluginContext, Point, Pointer, PresetName, ReadKind, ReadingProfile, Rng, ScrollProfile, ScrollSegment, TargetShift, TypingProfile, applyMicroJitter, applyVelocityProfile, bezierPath, blend, careful, computeReadingDwellMs, countWords, createRng, distracted, fast, humanizePath, planScroll, planTypeKeystrokes, precise, resolvePersonality, sleep } from '@humanjs/core';
+import { Browser, BrowserContext, BrowserContextOptions, ElementHandle, LaunchOptions, Locator, Page, chromium, firefox, webkit } from 'playwright';
 
 interface CaptureResult {
     readonly dir: string;
@@ -367,7 +366,7 @@ interface Timeline {
     readonly version: 1;
     readonly name?: string;
     readonly personality: string;
-    readonly personalityProfile?: _humanjs_core.Personality;
+    readonly personalityProfile?: import('@humanjs/core').Personality;
     readonly seed: number | string | null;
     readonly speed: string;
     readonly pointer?: Pointer;

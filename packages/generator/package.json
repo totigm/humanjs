@@ -42,8 +42,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsup && vite build",
-    "dev": "tsup --watch",
+    "build": "tsdown && vite build",
+    "dev": "tsdown --watch",
     "dev:dashboard": "vite",
     "test": "vitest run --passWithNoTests",
     "test:integration": "vitest run -c vitest.integration.config.ts",

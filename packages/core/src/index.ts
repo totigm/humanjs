@@ -1,4 +1,4 @@
-// Replaced at build time by tsup's `define`. The fallback is what you see when
+// Replaced at build time by tsdown's `define`. The fallback is what you see when
 // running from source, where no build step has substituted it.
 declare const __CORE_VERSION__: string | undefined;
 

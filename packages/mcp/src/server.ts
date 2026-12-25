@@ -17,7 +17,7 @@ import { registerSessionTools } from './tools/sessions';
 
 const SERVER_NAME = 'humanjs-mcp';
 
-// Replaced at build time by tsup's `define`. The fallback is what clients
+// Replaced at build time by tsdown's `define`. The fallback is what clients
 // see when running from source, where no build step has substituted it.
 declare const __MCP_VERSION__: string | undefined;
 const SERVER_VERSION = typeof __MCP_VERSION__ === 'string' ? __MCP_VERSION__ : '0.0.0-dev';

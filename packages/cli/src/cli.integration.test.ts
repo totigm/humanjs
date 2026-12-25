@@ -287,9 +287,17 @@ describe('humanjs', () => {
   });
 
   it('says what a flow left running, instead of just not ending', async () => {
+    // It ends once it was reported, however long that takes on a busy machine.
     await writeFile(
       join(cwd, 'flow.ts'),
-      'export default async () => { setTimeout(() => {}, 4000); };',
+      `export default async () => {
+        const timer = setTimeout(() => {}, 60_000);
+        const { error } = console;
+        console.error = (...said) => {
+          error(...said);
+          if (said.join().includes('still running')) clearTimeout(timer);
+        };
+      };`,
     );
     const { stderr } = await expectExit(0, 'run', 'flow.ts');
     expect(stderr).toContain('flow.ts is done, but a timer it started is still running');
