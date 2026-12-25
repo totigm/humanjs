@@ -234,6 +234,7 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 - Add a changeset describing the initial release.
 - **Library packages** declare runtime deps as `peerDependencies` (the host app provides them). A **runnable/bin package** (`npx`-launched, like `@humanjs/mcp`) needs them as regular `dependencies` instead — there's no host app to supply a peer.
 - Update the Packages table above, and apply the "consider the MCP surface" rule.
+- **Its first release needs an npm token; every later one must not.** Releases authenticate with npm trusted publishing, and npm accepts a trusted publisher only for a package that already exists. For the release that first publishes the package, set the `NPM_TOKEN` secret (what kind: see the comments in `.github/workflows/release.yml`). Then add the trusted publisher on npmjs.com (owner `totigm`, repository `humanjs`, workflow `release.yml`) and delete the secret. Add it right before a release that publishes the package again: a trusted publisher that has not published within two days of being created expires.
 
 ## Conventions
 
