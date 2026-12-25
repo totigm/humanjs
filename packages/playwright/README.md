@@ -121,7 +121,9 @@ These forward to the Playwright page as they are, so `human` can stay the one ob
 
 Targets accept a Playwright `Locator` or any selector string `page.locator()` takes: `'role=button[name="Save"]'`, `'text=Save'`, `'#save'`. A bare name is not one of them: `'Save changes'` is read as CSS. The click family, `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`. A target scrolled out of a list, a sidebar or an embedded document is scrolled to in there first, and the page only moves if it still has to.
 
-Near-miss (cursor wobble before committing — see `personality.mouse.misclickProbability`) applies to the primitives that commit a button event at the resolved coordinates: `click`, `rightClick`, both `drag` endpoints, and the implicit focus-acquiring click inside `type` / `paste` (the keystrokes themselves are unaffected). `hover`, `move`, `press`, `read`, and `scroll` never misclick, by design — a wobble would trigger handlers on the wrong element for `hover`, and would contradict the explicit-coordinate contract for `move`. The misclick is also skipped when the cursor is already on the target (no approach means no overshoot).
+Near-miss (cursor wobble before committing — see `personality.mouse.misclickProbability`) applies to the primitives that commit a button event at the resolved coordinates: `click`, `rightClick`, both `drag` endpoints, and the implicit focus-acquiring click inside `type` / `paste` (the keystrokes themselves are unaffected). `hover`, `move`, `press`, `read`, and `scroll` never misclick, by design — a wobble would trigger handlers on the wrong element for `hover`, and would contradict the explicit-coordinate contract for `move`. The misclick is also skipped when the cursor is already on the target (no approach means nothing to miss).
+
+Overshoot (`personality.mouse.overshootProbability`) is about arriving: with that probability the cursor passes its aim point by a few pixels, stops, and comes back, the way a quick reach does. It applies to `click` and everything that clicks, `hover`, `move`, the approach of `selectOption` / `upload` / `selectText`, and the grab of a `drag`. Not to its drop, where the button is already down, nor to short moves, which have no momentum. A `move` cannot tell that you are holding a button through `page.mouse.down()`: for strokes that have to end exactly, use `drag` or set the probability to `0`. What the action does is the same either way: it lands on the point it would have landed on.
 
 ### What a humanized action guarantees
 
@@ -374,6 +376,8 @@ const human = await createHuman(page, { personality: 'careful' });
 await human.read('article');
 ```
 
+A page has one cursor however many times it is installed. `createHuman` installs one too, unless you pass `cursor: false`; an install that came first, on the page or on its context, stays and keeps its style. An iframe shows a cursor only while the pointer is over it.
+
 A target that is missing, or that matches several elements, fails with Playwright's own error, like it does for every other primitive.
 
 **Returns** a `ReadResult`:
@@ -384,7 +388,7 @@ const { words, durationMs, kind } = await human.read('main');
 
 Useful for test assertions or surfacing reading metadata in a UI.
 
-**Privacy**: the read text is never echoed to plugin params. `read` actions surface only `{ target, kind }` plus inert length metadata — the content itself stays out of telemetry by design, same posture as `human.type()`.
+**Privacy**: the read text is never echoed to plugin params. `read` actions surface only `{ target, kind }`, and the `ReadResult` afterwards — the content itself stays out of telemetry by design, same posture as `human.type()`.
 
 ### Scrolling
 
@@ -613,7 +617,7 @@ await rec.toTimeline('session.json');   // works
 - `Recording.toVideo()` / `Recording.toGif()` are repeatable and interleavable. Frames live until `rec.dispose()` (or `await using` goes out of scope, or the process exits — a sweep-on-exit handler covers forgotten disposes).
 - For a one-call API that owns the entire lifecycle (launch → record → close), use [`@humanjs/recorder`](../recorder)'s `record(options, fn)` instead.
 
-Every recording is a regular plugin action — `beforeAction` and `afterAction` observe `{ type: 'record' }` exactly like `'click'` or `'scroll'`.
+Every recording is a regular plugin action — `beforeAction` and `afterAction` observe `{ type: 'record' }` exactly like `'click'` or `'scroll'`. A plugin that throws does not affect it: hooks observe, and an error in one is reported as a console warning, once per plugin and hook. See [Writing a plugin](https://github.com/totigm/humanjs/tree/main/packages/core#writing-a-plugin).
 
 ## Replacing a session on the same page
 

@@ -54,7 +54,12 @@ export interface InstallMouseHelperOptions {
  * option.
  *
  * Re-runs on every navigation via `addInitScript`, so the overlay survives
- * page reloads. Idempotent — guard flag on `window` prevents double-install.
+ * page reloads.
+ *
+ * There is one cursor per page, however many times this is called and on
+ * whichever of the page and its context: the first install stays, with its
+ * options. An embedded document has its own, which shows only while the
+ * pointer is over it.
  *
  * Accepts either a `Page` (overlay applies to that page) or a
  * `BrowserContext` (overlay applies to every page in the context, including
@@ -76,6 +81,12 @@ export interface InstallMouseHelperOptions {
 // in node_modules (e.g. peer-dep resolution quirks).
 const INSTALLED_FLAG = Symbol.for('@humanjs/playwright:mouse-helper:installed');
 
+type Tagged = { [INSTALLED_FLAG]?: true };
+
+function isInstalledOn(target: BrowserContext | Page): boolean {
+  return (target as Tagged)[INSTALLED_FLAG] === true;
+}
+
 export async function installMouseHelper(
   target: BrowserContext | Page,
   options: InstallMouseHelperOptions = {},
@@ -84,9 +95,10 @@ export async function installMouseHelper(
   // call adds another 'domcontentloaded' and 'page' listener, multiplying
   // the per-navigation evaluate() round-trips (the DOM guard in
   // `installScript` makes them no-ops, but the round-trips still cost).
-  const tagged = target as unknown as { [k: symbol]: true | undefined };
-  if (tagged[INSTALLED_FLAG]) return;
-  tagged[INSTALLED_FLAG] = true;
+  // An install on the page's context covers the page too.
+  const context = 'context' in target ? target.context() : null;
+  if (isInstalledOn(target) || (context && isInstalledOn(context))) return;
+  (target as Tagged)[INSTALLED_FLAG] = true;
 
   const config: HelperConfig = {
     color: options.color ?? '#f5a55c',
@@ -155,7 +167,16 @@ function installScript(config: HelperConfig) {
   // reliable check.
   if (document.querySelector('[data-humanjs-cursor]')) return;
 
+  // The frame a page is, as opposed to one it embeds: an ad, a payment form.
+  // The script runs in those as well, because once the pointer is over one its
+  // document is the only one that hears about it.
+  const isEmbedded = window !== window.top;
+
   const attach = () => {
+    // Asked again: this may have waited for the document to load, and another
+    // install on the same page waited with it.
+    if (document.querySelector('[data-humanjs-cursor]')) return;
+
     // Which input the overlay is drawing right now. `'auto'` starts from what
     // the page says its primary pointer is and follows the events from there.
     let touchMode =
@@ -176,8 +197,9 @@ function installScript(config: HelperConfig) {
       // Start visible at (0, 0) so the cursor is on screen from the moment
       // the page loads — without this the helper looks like nothing happened
       // until the first mousemove arrives. Not on a touch pointer: a phone
-      // has no arrow parked in its corner.
-      `opacity: ${touchMode ? 0 : 1}`,
+      // has no arrow parked in its corner. Nor in an embedded document, where
+      // it would be a second arrow, in the corner of every one of them.
+      `opacity: ${touchMode || isEmbedded ? 0 : 1}`,
       'transform: translate(0px, 0px)',
       // CSS interpolates between successive `mousemove` updates so the
       // cursor reads as continuous motion instead of discrete hops. Slightly
@@ -341,6 +363,33 @@ function installScript(config: HelperConfig) {
       'mouseleave',
       () => {
         cursor.style.opacity = '0';
+      },
+      { capture: true, passive: true },
+    );
+
+    // Entering an embedded document is the last this one hears of the pointer.
+    // The cursor in there takes over, and hands it back.
+    //
+    // The pointer does not have to move for that: a dialog with a document in
+    // it can open under one that is resting, and close again. All that either
+    // side gets then is this event, with where the pointer is.
+    //
+    // Chromium sends it with a frame it draws after the one that shows the
+    // change, and a page that holds still may not have another. So as long as
+    // the cursor is in there, anything that changes out here asks for two.
+    const changes = new MutationObserver(() => {
+      requestAnimationFrame(() => requestAnimationFrame(() => undefined));
+    });
+    document.addEventListener(
+      'mouseover',
+      (e: MouseEvent) => {
+        changes.disconnect();
+        if (e.target instanceof Element && /^i?frame$/i.test(e.target.tagName)) {
+          cursor.style.opacity = '0';
+          changes.observe(document, { attributes: true, childList: true, subtree: true });
+        } else if (!touchMode && cursor.style.opacity === '0') {
+          onMove(e);
+        }
       },
       { capture: true, passive: true },
     );
