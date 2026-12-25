@@ -59,7 +59,7 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsup",
@@ -73,7 +73,7 @@
     "clean": "rm -rf dist .turbo"
   },
   "dependencies": {
-    "@humanjs/core": "workspace:*",
+    "@humanjs/core": "workspace:^",
     "ffmpeg-static": "^5.2.0"
   },
   "peerDependencies": {
