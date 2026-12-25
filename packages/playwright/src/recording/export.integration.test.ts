@@ -15,6 +15,7 @@ import ffmpegStatic from 'ffmpeg-static';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHuman, type Human } from '../index';
+import { Recording } from './index';
 
 /**
  * Whether the exported file is the recording: right size, right length, and
@@ -74,6 +75,15 @@ async function colorAt(path: string, atMs: number): Promise<'blue' | 'red'> {
   ]);
   const [r, , b] = stdout;
   if (r === undefined || b === undefined) throw new Error(`no frame at ${atMs}ms in ${path}`);
+  return r > b ? 'red' : 'blue';
+}
+
+/** The average colour of the very last frame in the file. */
+async function lastColor(path: string): Promise<'blue' | 'red'> {
+  const { stdout } = await ffmpeg([
+    ...['-i', path, '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+  ]);
+  const [r = 0, , b = 0] = stdout.subarray(-3);
   return r > b ? 'red' : 'blue';
 }
 
@@ -156,6 +166,54 @@ describe('exported video (integration)', { timeout: 60_000 }, () => {
       );
     }
     await rec.dispose();
+  });
+
+  it.each([
+    ['just before the end', 983],
+    ['at the end', 1000],
+    // The closing shot is taken when the recording has been told to end.
+    ['after the end', 1100],
+  ])('shows a last frame that came %s, at any frame rate', async (_when, tMs) => {
+    const { page, paintBlue } = await redPage();
+    const frames = await mkdtemp(join(dir, 'late-'));
+    const red = join(frames, 'red.jpg');
+    const blue = join(frames, 'blue.jpg');
+    await page.screenshot({ path: red });
+    await paintBlue();
+    await page.screenshot({ path: blue });
+    await page.context().close();
+    const capture = {
+      dir: frames,
+      frames: [
+        { path: red, tMs: 0 },
+        { path: blue, tMs },
+      ],
+      startedAtMs: 0,
+      stoppedAtMs: 1000,
+      format: 'jpeg' as const,
+      fps: 30,
+      droppedFrames: 0,
+      cleanup: async () => {},
+    };
+    const rec = new Recording(capture, 0, 1000, {
+      personality: 'careful',
+      seed: null,
+      speed: 'human',
+      events: [],
+    });
+
+    const files = ['mp4', 'webm', 'gif', '5fps.gif', '1fps.gif'].map((ext) =>
+      join(frames, `late.${ext}`),
+    );
+    const [mp4 = '', webm = '', gif = '', slowGif = '', slowestGif = ''] = files;
+    await rec.toVideo(mp4);
+    await rec.toVideo(webm);
+    await rec.toGif(gif);
+    await rec.toGif(slowGif, { fps: 5 });
+    await rec.toGif(slowestGif, { fps: 1 });
+
+    expect(await Promise.all(files.map(lastColor))).toEqual(files.map(() => 'blue'));
+    expect(rec.durationMs).toBe(1000);
   });
 
   it('shows all of a page that changes size on the way', async () => {

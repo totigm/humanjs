@@ -23,7 +23,7 @@ const unpainted = (): Promise<Buffer> => Promise.reject(new Error('Unable to cap
 function makePage(script: {
   /** What the browser answers, call by call. The last one is for all that follow. */
   readonly direct: ReadonlyArray<() => Promise<Buffer>>;
-  readonly screenshot?: () => Promise<Buffer>;
+  readonly screenshot?: (options: { timeout: number }) => Promise<Buffer>;
   readonly newCDPSession?: () => Promise<unknown>;
   /** What the page says of its window, each time it is asked. */
   readonly size?: { width: number; height: number; ratio: number }[];
@@ -187,6 +187,32 @@ describe('createWindowCamera', () => {
     await camera.take(options);
 
     expect(await camera.take({ type: 'png', timeout: 150 })).toBeNull();
+  });
+
+  it('stops waiting for the one it waits for the flow with, but lets it finish', async () => {
+    // Cut short, it would leave a zoomed window at the wrong size for good.
+    const allowed: number[] = [];
+    let finish = (): void => undefined;
+    const { page } = makePage({
+      direct: [direct(WINDOW), direct(WHOLE_PAGE), direct(WHOLE_PAGE), never, direct(WINDOW)],
+      screenshot: ({ timeout }) => {
+        allowed.push(timeout);
+        return new Promise((resolve) => {
+          finish = () => resolve(CUT);
+        });
+      },
+    });
+    const camera = createWindowCamera(page);
+    await camera.take(options);
+
+    // The first two wait for the same one, and the third is stuck behind it.
+    const brief = { type: 'png', timeout: 50 } as const;
+    for (let take = 0; take < 3; take++) expect(await camera.take(brief)).toBeNull();
+    expect(allowed).toHaveLength(1);
+    expect(allowed[0]).toBeGreaterThan(1000);
+
+    finish();
+    expect(await camera.take(options)).toEqual(WINDOW);
   });
 
   it('has none when it is stuck behind a screenshot of the whole page', async () => {

@@ -356,6 +356,39 @@ describe('startCapture around a navigation, and at both ends', () => {
     await result.cleanup();
   });
 
+  it('shows how it ended, also when a navigation overtook the picture taken again', async () => {
+    let y = 0;
+    let endFlow = () => {};
+    const flowEnded = new Promise<void>((resolve) => {
+      endFlow = resolve;
+    });
+    const { page, calls, navigate } = makePage({
+      screenshot: async (n) => {
+        // As long as a picture takes, so that no two are of the same moment.
+        await tick(20);
+        if (n === 0) return Buffer.from('start');
+        if (n === 1) {
+          y = 300;
+          return Buffer.from('old page');
+        }
+        if (n > 2) return Buffer.from('new page');
+        navigate();
+        await flowEnded;
+        return boom();
+      },
+      scrolledTo: () => y,
+    });
+    const session = await startCapture(page, { fps: 30 });
+    while (calls() < 3) await tick(1);
+    const stopping = session.stop();
+    endFlow();
+    const result = await stopping;
+
+    expect(await picturesOf(result)).toEqual(['start', 'old page', 'new page']);
+    expect(result.droppedFrames).toBe(0);
+    await result.cleanup();
+  });
+
   it('dates a picture by when it was taken, when the one instead of it failed', async () => {
     let y = 0;
     const startedAt: number[] = [];
@@ -429,6 +462,103 @@ describe('startCapture around a navigation, and at both ends', () => {
 
     expect(await picturesOf(result)).toEqual(['start', 'end']);
     expect(result.droppedFrames).toBe(0);
+    await result.cleanup();
+  });
+
+  it('shows how it ended, also when the page changed during the last shot of the flow', async () => {
+    let showing = 'before';
+    const { page, calls } = makePage({
+      screenshot: async () => {
+        const picture = Buffer.from(showing);
+        await tick(60);
+        return picture;
+      },
+    });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(calls()).toBe(2));
+    showing = 'after';
+    const result = await session.stop();
+
+    expect(await picturesOf(result)).toEqual(['before', 'after']);
+    expect(result.frames[1]?.tMs).toBeLessThanOrEqual(result.stoppedAtMs - result.startedAtMs);
+    await result.cleanup();
+  });
+
+  it.each([
+    [0, 'overtakes'],
+    [1, 'has nothing to do with'],
+  ])('counts %d lost when a navigation %s the closing picture', async (lost, relation) => {
+    let hasEnded = false;
+    const { page, navigate } = makePage({
+      screenshot: async () => {
+        if (!hasEnded) return Buffer.from('the page');
+        // Announced just after the shot has failed, as it can be.
+        if (relation === 'overtakes') setTimeout(navigate, 2);
+        return boom();
+      },
+    });
+    const session = await startCapture(page, { fps: 60 });
+    await tick(50);
+    hasEnded = true;
+    const result = await session.stop();
+
+    expect(await picturesOf(result)).toEqual(['the page']);
+    expect(result.droppedFrames).toBe(lost);
+    expect(warnings()).toHaveLength(lost);
+    await result.cleanup();
+  });
+
+  it.each([
+    ['comes back', 'the page'],
+    ['is overtaken by a navigation', 'the page after'],
+  ])('ends after the last picture, when the one taken again %s', async (_how, last) => {
+    let y = 0;
+    const { page, calls, navigate } = makePage({
+      screenshot: async (n) => {
+        if (n === 0) return Buffer.from('start');
+        if (n === 1) {
+          // Told to stop during this one, so it is taken again after the end.
+          await tick(80);
+          y = 300;
+          return Buffer.from('overtaken');
+        }
+        await tick(20);
+        if (n === 2 && last === 'the page after') {
+          navigate();
+          return boom();
+        }
+        return Buffer.from(last);
+      },
+      scrolledTo: () => y,
+    });
+    const session = await startCapture(page, { fps: 30 });
+    await vi.waitFor(() => expect(calls()).toBe(2));
+    const result = await session.stop();
+
+    expect((await picturesOf(result)).at(-1)).toBe(last);
+    const durationMs = result.stoppedAtMs - result.startedAtMs;
+    for (const { tMs } of result.frames) expect(tMs).toBeLessThanOrEqual(durationMs);
+    // The first one was on screen until the second was asked for.
+    expect(result.frames[1]?.tMs).toBeGreaterThan(20);
+    expect(result.droppedFrames).toBe(0);
+    await result.cleanup();
+  });
+
+  it('ends when it is told to, however long the last picture takes', async () => {
+    const { page, calls } = makePage({
+      screenshot: async (n) => {
+        if (n > 0) await tick(120);
+        return Buffer.from(n === 0 ? 'start' : 'end');
+      },
+    });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(calls()).toBe(2));
+    await tick(60);
+    const toldAtMs = Date.now();
+    const result = await session.stop();
+
+    expect(await picturesOf(result)).toEqual(['start', 'end']);
+    expect(result.stoppedAtMs - toldAtMs).toBeLessThan(20);
     await result.cleanup();
   });
 

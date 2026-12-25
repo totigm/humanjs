@@ -51,6 +51,13 @@ export interface WindowCamera {
 const MAX_ATTEMPTS = 3;
 const FRAME_MS = 16;
 
+/**
+ * How long a screenshot that waits for those of the flow may take. Long enough
+ * for it to be done, and there is a limit because one that a navigation
+ * overtakes may never be, with those of the flow behind it.
+ */
+const QUEUED_WAIT_MS = 5000;
+
 export function createWindowCamera(page: Page): WindowCamera {
   let canCapture = true;
   let opening: Promise<CDPSession> | null = null;
@@ -61,6 +68,8 @@ export function createWindowCamera(page: Page): WindowCamera {
   let resizes = 0;
   // How often there was only a picture of something else to be had.
   let others = 0;
+  // The screenshot that is waiting for those of the flow, or being taken.
+  let queued: Promise<Buffer> | null = null;
 
   const open = async (): Promise<CDPSession> => {
     const session = await page.context().newCDPSession(page);
@@ -124,6 +133,20 @@ export function createWindowCamera(page: Page): WindowCamera {
     return Buffer.from(data, 'base64');
   };
 
+  /**
+   * A screenshot that comes after those of the flow, because Playwright takes
+   * one at a time. Whoever waits for it can stop doing so, but it is not cut
+   * short. Playwright would go on to the next one while Chromium still has the
+   * page laid out for this one, and a zoomed window would be left at the wrong
+   * size by the two of them, for good.
+   */
+  const queue = ({ type, quality }: PictureOptions): Promise<Buffer> => {
+    queued ??= page.screenshot({ type, quality, timeout: QUEUED_WAIT_MS }).finally(() => {
+      queued = null;
+    });
+    return queued;
+  };
+
   /** One try. `null` when all there was to have is pictures of something else. */
   const attempt = async (
     options: PictureOptions,
@@ -137,19 +160,16 @@ export function createWindowCamera(page: Page): WindowCamera {
       return picture;
     }
     others += 1;
-    // Playwright takes one screenshot at a time, so this one comes after the
-    // flow's, and that is what it is for: it is off when the page scrolls. Only
-    // when there is no more time to try is it better than nothing, if the
-    // browser is not zoomed and it is of the window too.
-    const { type, quality } = options;
-    const timeout = Math.max(1, deadline - Date.now());
-    const queued = await page.screenshot({ type, quality, timeout });
+    // To come after the flow's is what this one is for: it is off when the page
+    // scrolls. Only when there is no more time to try is it better than nothing,
+    // if the browser is not zoomed and it is of the window too.
+    const own = await before(deadline, queue(options));
     if (!isLast) return null;
-    if (await isOfWindow(queued, deadline)) return queued;
+    if (await isOfWindow(own, deadline)) return own;
     if (latest !== null) return null;
     // Nothing has ever been the size that the page says its window is.
     canCapture = false;
-    return queued;
+    return own;
   };
 
   return {
@@ -170,8 +190,9 @@ export function createWindowCamera(page: Page): WindowCamera {
             return page.screenshot(options);
           }
           const isLate = error instanceof Error && error.name === 'TimeoutError';
-          // The flow's take their time, and this one was waiting for them.
-          if (isLate && latest && others + resizes > seenBefore) return null;
+          // Screenshots take their time, and this one was waiting for them.
+          const hadToWait = queued !== null || others + resizes > seenBefore;
+          if (isLate && latest && hadToWait) return null;
           if (isLate || left === 0 || page.isClosed()) throw error;
           // A document that has only just arrived has nothing to show yet.
           await sleep(FRAME_MS);

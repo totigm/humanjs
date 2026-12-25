@@ -72,6 +72,9 @@ interface QualityPreset {
 /** Quality of a recording that did not ask for one. */
 const DEFAULT_QUALITY: RecordingQuality = 'high';
 
+/** ffmpeg reads a list of still pictures at 25 a second, and rounds their times to that. */
+const CONCAT_STEP_MS = 40;
+
 const QUALITY_PRESETS: Record<RecordingQuality, QualityPreset> = {
   fast: {
     captureFormat: 'jpeg',
@@ -348,7 +351,7 @@ export class Recording {
     const ffmpegPreset = options.preset ?? preset.preset;
     const tune = options.tune ?? preset.tune;
 
-    const source = await this.#exportSource(capture);
+    const source = await this.#exportSource(capture, capture.fps);
 
     // Frames arrive unevenly: a busy page is shot less often, and a still one
     // is stored once however long it stays still. `fps` turns that into a
@@ -405,7 +408,7 @@ export class Recording {
     }
 
     const { fps = 15, width } = options;
-    const source = await this.#exportSource(capture);
+    const source = await this.#exportSource(capture, fps);
 
     const filterSteps: string[] = [...source.filters, `fps=${fps}`];
     if (width !== undefined) {
@@ -482,8 +485,13 @@ export class Recording {
    * Describes the frames to ffmpeg: a list of files with how long each one
    * stays on screen. Written once per export, under a name of its own, so two
    * exports of one recording can run at the same time.
+   *
+   * @param fps The frame rate of the export.
    */
-  async #exportSource(capture: CaptureResult): Promise<{
+  async #exportSource(
+    capture: CaptureResult,
+    fps: number,
+  ): Promise<{
     /** Where this export can put its own working files; add an extension. */
     readonly name: string;
     readonly input: readonly string[];
@@ -499,7 +507,15 @@ export class Recording {
     this.#exports += 1;
     const name = `${capture.dir}/export-${this.#exports}`;
     const list = `${name}.txt`;
-    const totalMs = Math.max(1, capture.stoppedAtMs - capture.startedAtMs);
+    // ffmpeg rounds the time of a picture twice: to a step of its list, and to
+    // a frame of the export. One that came just before the end can be moved to
+    // the end itself, where the file is cut. With a step and a frame to itself
+    // the last picture is in the file at any frame rate.
+    const lastTMs = capture.frames.at(-1)?.tMs ?? 0;
+    const totalMs = Math.max(
+      capture.stoppedAtMs - capture.startedAtMs,
+      lastTMs + CONCAT_STEP_MS + 1000 / fps,
+    );
     await writeFile(list, buildConcatFile(capture.frames, totalMs), 'utf8');
     const canvas = canvasFor(capture.frames);
     return {
