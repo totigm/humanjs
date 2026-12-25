@@ -37,6 +37,10 @@ jobs:
           # (added in Playwright 1.49); kept in sync with the peerDependencies
           # range of @humanjs/playwright and @humanjs/recorder.
           - "1.49.0"
+          # The minimum for working in a browser that is already open, which
+          # needs `connectOverCDP(transport)`. Below it those tests are skipped.
+          # Kept in sync with the check in packages/playwright/src/my-browser.
+          - "1.61.0"
           # Current latest, to catch regressions on new releases.
           - "latest"
     steps:
