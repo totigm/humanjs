@@ -76,11 +76,14 @@ export function createWindowCamera(page: Page): WindowCamera {
    * Whether this is a picture of the window. While the flow takes a screenshot
    * of the whole page, or of one element, the browser hands out that.
    *
-   * The size tells, but for a picture that was on its way when a screenshot of
-   * the whole page began. That one can be as big as the window and show the top
-   * of the page. For such a screenshot Chromium lays the page out at its full
-   * size and back again, so the picture was `resizedMeanwhile`. When a person
-   * resizes the window it was too, and then its size is a new one.
+   * The size tells, but for a picture that was on its way when such a
+   * screenshot began. That one can be as big as the window and show another
+   * part of the page. For a screenshot of the whole page Chromium lays the page
+   * out at its full size and back again, so the picture was `resizedMeanwhile`.
+   * When a person resizes the window it was too, and then its size is a new one.
+   *
+   * With `page.screenshot({ clip })` nothing tells: the page is not laid out
+   * anew. Fewer than one in a hundred of those leave a frame that is off.
    */
   const isOfWindow = async (
     picture: Buffer,
@@ -116,7 +119,11 @@ export function createWindowCamera(page: Page): WindowCamera {
   };
 
   /** One try. `null` when all there was to have is pictures of something else. */
-  const attempt = async (options: PictureOptions, deadline: number): Promise<Buffer | null> => {
+  const attempt = async (
+    options: PictureOptions,
+    deadline: number,
+    isLast: boolean,
+  ): Promise<Buffer | null> => {
     const resizesBefore = resizes;
     const picture = await capture(options, deadline);
     if (await isOfWindow(picture, deadline, resizes !== resizesBefore)) {
@@ -124,10 +131,13 @@ export function createWindowCamera(page: Page): WindowCamera {
       return picture;
     }
     // Playwright takes one screenshot at a time, so this one comes after the
-    // flow's. Unless the browser is zoomed, it is of the window too.
+    // flow's, and that is what it is for: it is off when the page scrolls. Only
+    // when there is no more time to try is it better than nothing, if the
+    // browser is not zoomed and it is of the window too.
     const { type, quality } = options;
     const timeout = Math.max(1, deadline - Date.now());
     const queued = await page.screenshot({ type, quality, timeout });
+    if (!isLast) return null;
     if (await isOfWindow(queued, deadline)) return queued;
     if (latest !== null) return null;
     // Nothing has ever been the size that the page says its window is.
@@ -141,7 +151,7 @@ export function createWindowCamera(page: Page): WindowCamera {
       const deadline = Date.now() + options.timeout;
       for (let left = MAX_ATTEMPTS - 1; ; left--) {
         try {
-          const picture = await attempt(options, deadline);
+          const picture = await attempt(options, deadline, left === 0);
           if (picture) return picture;
           // The flow takes one screenshot after another. Until it is done, the
           // recording stays at what it showed before.

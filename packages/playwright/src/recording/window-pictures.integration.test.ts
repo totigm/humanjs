@@ -182,6 +182,18 @@ describe('recording a real window (integration)', () => {
     expect(sizesOf(taken)).toEqual(['800x4000']);
   });
 
+  it('shows the page where it is right after a screenshot of all of it', async () => {
+    const pictures = await record(async (human) => {
+      for (let round = 0; round < 12; round++) {
+        await human.screenshot({ fullPage: true });
+        for (let turn = 0; turn < 8; turn++) await page.mouse.wheel(0, round % 2 ? -40 : 40);
+        await human.sleep(100);
+      }
+    });
+    expect(pictures.length).toBeGreaterThan(20);
+    expect(await countWithoutMark(pictures)).toBe(0);
+  });
+
   it('follows a window that is resized', async () => {
     const browser = await context.newCDPSession(page);
     const { windowId, bounds } = await browser.send('Browser.getWindowForTarget');

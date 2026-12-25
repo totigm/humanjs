@@ -150,6 +150,23 @@ describe('createWindowCamera', () => {
     expect(screenshot).not.toHaveBeenCalled();
   });
 
+  it('does not use the one it waited for the flow with, unless there is no other', async () => {
+    // Playwright's own is off when the page scrolls, and its size does not tell.
+    const standIn = Buffer.concat([WINDOW, Buffer.from('off')]);
+    const { page, screenshot } = makePage({
+      direct: [direct(WINDOW), direct(WHOLE_PAGE), direct(WINDOW), direct(WHOLE_PAGE)],
+      screenshot: () => Promise.resolve(standIn),
+    });
+    const camera = createWindowCamera(page);
+    await camera.take(options);
+
+    expect(await camera.take(options)).toEqual(WINDOW);
+    expect(screenshot).toHaveBeenCalledTimes(1);
+
+    expect(await camera.take(options)).toEqual(standIn);
+    expect(screenshot).toHaveBeenCalledTimes(1 + 3);
+  });
+
   it('stays at the last picture while there are only others to be had', async () => {
     const { page, screenshot } = makePage({ direct: [direct(WINDOW), direct(WHOLE_PAGE)] });
     const camera = createWindowCamera(page);
