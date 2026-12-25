@@ -66,6 +66,10 @@ Reading many elements at once: human_get_text, human_get_attribute and human_get
 
 Dynamic UI: prefer specific selectors (role, aria-label) over text — the same visible text often matches several cards before a filter, or the wrong one after. If a click reports multiple matches, narrow the selector.
 
+When an action fails, it is real. Pointer and form actions run Playwright's checks at the moment they act: a target that is covered (a cookie banner, a modal), disabled, or never shown fails within a few seconds with an error naming the cause — e.g. "<div id=banner> intercepts pointer events". Deal with the cause (dismiss the overlay, wait for the element, pick another one); do not retry the same call unchanged or switch to x/y coordinates to get around it, because the click would land on whatever is in the way.
+
+A result line starting with "note:" means the page moved while the cursor was travelling. The action still landed on the element you asked for, but the page was still settling: take a fresh screenshot before acting on coordinates from an earlier one.
+
 Browser state: by default each run is a fresh, signed-out browser. If a flow needs a login, tell the user to enable persistence (human_enable_persistence or HUMANJS_PERSIST) or CDP attach — see human_browser_info.`;
 
 async function main(): Promise<void> {

@@ -18,7 +18,9 @@ import { basename, dirname, join } from 'node:path';
 import type { PersonalityConfig, PresetName } from '@humanjs/core';
 import {
   createHuman,
+  describeTargetShifts,
   type Human,
+  type HumanPlugin,
   installMouseHelper,
   type Recording,
   type RecordingQuality,
@@ -82,6 +84,12 @@ interface InternalSession {
   recording: RecordingState | null;
   /** Console + network buffers, filled by page listeners from creation on. */
   readonly observers: SessionObservers;
+  /**
+   * Things the last action noticed that its one-line result would hide —
+   * today, a target that moved while the cursor was on its way to it.
+   * Filled by the session's plugin, read and cleared by {@link takeNotes}.
+   */
+  readonly notes: string[];
   readonly createdAt: number;
 }
 
@@ -164,7 +172,12 @@ export class SessionManager {
     const { context, page } = await this.acquireContext(config, viewport);
     const personality = options.personality ?? this.env.personality;
     const speed = options.speed ?? this.env.speed;
-    const human = await createHuman(page, { personality, speed });
+    // Actions fail fast enough for an agent to act on the reason; loading a
+    // page legitimately takes longer than finding a button on it.
+    page.setDefaultTimeout(this.env.actionTimeoutMs);
+    page.setDefaultNavigationTimeout(navigationTimeoutMs(this.env.actionTimeoutMs));
+    const notes: string[] = [];
+    const human = await createHumanFor(page, { personality, speed }, notes);
     // Attached before the session is handed out so the very first navigation
     // a caller makes is already being observed — a console error thrown on
     // the first page load is exactly the kind worth catching.
@@ -180,6 +193,7 @@ export class SessionManager {
       mode: config.mode,
       recording: null,
       observers,
+      notes,
       createdAt: Date.now(),
     };
     this.sessions.set(id, session);
@@ -268,10 +282,11 @@ export class SessionManager {
     rec.stop();
     const recording = await rec.done;
     session.recording = null;
-    session.human = await createHuman(session.page, {
-      personality: session.personality,
-      speed: session.speed,
-    });
+    session.human = await createHumanFor(
+      session.page,
+      { personality: session.personality, speed: session.speed },
+      session.notes,
+    );
     return recording;
   }
 
@@ -286,7 +301,11 @@ export class SessionManager {
   ): Promise<SessionInfo> {
     const session = await this.get(id);
     assertNotRecording(session, 'change personality');
-    session.human = await createHuman(session.page, { personality, speed: session.speed });
+    session.human = await createHumanFor(
+      session.page,
+      { personality, speed: session.speed },
+      session.notes,
+    );
     // `personality` on InternalSession tracks the *preset name* for the
     // SessionInfo view. When a non-preset PersonalityConfig is passed
     // (a custom blend), we lose the preset name — that's intentional;
@@ -305,10 +324,11 @@ export class SessionManager {
     const session = await this.get(id);
     assertNotRecording(session, 'change speed');
     session.speed = speed;
-    session.human = await createHuman(session.page, {
-      personality: session.personality,
-      speed,
-    });
+    session.human = await createHumanFor(
+      session.page,
+      { personality: session.personality, speed },
+      session.notes,
+    );
     return toSessionInfo(session);
   }
 
@@ -550,4 +570,59 @@ function assertNotRecording(session: InternalSession, action: string): void {
       `Cannot ${action} while session "${session.id}" is recording. Stop the recording first with human_stop_recording.`,
     );
   }
+}
+
+/** Navigation's limit: never shorter than Playwright's own 30s default. */
+export function navigationTimeoutMs(actionTimeoutMs: number): number {
+  if (actionTimeoutMs === 0) return 0;
+  return Math.max(30_000, actionTimeoutMs);
+}
+
+/**
+ * What an agent should hear when a target moved during the approach.
+ *
+ * The action still landed on the element it was asked for — the cursor
+ * followed it — so this is not an error. It is a fact about the page: its
+ * layout was still settling, which makes any screenshot taken before the
+ * action stale, and coordinates read off that screenshot unsafe.
+ */
+export function targetShiftNote(description: string): string {
+  return (
+    `note: the ${description}. The page was still settling, so a screenshot taken before ` +
+    'this action may no longer match it — take a fresh one before acting on coordinates.'
+  );
+}
+
+/** Collects one note per action whose target moved, into `notes`. */
+function targetShiftNotes(notes: string[]): HumanPlugin {
+  return {
+    name: 'humanjs-mcp:target-shift-notes',
+    afterAction(_action, result) {
+      if (result.targetShifts && result.targetShifts.length > 0) {
+        notes.push(targetShiftNote(describeTargetShifts(result.targetShifts)));
+      }
+    },
+  };
+}
+
+/** Every `Human` a session uses is built here, so none is missing its plugin. */
+function createHumanFor(
+  page: Page,
+  options: { readonly personality: PersonalityConfig; readonly speed: Speed },
+  notes: string[],
+): Promise<Human> {
+  return createHuman(page, { ...options, plugins: [targetShiftNotes(notes)] });
+}
+
+/**
+ * Runs one tool's action and returns its notes, cleared before it starts so
+ * nothing from an earlier call is attributed to this one.
+ */
+export async function withNotes(
+  session: { readonly notes: string[] },
+  action: () => Promise<void>,
+): Promise<readonly string[]> {
+  session.notes.length = 0;
+  await action();
+  return session.notes.splice(0);
 }
