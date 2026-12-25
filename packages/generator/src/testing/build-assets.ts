@@ -1,7 +1,7 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { build as bundle } from 'tsup';
+import { build as bundle } from 'tsdown';
 import { build as buildDashboard } from 'vite';
 import type { TestProject } from 'vitest/node';
 import { recorderBundle } from '../recorder-bundle';
@@ -15,7 +15,7 @@ import { recorderBundle } from '../recorder-bundle';
 export default async function setup(project: TestProject): Promise<() => Promise<void>> {
   const outDir = await mkdtemp(join(tmpdir(), 'humanjs-generator-'));
   const dashboardDir = join(outDir, 'dashboard');
-  const options = { ...recorderBundle, outDir, config: false, silent: true };
+  const options = { ...recorderBundle, outDir, config: false, logLevel: 'error' } as const;
   await bundle(options);
   await bundle({
     ...options,

@@ -1,6 +1,6 @@
 import * as humanjs from '@humanjs/playwright';
+import ts from '@typescript/typescript6';
 import type { Page } from 'playwright';
-import ts from 'typescript';
 
 /**
  * Run an exported script, as exported, on `page`: the browser it launches is a

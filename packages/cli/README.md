@@ -71,7 +71,7 @@ npx @humanjs/cli check https://example.com
 ```
 
 ```
-checked https://tu-app.com at 1280×800
+checked https://example.com at 1280×800
 
   baseline       humanjs-check/baseline.png
   dark           humanjs-check/dark.png
