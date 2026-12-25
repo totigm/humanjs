@@ -13,9 +13,8 @@ import { type CreateHumanOptions, createHuman, type Human } from '../index';
  *
  * A finger dispatches nothing on its way to a target, so a layout shift
  * "during the reach" cannot be triggered by counting the page's own events
- * as the mouse suite does. It is armed from a plugin's `beforeAction` with a
- * long, jitter-free pre-press beat, so the shift lands mid-reach by a wide
- * margin rather than by the speed of the machine.
+ * as the mouse suite does. It comes right after the first look at the target,
+ * which is what the reach starts from, however slow the machine is.
  */
 
 /** A phone-shaped touch context, spelled out so it reads the same on every Playwright. */
@@ -69,7 +68,7 @@ const SHIFTING = `<head>${VIEWPORT_META}</head><body style="margin:0">
   <button id="delete" style="display:block;margin:0;width:240px;height:60px">Delete account</button>
   <button id="save" style="display:block;margin:0;width:240px;height:60px">Save</button>
   <script>${TRACK}
-    window.armShift = () => setTimeout(() => { document.getElementById('top').style.height = '300px'; }, 400);
+    window.shift = () => { document.getElementById('top').style.height = '300px'; };
   </script>
 </body>`;
 
@@ -270,29 +269,21 @@ describe('the touch pointer (integration)', () => {
 
   describe('a target that moves during the reach', () => {
     it('is followed, and the shift is reported', async () => {
-      const arm: HumanPlugin = {
-        name: 'arm-shift',
-        beforeAction: async () => {
-          await session.page.evaluate(() =>
-            (window as unknown as { armShift: () => void }).armShift(),
-          );
-        },
+      const { page, human, hits, results } = await open(SHIFTING);
+      const save = page.locator('#save');
+      const look = save.evaluate.bind(save) as (...args: unknown[]) => Promise<unknown>;
+      let looks = 0;
+      const lookThenShift = async (...args: unknown[]) => {
+        const seen = await look(...args);
+        looks += 1;
+        if (looks === 1) await page.evaluate('shift()');
+        return seen;
       };
-      // A long, exact pre-press beat, and a shift in the middle of it: 400ms
-      // after the action starts, which is time enough for a slow machine to
-      // have measured the target before.
-      const session: Session = await open(
-        SHIFTING,
-        {
-          speed: 'human',
-          personality: { extends: 'precise', dwell: { preClickMs: 800, preClickJitter: 0 } },
-        },
-        PHONE,
-        [arm],
-      );
-      await session.human.click('#save');
-      expect(await session.hits()).toEqual(['save']);
-      expect(session.results.at(-1)?.targetShifts).toEqual([{ dx: 0, dy: 60 }]);
+      await human.click(Object.assign(save, { evaluate: lookThenShift }));
+      expect(await hits()).toEqual(['save']);
+      expect(results.at(-1)?.targetShifts).toEqual([{ dx: 0, dy: 60 }]);
+      // It looked again after the shift.
+      expect(looks).toBeGreaterThan(1);
     });
   });
 
