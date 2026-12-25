@@ -20,7 +20,16 @@ import type { PresetName } from '@humanjs/core';
 import { type Speed, sleep } from '@humanjs/playwright';
 import { ActionQueue } from './action-queue';
 import { BrowserSource } from './browser-source';
-import { type BrowserConfig, DEFAULT_PERSIST_DIR, type McpEnv, namedProfileDir } from './env';
+import {
+  type BrowserConfig,
+  DEFAULT_PERSIST_DIR,
+  DEFAULT_VIEWPORT,
+  isMyBrowser,
+  type McpEnv,
+  namedProfileDir,
+  type Viewport,
+} from './env';
+import { KEEPS_ITS_SIZE, type MyBrowserStatus } from './my-browser';
 import { assertCanWrite } from './output';
 import {
   describeExport,
@@ -47,7 +56,7 @@ export interface CreateSessionOptions {
   readonly personality?: PresetName;
   readonly speed?: Speed;
   readonly seed?: string | number;
-  readonly viewport?: { readonly width: number; readonly height: number };
+  readonly viewport?: Viewport;
 }
 
 /** What a call returned, plus what the agent should hear about it. */
@@ -66,6 +75,16 @@ interface Slot {
   session: Session | null;
   /** True while the browser is being asked for a page for this session. */
   opening: boolean;
+  /** The session that ended by itself, until another one takes its place. */
+  lost: LostSession | null;
+}
+
+/** What the session after one that is gone takes over from it, and tells. */
+interface LostSession {
+  readonly reason: string;
+  readonly settings: HumanSettings;
+  /** None if it was a window of the user's own browser, which has the size it has. */
+  readonly viewport?: Viewport;
 }
 
 /** What became of a session that was closed. */
@@ -91,6 +110,8 @@ export interface BrowserInfo {
   readonly channel: string | null;
   /** True when what runs is not what is configured, so a restart changes it. */
   readonly pendingRestart: boolean;
+  /** How it stands with the user's own browser, or null when it is not used. */
+  readonly mine: MyBrowserStatus | null;
 }
 
 /**
@@ -161,19 +182,22 @@ export class SessionManager {
         }
         notes.push(...recordingNotes((await this.#end(slot)).recording));
       }
-      const { mode } = this.#browser.running ?? this.#browser.configured;
-      if (mode !== 'ephemeral' && id !== DEFAULT_SESSION_ID) {
+      const config = this.#browser.running ?? this.#browser.configured;
+      if (config.mode !== 'ephemeral' && id !== DEFAULT_SESSION_ID) {
+        const why = isMyBrowser(config)
+          ? "In the user's own browser HumanJS works in a single window"
+          : 'With a persistent profile HumanJS drives a single shared browser';
         throw new Error(
-          `In ${mode} mode HumanJS drives a single shared browser, so named/parallel sessions aren't available. Omit the session argument to use the default session.`,
+          `${why}, so named/parallel sessions aren't available. Omit the session argument to use the default session.`,
         );
       }
-      const session = await this.#open(slot, this.#settingsFrom(options), options.viewport);
+      const session = await this.#open(slot, this.#settingsFrom(options), notes, options.viewport);
       return { value: toSessionInfo(session), notes };
     });
   }
 
   #addSlot(id: string): Slot {
-    const slot: Slot = { id, queue: new ActionQueue(), session: null, opening: false };
+    const slot: Slot = { id, queue: new ActionQueue(), session: null, opening: false, lost: null };
     if (this.#shuttingDown) slot.queue.cancel(new Error('The server is shutting down.'));
     else this.#slots.set(id, slot);
     return slot;
@@ -190,45 +214,52 @@ export class SessionManager {
   /** The slot's live session: the one it has, or a new one for the default. */
   async #resolve(slot: Slot, notes: string[]): Promise<Session> {
     const previous = slot.session;
-    const isDefault = slot.id === DEFAULT_SESSION_ID;
-    if (!previous) {
-      if (!isDefault) throw noSuchSession(slot.id);
-      return this.#open(slot, this.#settingsFrom({}));
+    if (previous) {
+      const reason = previous.endReason;
+      if (!reason) return previous;
+      notes.push(...recordingNotes((await this.#end(slot)).recording));
+      const { settings, page } = previous;
+      slot.lost = { reason, settings, viewport: page.viewportSize() ?? undefined };
     }
 
-    const ended = previous.endReason;
-    if (!ended) return previous;
-    notes.push(...recordingNotes((await this.#end(slot)).recording));
-    if (!isDefault) {
-      throw new Error(`Session "${slot.id}" ended because ${ended}. ${nextStep(slot.id)}`);
+    const { lost } = slot;
+    if (slot.id !== DEFAULT_SESSION_ID) {
+      if (!lost) throw noSuchSession(slot.id);
+      throw new Error(`Session "${slot.id}" ended because ${lost.reason}. ${nextStep(slot.id)}`);
     }
-    const viewport = previous.page.viewportSize() ?? undefined;
-    const session = await this.#open(slot, previous.settings, viewport);
-    notes.unshift(
-      `note: the browser session was restarted because ${ended}. It is now at ${shownUrl(session.page.url())} and nothing from the page before is left, so navigate again.`,
-    );
+    // This can take several calls, when the user has to let us in again.
+    const settings = lost?.settings ?? this.#settingsFrom({});
+    const session = await this.#open(slot, settings, notes, lost?.viewport);
+    if (lost) {
+      notes.unshift(
+        `note: the browser session was restarted because ${lost.reason}. It is now at ${shownUrl(session.page.url())} and nothing from the page before is left, so navigate again.`,
+      );
+    }
     return session;
   }
 
   async #open(
     slot: Slot,
     settings: HumanSettings,
-    viewport: { readonly width: number; readonly height: number } = this.#env.viewport,
+    notes: string[],
+    viewport?: Viewport,
   ): Promise<Session> {
     slot.opening = true;
     try {
-      return await this.#openPage(slot, settings, viewport);
+      const size = viewport ?? this.#env.viewport;
+      const session = await this.#openPage(slot, settings, size ?? DEFAULT_VIEWPORT);
+      if (size && session.opened.window) {
+        const ignored = viewport ? '' : ' HUMANJS_VIEWPORT does not apply to it.';
+        notes.push(`note: ${KEEPS_ITS_SIZE}${ignored}`);
+      }
+      return session;
     } finally {
       slot.opening = false;
     }
   }
 
-  async #openPage(
-    slot: Slot,
-    settings: HumanSettings,
-    viewport: { readonly width: number; readonly height: number },
-  ): Promise<Session> {
-    const opened = await this.#browser.open(viewport);
+  async #openPage(slot: Slot, settings: HumanSettings, viewport: Viewport): Promise<Session> {
+    const opened = await this.#browser.open(viewport, slot.queue);
     try {
       const session = await Session.open(slot.id, opened, settings, this.#env.actionTimeoutMs);
       if (slot.queue.cancelled) {
@@ -237,6 +268,7 @@ export class SessionManager {
         throw slot.queue.cancelled;
       }
       slot.session = session;
+      slot.lost = null;
       return session;
     } catch (error) {
       // No slot holds this page, so nothing else would let go of it.
@@ -321,7 +353,11 @@ export class SessionManager {
    */
   async close(id: string): Promise<ClosedSession | null> {
     const slot = this.#slots.get(id);
-    if (!slot || (slot.session === null && slot.queue.idle)) return null;
+    if (!slot) return null;
+    if (slot.session === null && slot.queue.idle) {
+      slot.lost = null; // Whoever closes it knows that it is gone.
+      return null;
+    }
     if (!slot.queue.sentTogether) return this.#cutShort(slot);
     return slot.queue.run(async () => (slot.session ? this.#end(slot) : null), {
       uninterrupted: true,
@@ -346,8 +382,7 @@ export class SessionManager {
     const { session } = slot;
     if (!session) return { recording: null, released: true };
     slot.session = null;
-    // In `cdp` mode the page stays open (it is the user's browser), so
-    // nothing else would ever remove these listeners.
+    // The page can outlive this, when the browser is too stuck to close it.
     session.detach();
     const stopped = session.stopRecording();
     // Before any `await`, so that a call arriving now already finds the old
@@ -356,8 +391,9 @@ export class SessionManager {
     // a page that stopped responding.
     const released = this.#browser.release(session.opened).then(
       () => true,
-      // Already gone, which is what was wanted.
-      () => true,
+      // A browser of ours is already gone then, which is what was wanted. The
+      // user's is not, and neither is our window in it.
+      () => !session.opened.window,
     );
     const recording = stopped && (await this.#untilWritten(this.#saveUnfinished(stopped)));
     const tooLate = sleep(RELEASE_WAIT_MS).then(() => false);
@@ -381,16 +417,14 @@ export class SessionManager {
   /**
    * Closes every session and the browser, so the next action launches one in
    * the current (possibly newly-toggled) mode. Backs `human_restart_browser`.
-   * Discards open pages, and waits for no action. A CDP-attached browser is
-   * never closed (it's the user's), only disconnected from.
+   * Discards open pages, and waits for no action. A browser of the user is
+   * never closed: only our window in it is, and the connection.
    *
    * Returns what became of the recordings that were open.
    */
   async closeAll(): Promise<readonly ExportReport[]> {
     const closing = [...this.#slots.values()].map((slot) => this.#cutShort(slot));
-    const browserClosed = this.#browser.close().catch(() => {
-      // Already gone, which is what was wanted.
-    });
+    const browserClosed = this.#browser.close();
     const closed = await Promise.all(closing);
     await browserClosed;
     return closed.flatMap(({ recording }) => (recording ? [recording] : []));
@@ -433,6 +467,7 @@ export class SessionManager {
       configured,
       channel: this.#env.channel ?? null,
       pendingRestart: running !== null && !sameBrowser(running, configured),
+      mine: this.#browser.mine,
     };
   }
 }

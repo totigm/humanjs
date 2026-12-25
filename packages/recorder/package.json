@@ -71,6 +71,7 @@
     "playwright": ">=1.49.0"
   },
   "devDependencies": {
+    "@humanjs/testing": "workspace:*",
     "playwright": "^1.65.0"
   },
   "publishConfig": {

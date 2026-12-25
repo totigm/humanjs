@@ -95,6 +95,27 @@ describe('ActionQueue', () => {
     });
   });
 
+  it('knows when the running call was sent, however long it waited for its turn', async () => {
+    vi.useFakeTimers();
+    try {
+      const queue = new ActionQueue();
+      const seen: number[] = [];
+      const sent = performance.now();
+      const task = async () => {
+        seen.push(queue.arrivedAt - sent);
+        await new Promise((resolve) => setTimeout(resolve, 5000));
+      };
+      const first = queue.run(task);
+      vi.advanceTimersByTime(300);
+      const second = queue.run(task);
+      await vi.advanceTimersByTimeAsync(20_000);
+      await Promise.all([first, second]);
+      expect(seen).toEqual([0, 300]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('knows when nothing is left to do', async () => {
     const queue = new ActionQueue();
     expect(queue.idle).toBe(true);

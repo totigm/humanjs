@@ -21,6 +21,7 @@ export class ActionQueue {
   #tail: Promise<unknown> = Promise.resolve();
   #waiting = 0;
   #lastArrival = Number.NEGATIVE_INFINITY;
+  #arrivedAt = Number.NEGATIVE_INFINITY;
   /** Whether every unfinished call arrived in one turn. */
   #oneTurn = true;
   #cancelled: Error | null = null;
@@ -35,6 +36,14 @@ export class ActionQueue {
   /** True when nothing is running or waiting. */
   get idle(): boolean {
     return this.#waiting === 0;
+  }
+
+  /**
+   * When the call that is running now was sent, on the clock of
+   * `performance.now()`. It may have waited behind others since.
+   */
+  get arrivedAt(): number {
+    return this.#arrivedAt;
   }
 
   /**
@@ -60,7 +69,10 @@ export class ActionQueue {
     this.#oneTurn = this.idle || (this.#oneTurn && this.#followsLast(now));
     this.#lastArrival = now;
     this.#waiting += 1;
-    const turn = this.#tail.then(() => this.#start(task, options.uninterrupted ?? false));
+    const turn = this.#tail.then(() => {
+      this.#arrivedAt = now;
+      return this.#start(task, options.uninterrupted ?? false);
+    });
     const settled = () => {
       this.#waiting -= 1;
     };

@@ -102,7 +102,7 @@ export function redactInputs(text: string): string {
 }
 
 /**
- * Only the scheme and host of `url`. For the address of a browser we attach
+ * Only the scheme and host of `url`. For the address of a browser we connect
  * to, where the rest is a credential as a whole: hosted browsers put an
  * access token in it, and a local one an ID that is enough to take over.
  */
@@ -113,9 +113,4 @@ export function hostOf(url: string): string {
   } catch {
     return '(not a valid URL)';
   }
-}
-
-/** {@link hostOf} for every URL inside a text. */
-export function hostsIn(text: string): string {
-  return text.replace(URL_IN_TEXT, hostOf);
 }

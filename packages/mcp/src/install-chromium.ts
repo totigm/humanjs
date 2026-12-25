@@ -10,8 +10,8 @@ import { dirname, join } from 'node:path';
 
 /**
  * Runs a browser-launch thunk, auto-installing Chromium once and retrying
- * if the binary is missing. Honors `HUMANJS_AUTO_INSTALL=false`. CDP attach
- * doesn't need a local binary, so it doesn't go through here.
+ * if the binary is missing. Honors `HUMANJS_AUTO_INSTALL=false`. The user's own
+ * browser is already there, so it doesn't go through here.
  */
 export async function withBrowserInstall<T>(
   autoInstall: boolean,

@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Fakes + mock fns, hoisted so the vi.mock factory below can use them.
 const m = vi.hoisted(() => {
-  const fakePage = { goto: vi.fn(), frames: vi.fn((): unknown[] => []) };
+  const fakePage = { goto: vi.fn() };
   const fakeContext = { newPage: vi.fn(), pages: vi.fn(), close: vi.fn() };
   const fakeBrowser = { newContext: vi.fn(), contexts: vi.fn(), close: vi.fn() };
   const fakeRecording = { save: vi.fn(), dispose: vi.fn() };
@@ -15,7 +15,8 @@ const m = vi.hoisted(() => {
     fakeHuman,
     launch: vi.fn(),
     launchPersistentContext: vi.fn(),
-    connectOverCDP: vi.fn(),
+    openInMyBrowser: vi.fn(),
+    closeWindow: vi.fn(),
     createHuman: vi.fn(),
     installMouseHelper: vi.fn(),
     resolveFfmpeg: vi.fn(),
@@ -28,8 +29,8 @@ vi.mock('@humanjs/playwright', async (importOriginal) => ({
   chromium: {
     launch: m.launch,
     launchPersistentContext: m.launchPersistentContext,
-    connectOverCDP: m.connectOverCDP,
   },
+  openInMyBrowser: m.openInMyBrowser,
   createHuman: m.createHuman,
   installMouseHelper: m.installMouseHelper,
   resolveFfmpeg: m.resolveFfmpeg,
@@ -40,7 +41,6 @@ import { record } from './index';
 beforeEach(() => {
   vi.clearAllMocks();
   m.fakePage.goto.mockResolvedValue(undefined);
-  m.fakePage.frames.mockReturnValue([]);
   m.fakeContext.newPage.mockResolvedValue(m.fakePage);
   m.fakeContext.pages.mockReturnValue([m.fakePage]);
   m.fakeContext.close.mockResolvedValue(undefined);
@@ -49,7 +49,12 @@ beforeEach(() => {
   m.fakeBrowser.close.mockResolvedValue(undefined);
   m.launch.mockResolvedValue(m.fakeBrowser);
   m.launchPersistentContext.mockResolvedValue(m.fakeContext);
-  m.connectOverCDP.mockResolvedValue(m.fakeBrowser);
+  m.closeWindow.mockResolvedValue(undefined);
+  m.openInMyBrowser.mockResolvedValue({
+    name: 'Chromium',
+    page: m.fakePage,
+    close: m.closeWindow,
+  });
   m.installMouseHelper.mockResolvedValue(undefined);
   m.resolveFfmpeg.mockResolvedValue('/usr/bin/ffmpeg');
   m.fakeRecording.save.mockImplementation(async (path: string) => path);
@@ -75,7 +80,7 @@ describe('record — ephemeral (default)', () => {
     expect(m.fakeContext.close).toHaveBeenCalled();
     expect(m.fakeBrowser.close).toHaveBeenCalled();
     expect(m.launchPersistentContext).not.toHaveBeenCalled();
-    expect(m.connectOverCDP).not.toHaveBeenCalled();
+    expect(m.openInMyBrowser).not.toHaveBeenCalled();
   });
 
   it('forwards the channel to launch', async () => {
@@ -167,48 +172,66 @@ describe('record — persistent profile (userDataDir)', () => {
   });
 });
 
-describe('record — CDP attach (cdpUrl)', () => {
-  // That disconnecting leaves the browser running is Playwright's behaviour,
-  // not ours, so it is proven against a real one in the integration suite.
-  it('connects over CDP, reuses the existing context, and only disconnects', async () => {
-    await record({ cdpUrl: 'http://localhost:9222' }, vi.fn().mockResolvedValue(undefined));
-    expect(m.connectOverCDP).toHaveBeenCalledWith('http://localhost:9222');
-    expect(m.fakeBrowser.newContext).not.toHaveBeenCalled(); // reused contexts()[0]
-    expect(m.fakeContext.close).not.toHaveBeenCalled();
-    expect(m.fakeBrowser.close).toHaveBeenCalledTimes(1);
-  });
+describe('record — a browser that is already open (cdpUrl, myBrowser)', () => {
+  const nothing = vi.fn().mockResolvedValue(undefined);
+  const cdpUrl = 'http://localhost:9222';
+  const opened = () => m.openInMyBrowser.mock.calls[0]?.[0];
 
-  it('takes a cursor off their page only when it put one there', async () => {
-    const evaluate = vi.fn().mockResolvedValue(undefined);
-    m.fakePage.frames.mockReturnValue([{ evaluate }]);
-    const cdpUrl = 'http://localhost:9222';
-    await record({ cdpUrl, cursor: false }, vi.fn().mockResolvedValue(undefined));
-    expect(evaluate).not.toHaveBeenCalled();
-    await record({ cdpUrl }, vi.fn().mockResolvedValue(undefined));
-    expect(evaluate).toHaveBeenCalledTimes(1);
-  });
-
-  it('disconnects even when a tab of theirs does not answer', async () => {
-    m.fakePage.frames.mockReturnValueOnce([{ evaluate: () => new Promise(() => undefined) }]);
-    await record({ cdpUrl: 'http://localhost:9222' }, vi.fn().mockResolvedValue(undefined));
-    expect(m.fakeBrowser.close).toHaveBeenCalledTimes(1);
-  });
-
-  it('disconnects when the page never opened', async () => {
-    m.installMouseHelper.mockRejectedValue(new Error('no overlay'));
-    await expect(record({ cdpUrl: 'http://localhost:9222' }, vi.fn())).rejects.toThrowError(
-      'no overlay',
-    );
-    expect(m.fakeContext.close).not.toHaveBeenCalled();
-    expect(m.fakeBrowser.close).toHaveBeenCalledTimes(1);
-  });
-
-  it('takes precedence over userDataDir', async () => {
-    await record(
-      { cdpUrl: 'http://localhost:9222', userDataDir: '/profile' },
-      vi.fn().mockResolvedValue(undefined),
-    );
-    expect(m.connectOverCDP).toHaveBeenCalled();
+  it.each([
+    ['cdpUrl', { cdpUrl }, { cdpUrl }],
+    ['myBrowser: true', { myBrowser: true }, {}],
+    ["myBrowser: 'dia'", { myBrowser: 'dia' }, { browser: 'dia' }],
+  ] as const)('records in a window of its own with %s', async (_, options, asked) => {
+    const fn = vi.fn().mockResolvedValue(undefined);
+    await record(options, fn);
+    expect(m.openInMyBrowser).toHaveBeenCalledTimes(1);
+    expect(opened()).toEqual(asked);
+    expect(fn).toHaveBeenCalledWith(m.fakeHuman, m.fakePage);
+    expect(m.closeWindow).toHaveBeenCalledTimes(1);
+    expect(m.launch).not.toHaveBeenCalled();
     expect(m.launchPersistentContext).not.toHaveBeenCalled();
+  });
+
+  it.each([false, { color: 'red' }])('leaves the cursor %o to the window', async (cursor) => {
+    await record({ myBrowser: true, cursor }, nothing);
+    expect(opened()).toEqual({ cursor });
+    expect(m.installMouseHelper).not.toHaveBeenCalled();
+  });
+
+  it('takes cdpUrl before myBrowser, and myBrowser before userDataDir', async () => {
+    await record({ cdpUrl, myBrowser: true, userDataDir: '/profile' }, nothing);
+    expect(opened()).toEqual({ cdpUrl });
+    m.openInMyBrowser.mockClear();
+    await record({ myBrowser: true, userDataDir: '/profile' }, nothing);
+    expect(opened()).toEqual({});
+    expect(m.launchPersistentContext).not.toHaveBeenCalled();
+  });
+
+  it('launches a browser with myBrowser: false', async () => {
+    await record({ myBrowser: false }, nothing);
+    expect(m.openInMyBrowser).not.toHaveBeenCalled();
+    expect(m.launch).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes its window when the callback throws', async () => {
+    const fails = () => Promise.reject(new Error('boom'));
+    await expect(record({ myBrowser: true }, fails)).rejects.toThrowError('boom');
+    expect(m.closeWindow).toHaveBeenCalledTimes(1);
+  });
+
+  // The library's `close` gives up on a browser that hangs without rejecting. This
+  // is for whatever else could make it reject.
+  it('keeps the recording even if closing rejects', async () => {
+    m.closeWindow.mockRejectedValue(new Error('the connection broke'));
+    await expect(record({ myBrowser: 'dia', output: 'demo.mp4' }, nothing)).resolves.toBe(
+      m.fakeRecording,
+    );
+    expect(m.fakeRecording.dispose).not.toHaveBeenCalled();
+  });
+
+  it('says why there is no window, and launches nothing instead', async () => {
+    m.openInMyBrowser.mockRejectedValue(new Error('Dia is not open. Open it and try again.'));
+    await expect(record({ myBrowser: 'dia' }, nothing)).rejects.toThrowError('Dia is not open.');
+    expect(m.launch).not.toHaveBeenCalled();
   });
 });

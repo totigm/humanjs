@@ -15,6 +15,7 @@ const ENV_KEYS = [
   'HUMANJS_PERSIST',
   'HUMANJS_USER_DATA_DIR',
   'HUMANJS_CDP_URL',
+  'HUMANJS_MY_BROWSER',
   'HUMANJS_CHANNEL',
   'HUMANJS_ACTION_TIMEOUT',
 ] as const;
@@ -43,7 +44,7 @@ describe('readEnv', () => {
     expect(env.speed).toBe('human');
     expect(env.headless).toBe(false);
     expect(env.autoInstall).toBe(true);
-    expect(env.viewport).toEqual({ width: 1440, height: 900 });
+    expect(env.viewport).toBeNull();
     expect(env.browser).toEqual({ mode: 'ephemeral' });
     expect(env.channel).toBeUndefined();
     expect(env.outputDir).toBe(process.cwd());
@@ -108,9 +109,18 @@ describe('readEnv', () => {
   describe('browser config precedence', () => {
     it('CDP wins over everything', () => {
       process.env.HUMANJS_CDP_URL = 'http://localhost:9222';
+      process.env.HUMANJS_MY_BROWSER = 'dia';
       process.env.HUMANJS_USER_DATA_DIR = '/data';
       process.env.HUMANJS_PERSIST = 'true';
       expect(readEnv().browser).toEqual({ mode: 'cdp', cdpUrl: 'http://localhost:9222' });
+    });
+
+    it('your own browser wins over a profile of ours', () => {
+      process.env.HUMANJS_MY_BROWSER = 'true';
+      process.env.HUMANJS_USER_DATA_DIR = '/data';
+      expect(readEnv().browser).toEqual({ mode: 'mine' });
+      process.env.HUMANJS_MY_BROWSER = 'false';
+      expect(readEnv().browser).toEqual({ mode: 'persistent', userDataDir: '/data' });
     });
 
     it('explicit user-data-dir → persistent', () => {
@@ -125,6 +135,27 @@ describe('readEnv', () => {
 
     it('nothing set → ephemeral', () => {
       expect(readEnv().browser).toEqual({ mode: 'ephemeral' });
+    });
+  });
+
+  describe('HUMANJS_MY_BROWSER', () => {
+    it.each([
+      ['true', { mode: 'mine' }],
+      ['1', { mode: 'mine' }],
+      ['dia', { mode: 'mine', browser: 'dia' }],
+      [' Chrome-Beta ', { mode: 'mine', browser: 'chrome-beta' }],
+      ['false', { mode: 'ephemeral' }],
+      ['', { mode: 'ephemeral' }],
+    ])('%j', (raw, browser) => {
+      process.env.HUMANJS_MY_BROWSER = raw;
+      expect(readEnv().browser).toEqual(browser);
+    });
+
+    it('names itself and the browsers it takes when it is neither', () => {
+      process.env.HUMANJS_MY_BROWSER = 'firefox';
+      expect(() => readEnv()).toThrow(
+        /^HUMANJS_MY_BROWSER="firefox" is not valid\. Firefox does not offer .*chrome, .*"true"/,
+      );
     });
   });
 

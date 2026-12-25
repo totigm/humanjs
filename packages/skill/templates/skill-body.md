@@ -217,6 +217,28 @@ await clip.toGif('checkout.gif');
 
 Never write a real secret into an exported file. Name an environment variable in the step, `"params": { "target": "#password", "secret": "APP_PASSWORD" }`, and allow it when replaying: `replayTimeline(page, timeline, { secrets: ['APP_PASSWORD'] })`. Exported code reads it through a `fromEnv('APP_PASSWORD')` helper.
 
+## In the browser the user already has open
+
+Only when the user asks for it: **what runs there acts with their accounts**, on every site they are signed in to. It gets a window of its own in their browser (Chrome, or one made from it: Dia, Arc, Brave, Edge), leaves their tabs alone, and closes that window at the end.
+
+```ts
+import { createHuman, openInMyBrowser } from '@humanjs/playwright'; // needs Playwright 1.61
+
+const { page, close } = await openInMyBrowser(); // or { browser: 'dia' }
+try {
+  const human = await createHuman(page);
+  await human.goto('https://your-app.com/dashboard');
+} finally {
+  await close(); // without it the window stays there
+}
+```
+
+`record({ myBrowser: true }, fn)` of `@humanjs/recorder` does the same for a recording, and `--my-browser` for the commands below, except `check`.
+
+- **The user has two things to do, and you cannot do them:** once, tick the checkbox at `chrome://inspect/#remote-debugging`; and each time something connects, choose Allow in the browser. The steps are written to stderr while it waits, so pass them on.
+- The page has the size of the window, so do not set a viewport. `page.context()` is their profile: `clearCookies()` signs them out.
+- For a test, a CI run or anything that needs a clean start, launch a browser instead.
+
 ## From the command line
 
 `@humanjs/cli` does the common jobs without a project. It is `npx @humanjs/cli`; `npx humanjs` is an unrelated package.

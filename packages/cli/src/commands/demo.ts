@@ -14,8 +14,10 @@
 
 import type { Human } from '@humanjs/playwright';
 import type { Page } from 'playwright';
-import type { CliOptions } from '../args';
+import type { CliOptions, Viewport } from '../args';
 import { errorPageLine, watchAnswers } from '../error-page';
+import { PageError } from '../page-error';
+import { pageSize } from '../page-size';
 import { runSession } from '../session';
 
 /**
@@ -76,7 +78,7 @@ const HOVER_TIMEOUT_MS = 2000;
  * {@link firstVisible}: it has to survive the trip through a timeline.
  */
 async function firstHoverable(page: Page, selectors: readonly string[]): Promise<string | null> {
-  const viewport = page.viewportSize();
+  const viewport = await pageSize(page).catch(() => null);
   if (!viewport) return null;
 
   let misses = 0;
@@ -122,8 +124,7 @@ async function firstHoverable(page: Page, selectors: readonly string[]): Promise
  */
 async function isScrollable(page: Page): Promise<boolean> {
   try {
-    const viewport = page.viewportSize();
-    if (!viewport) return false;
+    const viewport = await pageSize(page);
     const box = await page.locator('body').boundingBox();
     return box !== null && box.height > viewport.height + 100;
   } catch {
@@ -162,6 +163,14 @@ export interface TourResult {
   readonly errorStatus: number | undefined;
 }
 
+/**
+ * A step that does not work is skipped, and in a page that is gone none does.
+ * That is not a tour of a page with nothing on it.
+ */
+function checkStillOpen(page: Page): void {
+  if (page.isClosed()) throw new PageError('The page was closed before the tour was over.');
+}
+
 export async function tour(
   human: Human,
   page: Page,
@@ -193,7 +202,10 @@ export async function tour(
     options.hoverTarget === undefined
       ? await firstHoverable(page, ['a[href]', 'button', '[role="button"]'])
       : options.hoverTarget;
-  if (!hoverTarget) return { hoverTarget: null, errorStatus };
+  if (!hoverTarget) {
+    checkStillOpen(page);
+    return { hoverTarget: null, errorStatus };
+  }
   try {
     // The target was there when it was picked, in `compare` by the other lane
     // and seconds ago. A banner that has covered it since is not worth the
@@ -204,6 +216,7 @@ export async function tour(
     // navigate away, submit anything, or trigger a side effect.
     await human.hover(hoverTarget);
   } catch {
+    checkStillOpen(page);
     return { hoverTarget: null, errorStatus };
   }
   await human.sleep(700);
@@ -211,14 +224,15 @@ export async function tour(
 }
 
 export async function runDemo(url: string, options: CliOptions): Promise<void> {
-  const { viewport } = options;
   // Opening the browser is not part of the tour, and neither is a download.
   let seconds = 0;
   let errorStatus: number | undefined;
+  let size: Viewport = options.viewport;
   const recorded = await runSession(options, `humanjs demo ${url}`, async (human, page) => {
     const startedAt = Date.now();
     ({ errorStatus } = await tour(human, page, url));
     seconds = (Date.now() - startedAt) / 1000;
+    size = await pageSize(page);
   });
   if (errorStatus !== undefined) console.log(errorPageLine(errorStatus));
   if (recorded !== null) {
@@ -228,5 +242,5 @@ export async function runDemo(url: string, options: CliOptions): Promise<void> {
   // Without this the command prints nothing at all when it is not
   // recording, which reads as "it did not run" — especially in headless,
   // where there was no window to watch either.
-  console.log(`toured ${url} at ${viewport.width}×${viewport.height} in ${seconds.toFixed(1)}s`);
+  console.log(`toured ${url} at ${size.width}×${size.height} in ${seconds.toFixed(1)}s`);
 }

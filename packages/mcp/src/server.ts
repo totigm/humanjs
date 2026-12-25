@@ -58,7 +58,9 @@ A new tab is also announced in a note. You stay on the original one; open the ne
 
 Files: screenshots and recordings are saved under plain names in one folder. A name that is taken is refused; pick another, and pass overwrite: true only when replacing that file is what the user wants. Uploading works only from the folder the user set in HUMANJS_UPLOAD_DIR.
 
-Browser state: by default each run is a fresh, signed-out browser. If a flow needs a login, tell the user to enable persistence (human_enable_persistence or HUMANJS_PERSIST) or CDP attach — see human_browser_info.`;
+Browser state: by default each run is a fresh, signed-out browser. If a flow needs a login, tell the user about the two ways to have one: a saved profile to sign in to once (human_enable_persistence or HUMANJS_PERSIST), or a window in the browser they already use (HUMANJS_MY_BROWSER=true in the MCP config, which only they can set). human_browser_info says which one is in use.
+
+The user's own browser: when human_browser_info says that you work in a window of it, what you do there is done with their accounts. Do only what they asked for, and ask before you send, buy, publish or delete anything they did not mention. A call can fail because the browser is waiting for them, with the steps they have to take: tick a checkbox, choose Allow. You cannot do that for them. Pass the steps on as they are, and call again when they say it is done. If it asks which browser to use, they set HUMANJS_MY_BROWSER to its name in the MCP config. Their window keeps its size, so do not try to resize it.`;
 
 /** Builds the server with every tool registered, ready to connect. */
 export function createServer(ctx: ToolContext): McpServer {

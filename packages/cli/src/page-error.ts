@@ -6,7 +6,7 @@
  * stack trace of this program. The reader needs one line.
  */
 
-/** A page that did not open. The message is all there is to say about it. */
+/** A page that did not open, or that somebody closed. The message is all there is to say about it. */
 export class PageError extends Error {
   constructor(message: string) {
     super(message);

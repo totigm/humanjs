@@ -13,6 +13,7 @@ function emptyPage() {
   const page = {
     locator: vi.fn(() => locator),
     viewportSize: vi.fn(() => ({ width: 800, height: 600 })),
+    isClosed: vi.fn(() => false),
     setDefaultTimeout: vi.fn(),
     on: vi.fn(),
   };
@@ -59,5 +60,15 @@ describe('tour', () => {
     const result = await tour(human, emptyPage(), 'https://example.com', { hoverTarget: null });
     expect(human.hover).not.toHaveBeenCalled();
     expect(result).toEqual({ hoverTarget: null });
+  });
+
+  it('does not take a page that was closed for one with nothing on it', async () => {
+    const page = emptyPage();
+    const human = humanThat(async () => {
+      page.isClosed.mockReturnValue(true);
+      throw new Error('Target page, context or browser has been closed');
+    });
+    const toured = tour(human, page, 'https://example.com', { hoverTarget: '#cta' });
+    await expect(toured).rejects.toThrow('was closed');
   });
 });

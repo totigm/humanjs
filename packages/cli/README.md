@@ -133,7 +133,7 @@ To replay a masked input, add `"secret": "APP_PASSWORD"` to that step's `params`
 
 A file that is not a timeline, was written by a newer version, or has a misspelled action or a missing param is rejected before the browser opens too (exit code 2). Even so, a timeline drives a browser on your machine: read one from someone else before you run it.
 
-The personality, speed, seed and page size the timeline was recorded with are reused unless you override them. A run captured as `distracted` replays differently under `careful`, so reproducing the original conditions is the only sane default for a regression check.
+The personality, speed, seed and page size the timeline was recorded with are reused unless you override them (in [your own browser](#your-own-browser), the page has the size of the window). A run captured as `distracted` replays differently under `careful`, so reproducing the original conditions is the only sane default for a regression check.
 
 `--record` works here too, so a replay can produce the video: `replay flow.json --record regression.mp4`.
 
@@ -177,6 +177,7 @@ A command refuses a flag it does nothing with, rather than ignoring it. `demo`, 
 | `--speed <pace>`         | `human` · `fast` · `instant` (default `human`)                                                                                                                 |
 | `--seed <string>`        | Deterministic run — same seed, same trajectory, every time                                                                                                     |
 | `--viewport <WxH>`       | Browser size (default `1280x800`; `1440×900` works too). Accepts a comma-separated list to sweep sizes — see below                                             |
+| `--my-browser[=<name>]`  | Work in a window of the browser you have open, with your logins. **The command acts with your accounts.** See [Your own browser](#your-own-browser)             |
 | `--reduced-motion`       | Render under `prefers-reduced-motion: reduce` — pair with `--record`, since a still cannot show motion                                                         |
 | `--color-scheme <c>`     | `light` or `dark`                                                                                                                                              |
 | `--forced-colors`        | Render under `forced-colors: active` (Windows High Contrast)                                                                                                   |
@@ -220,6 +221,39 @@ npx @humanjs/cli replay flow.json --viewport 1440x900,390x844 --headless
 ```
 
 A single size behaves exactly as before — no banner, and the output keeps the filename you asked for.
+
+## Your own browser
+
+With `--my-browser`, a command works in a window of the browser you have open, with your logins and your extensions, and downloads no Chromium:
+
+```bash
+npx @humanjs/cli demo https://your-app.com --my-browser
+```
+
+```
+Google Chrome is open, but it is not accepting connections yet.
+In Google Chrome, open  chrome://inspect/#remote-debugging  and tick the checkbox.
+Google Chrome is asking for permission: choose Allow.
+✓ Connected to Google Chrome
+```
+
+You tick the checkbox once. Your browser asks for permission every time a command connects, and once per command: `compare` opens its two windows with the same permission. [The library's README](https://github.com/totigm/humanjs/blob/main/packages/playwright/README.md#use-the-browser-you-already-have-open) has the details, and the browsers it looks for.
+
+> **The command acts with your accounts there.** A flow or a timeline can do whatever you can do on the sites you are signed in to, so read one from someone else before you run it. The permission your browser gives is for the whole profile, not for one site.
+
+It needs Chrome 144 or later, or a browser made from it. **So far it has only been tried with a test copy of Chromium.** The others should work, because they are made from the same browser. Firefox and Safari do not offer this connection. If several browsers are open, say which one: `--my-browser=chrome`, with the equals sign.
+
+What to expect:
+
+- **Your tabs are left alone.** The command has a window of its own. It does not read, change or close your tabs, and does not move your mouse.
+- **It closes its window at the end**, also when it fails and when you press Ctrl-C, which can take up to two seconds here. Your browser stays open. The window stays, for you to close, if your browser hangs, if the command is killed with `kill -9`, or if a flow calls `process.exit()`.
+- **A tab that a flow opens from a link with Cmd, Ctrl or Shift, or with a middle click, counts as yours**, for example with `human.press('Mod+Enter')`. Your browser does not say who opened it. So the flow does not see that tab, and it stays open, together with the window it is in.
+- **If you pause the command with Ctrl-Z**, a link of yours that opens in a new tab waits until the command goes on or ends.
+- **You can close that window, or quit the browser, at any time.** The command stops there, says so, exits with code 1 and writes no recording. Only `run` can take longer to notice a closed window: a flow may close its page on purpose and go on, so it stops the next time the flow does something in the page, and ends as usual if it does nothing more there.
+- **The page has the size of the window.** `--viewport` does not go with it, and `replay` does not use the size the timeline was recorded at. In a flow, `page.viewportSize()` is `null`. If you resize one of the windows of `compare`, the shorter side of the video is black at the bottom.
+- **`--reduced-motion`, `--color-scheme` and `--forced-colors` apply to its window only**, from the first page on. A tab that a page opens gets them a moment after it starts to load, so a script that reads a preference only once can miss it.
+
+`check` does not take the flag: it opens the page in a clean profile for every condition, so it needs a browser of its own.
 
 ## Record once, verify forever
 

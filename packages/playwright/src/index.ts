@@ -133,6 +133,14 @@ export type { KeyModifier, KeyName, KeyOrChord, PressResult } from './keyboard';
 export type { ClickResult, MouseTarget } from './mouse';
 export type { InstallMouseHelperOptions } from './mouse-helper';
 export { installMouseHelper } from './mouse-helper';
+export {
+  connectToMyBrowser,
+  type MyBrowser,
+  type MyBrowserOptions,
+  type MyBrowserWindow,
+  openInMyBrowser,
+} from './my-browser';
+export { type MyBrowserName, parseMyBrowserName } from './my-browser/browsers';
 export type { ReadOptions, ReadResult, ReadTarget } from './reading';
 export {
   type FfmpegPreset,

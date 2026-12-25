@@ -135,6 +135,10 @@ importers:
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
+    devDependencies:
+      '@humanjs/testing':
+        specifier: workspace:*
+        version: link:../testing
 
   packages/core: {}
 
@@ -201,16 +205,29 @@ importers:
       zod:
         specifier: ^4.6.5
         version: 4.6.7
+    devDependencies:
+      '@humanjs/testing':
+        specifier: workspace:*
+        version: link:../testing
 
   packages/playwright:
     dependencies:
       '@humanjs/core':
         specifier: workspace:^
         version: link:../core
+      ws:
+        specifier: ^8.22.2
+        version: 8.23.1
     devDependencies:
+      '@humanjs/testing':
+        specifier: workspace:*
+        version: link:../testing
       '@playwright/test':
         specifier: ^1.65.0
         version: 1.65.2
+      '@types/ws':
+        specifier: ^8.5.12
+        version: 8.18.2
       ffmpeg-static:
         specifier: ^5.2.0
         version: 5.3.0
@@ -227,6 +244,9 @@ importers:
         specifier: ^5.2.0
         version: 5.3.0
     devDependencies:
+      '@humanjs/testing':
+        specifier: workspace:*
+        version: link:../testing
       playwright:
         specifier: ^1.65.0
         version: 1.65.2
@@ -236,6 +256,8 @@ importers:
       '@clack/prompts':
         specifier: ^1.9.0
         version: 1.9.0
+
+  packages/testing: {}
 
 packages:
 

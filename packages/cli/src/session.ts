@@ -19,6 +19,7 @@ import { type CliOptions, DEFAULT_PERSONALITY, DEFAULT_SPEED } from './args';
 import { launchBrowser, SetupError } from './browser';
 import { assertRecordFormat, exportRecording, recordNeedsFrames } from './export';
 import { buildMediaSettings, type MediaSettings } from './media';
+import { type BorrowedBrowser, inWindow, withMyBrowser } from './my-browser';
 
 /** What a command does once the page is there. */
 export type SessionFlow = (human: Human, page: Page) => Promise<void> | void;
@@ -40,17 +41,28 @@ export async function openContext(
 }
 
 /**
- * Runs `use` in a context of a browser of its own, and closes the browser
- * whatever happens.
+ * Runs `use` on a page set up the way the flags ask, and closes what was opened
+ * for it whatever happens: a window in the person's browser if there is one,
+ * and otherwise a browser of its own. With `cursor`, the page shows one.
  */
-async function withContext<T>(
+export async function withPage<T>(
   options: CliOptions,
-  use: (context: BrowserContext) => Promise<T>,
+  mine: BorrowedBrowser | null,
+  { cursor }: { readonly cursor: boolean },
+  use: (page: Page) => Promise<T>,
 ): Promise<T> {
+  if (mine) {
+    return inWindow(mine, options, async (page) => {
+      if (cursor) await installMouseHelper(page.context());
+      return use(page);
+    });
+  }
   const { headless, forcedColors } = options;
   const browser = await launchBrowser({ headless, highContrast: forcedColors });
   try {
-    return await use(await openContext(browser, options, buildMediaSettings(options)));
+    const context = await openContext(browser, options, buildMediaSettings(options));
+    if (cursor) await installMouseHelper(context);
+    return await use(await context.newPage());
   } finally {
     await browser.close();
   }
@@ -59,16 +71,16 @@ async function withContext<T>(
 /** A page driven by a `Human` with the personality, speed and seed asked for. */
 async function withHuman<T>(
   options: CliOptions,
+  mine: BorrowedBrowser | null,
   use: (human: Human, page: Page) => Promise<T>,
   { filmed = false }: { readonly filmed?: boolean } = {},
 ): Promise<T> {
   const speed = options.speed ?? DEFAULT_SPEED;
-  return withContext(options, async (context) => {
-    // `instant` has no motion to show, so the overlay would be a script on
-    // every page for nothing. A video is the exception: without a cursor its
-    // clicks happen by themselves.
-    if (speed !== 'instant' || filmed) await installMouseHelper(context);
-    const page = await context.newPage();
+  // `instant` has no motion to show, so the overlay would be a script on
+  // every page for nothing. A video is the exception: without a cursor its
+  // clicks happen by themselves.
+  const cursor = speed !== 'instant' || filmed;
+  return withPage(options, mine, { cursor }, async (page) => {
     const human = await createHuman(page, {
       personality: options.personality ?? DEFAULT_PERSONALITY,
       speed,
@@ -83,18 +95,21 @@ async function withHuman<T>(
 /** Runs a flow and records it. The recording is the caller's to dispose of. */
 export function recordSession(
   options: CliOptions,
+  mine: BorrowedBrowser | null,
   recording: { readonly name: string; readonly video: boolean },
   flow: SessionFlow,
 ): Promise<Recording> {
   return withHuman(
     options,
+    mine,
     (human, page) => human.record(recording, async () => flow(human, page)),
     { filmed: recording.video },
   );
 }
 
 /**
- * Runs a flow, recording it to `--record` if that was given.
+ * Runs a flow, recording it to `--record` if that was given. `flowMayClose` is
+ * for a flow of somebody else, which may close the page and go on without it.
  *
  * Returns how many actions were recorded, or null when nothing was.
  */
@@ -102,13 +117,22 @@ export async function runSession(
   options: CliOptions,
   name: string,
   flow: SessionFlow,
+  { flowMayClose = false }: { readonly flowMayClose?: boolean } = {},
 ): Promise<number | null> {
   if (options.record === undefined) {
-    await withHuman(options, async (human, page) => flow(human, page));
+    await withMyBrowser(
+      options,
+      (mine) => withHuman(options, mine, async (human, page) => flow(human, page)),
+      { flowMayClose },
+    );
     return null;
   }
   const video = recordNeedsFrames(assertRecordFormat(options.record));
-  const recording = await recordSession(options, { name, video }, flow);
+  const recording = await withMyBrowser(
+    options,
+    (mine) => recordSession(options, mine, { name, video }, flow),
+    { flowMayClose },
+  );
   await exportRecording(recording, options.record);
   return recording.timeline.events.length;
 }

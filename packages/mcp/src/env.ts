@@ -8,7 +8,7 @@
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import type { PresetName } from '@humanjs/core';
-import type { Speed } from '@humanjs/playwright';
+import { type MyBrowserName, parseMyBrowserName, type Speed } from '@humanjs/playwright';
 
 const VALID_PRESETS: readonly PresetName[] = ['careful', 'fast', 'distracted', 'precise'] as const;
 const VALID_SPEEDS: readonly Speed[] = ['human', 'fast', 'instant'] as const;
@@ -75,13 +75,13 @@ export interface McpEnv {
    */
   readonly allowFileUrls: boolean;
   /**
-   * Default viewport for new sessions. Per-session overrides (via
-   * `human_create_session`) and runtime resizes (via `human_set_viewport`)
-   * take precedence. Defaults to 1440×900 — a comfortable desktop size
-   * that fits any screen in headed mode; bump to `1920x1080` for crisper
-   * recordings.
+   * Viewport for new sessions (`HUMANJS_VIEWPORT`), or `null` when it is not
+   * set, in which case they get {@link DEFAULT_VIEWPORT}. Per-session
+   * overrides (via `human_create_session`) and runtime resizes (via
+   * `human_set_viewport`) take precedence. Bump to `1920x1080` for crisper
+   * recordings. A window of the user's own browser keeps its size.
    */
-  readonly viewport: { readonly width: number; readonly height: number };
+  readonly viewport: Viewport | null;
   /**
    * Whether to auto-download the Chromium browser binary on first launch if
    * it's missing (the binary can't ship via npm). Defaults to `true` so
@@ -96,8 +96,10 @@ export interface McpEnv {
    * A discriminated union so each variant carries exactly the data it needs
    * (no optional-everywhere / casts at the use sites):
    *
-   * - `cdp` — attach to an already-running browser over CDP (`HUMANJS_CDP_URL`).
-   *   Uses its existing context. Single-session; never closed on shutdown.
+   * - `cdp` — a window in a browser the user started by hand, at an address
+   *   (`HUMANJS_CDP_URL`). Single-session.
+   * - `mine` — a window in the browser the user already has open
+   *   (`HUMANJS_MY_BROWSER`), with their logins. Single-session.
    * - `persistent` — launch with a persistent profile dir
    *   (`HUMANJS_USER_DATA_DIR`, or an auto dir when `HUMANJS_PERSIST=true`)
    *   so logins survive across runs. Single-session.
@@ -109,16 +111,34 @@ export interface McpEnv {
    * Playwright browser channel — e.g. `'chrome'`, `'msedge'`. Launches that
    * installed browser's binary instead of bundled Chromium. NOTE: this alone
    * does NOT reuse your existing profile/logins — it's a fresh profile unless
-   * combined with a persistent dir or CDP attach.
+   * combined with a persistent dir. Your own browser is `HUMANJS_MY_BROWSER`.
    */
   readonly channel: string | undefined;
 }
+
+export interface Viewport {
+  readonly width: number;
+  readonly height: number;
+}
+
+/** A comfortable desktop size that fits any screen in headed mode. */
+export const DEFAULT_VIEWPORT: Viewport = { width: 1440, height: 900 };
+
+/** A window of ours in a browser the user has open, which stays open when we leave. */
+export type MyBrowserConfig =
+  | { readonly mode: 'mine'; readonly browser?: MyBrowserName }
+  | { readonly mode: 'cdp'; readonly cdpUrl: string };
 
 /** How the browser is obtained — see {@link McpEnv.browser}. */
 export type BrowserConfig =
   | { readonly mode: 'ephemeral' }
   | { readonly mode: 'persistent'; readonly userDataDir: string }
-  | { readonly mode: 'cdp'; readonly cdpUrl: string };
+  | MyBrowserConfig;
+
+/** Whether the browser is the user's, and not one that we launch. */
+export function isMyBrowser(config: BrowserConfig): config is MyBrowserConfig {
+  return config.mode === 'mine' || config.mode === 'cdp';
+}
 
 /**
  * Reads environment variables once and freezes the result. Call from the
@@ -161,12 +181,14 @@ export function namedProfileDir(name: string): string {
 
 /**
  * Resolves the browser-config precedence: CDP wins (you explicitly pointed at
- * a running browser), then a persistent profile (explicit dir or the
- * `HUMANJS_PERSIST` auto-dir), else ephemeral.
+ * a running browser), then the browser you have open, then a persistent
+ * profile (explicit dir or the `HUMANJS_PERSIST` auto-dir), else ephemeral.
  */
 function resolveBrowserConfig(): BrowserConfig {
   const cdpUrl = process.env.HUMANJS_CDP_URL?.trim() || undefined;
   if (cdpUrl) return { mode: 'cdp', cdpUrl };
+  const mine = parseMyBrowser(process.env.HUMANJS_MY_BROWSER);
+  if (mine) return mine;
   const explicitDir = process.env.HUMANJS_USER_DATA_DIR?.trim() || undefined;
   if (explicitDir) return { mode: 'persistent', userDataDir: explicitDir };
   if (parseBool(process.env.HUMANJS_PERSIST, false)) {
@@ -207,14 +229,36 @@ function parseTimeout(raw: string | undefined, fallback: number): number {
 
 function parseBool(raw: string | undefined, fallback: boolean): boolean {
   if (raw === undefined) return fallback;
+  const value = readBool(raw);
+  if (value === null) throw new Error(`Expected a boolean ("true"/"false"), got "${raw}".`);
+  return value;
+}
+
+/** Null when `raw` is something else than yes or no. */
+function readBool(raw: string): boolean | null {
   const lower = raw.toLowerCase();
   if (lower === 'true' || lower === '1' || lower === 'yes') return true;
   if (lower === 'false' || lower === '0' || lower === 'no') return false;
-  throw new Error(`Expected a boolean ("true"/"false"), got "${raw}".`);
+  return null;
 }
 
-function parseViewport(raw: string | undefined): { width: number; height: number } {
-  if (!raw) return { width: 1440, height: 900 };
+/** Yes, no, or which browser. Null when it is not to be used. */
+function parseMyBrowser(raw = ''): MyBrowserConfig | null {
+  const value = raw.trim();
+  const wanted = value === '' ? false : readBool(value);
+  if (wanted !== null) return wanted ? { mode: 'mine' } : null;
+  try {
+    return { mode: 'mine', browser: parseMyBrowserName(value) };
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `HUMANJS_MY_BROWSER="${raw}" is not valid. ${reason} Or "true", for the one that is open.`,
+    );
+  }
+}
+
+function parseViewport(raw: string | undefined): Viewport | null {
+  if (!raw) return null;
   const match = /^\s*(\d+)\s*[x×]\s*(\d+)\s*$/i.exec(raw);
   if (!match) {
     throw new Error(

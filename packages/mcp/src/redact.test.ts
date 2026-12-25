@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { hostOf, hostsIn, redactInputs, redactUrl, redactUrls, shownUrl } from './redact';
+import { hostOf, redactInputs, redactUrl, redactUrls, shownUrl } from './redact';
 
 describe('redactUrl', () => {
   it.each([
@@ -83,8 +83,5 @@ describe('hostOf', () => {
       'wss://cloud.test:8443',
     );
     expect(hostOf('nonsense')).toBe('(not a valid URL)');
-    expect(hostsIn('connecting to ws://127.0.0.1:9222/devtools/browser/abc failed')).toBe(
-      'connecting to ws://127.0.0.1:9222 failed',
-    );
   });
 });

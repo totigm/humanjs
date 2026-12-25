@@ -320,10 +320,8 @@ export interface SessionObservers {
   /**
    * Unsubscribes the page listeners. Idempotent.
    *
-   * Not optional: in `cdp` mode a session closes *without* closing the
-   * page, because the browser belongs to the user. Listeners left behind
-   * would go on filling buffers nothing can read, and the eleventh
-   * session on a shared page trips Node's max-listeners warning.
+   * Not optional: a browser that is stuck closes the page late or never, and
+   * listeners left behind would go on filling buffers nothing can read.
    */
   readonly detach: () => void;
 }
