@@ -40,21 +40,40 @@ export interface McpEnv {
    */
   readonly headless: boolean;
   /**
-   * Directory recordings, screenshots, and PDFs land in. Defaults to the
-   * MCP server's working directory at startup time (which clients usually
-   * set to the user's home or workspace dir). Tools that produce files
-   * accept a basename only — they never honor absolute paths.
+   * How long an action waits for its target to become actionable before it
+   * fails, in milliseconds. `HUMANJS_ACTION_TIMEOUT`, default 5000; `0`
+   * waits forever.
+   *
+   * Shorter than Playwright's 30s on purpose. A target covered by a cookie
+   * banner, disabled, or never rendered fails with an error that names the
+   * cause, and an agent can act on that in seconds — dismiss the banner,
+   * pick another element — instead of sitting on one call for half a
+   * minute. The humanized approach itself is not counted: it is motion, not
+   * waiting. Navigation keeps its own, longer limit.
+   */
+  readonly actionTimeoutMs: number;
+  /**
+   * Directory recordings and screenshots land in. Defaults to the MCP
+   * server's working directory at startup time (which clients usually set to
+   * the user's home or workspace dir). Tools that produce files accept a
+   * plain name only, and never replace a file unless told to.
    */
   readonly outputDir: string;
   /**
-   * Directory `human_upload` reads files from. Defaults to the MCP server's
-   * working directory at startup. Like the output tools, `human_upload`
-   * accepts a basename only — `../`, subdirectories, and absolute paths are
-   * rejected — so a prompt-injected filename can't read (and exfiltrate to a
-   * web form) files outside this directory. Set `HUMANJS_UPLOAD_DIR` to the
-   * folder your upload fixtures live in.
+   * Directory `human_upload` reads files from (`HUMANJS_UPLOAD_DIR`), or
+   * `null` when it is not set, in which case the tool refuses and explains
+   * how to set it. There is no default because uploading sends a file to a
+   * web page, and the server's working directory is typically a home or
+   * project folder full of files nobody meant to offer.
    */
-  readonly uploadDir: string;
+  readonly uploadDir: string | null;
+  /**
+   * Whether `human_goto` may open `file:` URLs (`HUMANJS_ALLOW_FILE_URLS`,
+   * default `false`). Everything on a page can be read back by the agent, so
+   * this amounts to letting it read the disk. Useful for local HTML
+   * fixtures; serving them over http does not need it.
+   */
+  readonly allowFileUrls: boolean;
   /**
    * Default viewport for new sessions. Per-session overrides (via
    * `human_create_session`) and runtime resizes (via `human_set_viewport`)
@@ -111,8 +130,10 @@ export function readEnv(): McpEnv {
     personality: parsePersonality(process.env.HUMANJS_PERSONALITY),
     speed: parseSpeed(process.env.HUMANJS_SPEED),
     headless: parseBool(process.env.HUMANJS_HEADLESS, false),
+    actionTimeoutMs: parseTimeout(process.env.HUMANJS_ACTION_TIMEOUT, DEFAULT_ACTION_TIMEOUT_MS),
     outputDir: process.env.HUMANJS_OUTPUT_DIR ?? process.cwd(),
-    uploadDir: process.env.HUMANJS_UPLOAD_DIR ?? process.cwd(),
+    uploadDir: process.env.HUMANJS_UPLOAD_DIR?.trim() || null,
+    allowFileUrls: parseBool(process.env.HUMANJS_ALLOW_FILE_URLS, false),
     viewport: parseViewport(process.env.HUMANJS_VIEWPORT),
     autoInstall: parseBool(process.env.HUMANJS_AUTO_INSTALL, true),
     browser: resolveBrowserConfig(),
@@ -122,6 +143,21 @@ export function readEnv(): McpEnv {
 
 /** Default persistent profile dir when `HUMANJS_PERSIST=true` without an explicit path. */
 export const DEFAULT_PERSIST_DIR = join(homedir(), '.humanjs', 'profile');
+
+/**
+ * Folder of the profile an agent named in `human_enable_persistence`. A name
+ * can only ever lead here: choosing a directory outside `~/.humanjs`, such
+ * as a real browser's profile, is left to whoever writes the config
+ * (`HUMANJS_USER_DATA_DIR`).
+ */
+export function namedProfileDir(name: string): string {
+  if (!/^[a-z0-9][a-z0-9_-]{0,63}$/i.test(name)) {
+    throw new Error(
+      `"${name}" is not a valid profile name. Use letters, digits, "-" and "_" (at most 64), e.g. "work". To use a specific folder, the user sets HUMANJS_USER_DATA_DIR in the MCP config.`,
+    );
+  }
+  return join(homedir(), '.humanjs', 'profiles', name);
+}
 
 /**
  * Resolves the browser-config precedence: CDP wins (you explicitly pointed at
@@ -154,6 +190,18 @@ function parseSpeed(raw: string | undefined): Speed {
   if (VALID_SPEEDS.includes(lower)) return lower;
   throw new Error(
     `HUMANJS_SPEED="${raw}" is not valid. Expected one of: ${VALID_SPEEDS.join(', ')}.`,
+  );
+}
+
+/** Default for {@link McpEnv.actionTimeoutMs}. */
+export const DEFAULT_ACTION_TIMEOUT_MS = 5000;
+
+function parseTimeout(raw: string | undefined, fallback: number): number {
+  if (raw === undefined || raw.trim() === '') return fallback;
+  const value = Number(raw.trim());
+  if (Number.isInteger(value) && value >= 0) return value;
+  throw new Error(
+    `HUMANJS_ACTION_TIMEOUT="${raw}" is not valid. Expected milliseconds as a whole number, e.g. "5000" (0 waits forever).`,
   );
 }
 

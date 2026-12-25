@@ -6,7 +6,7 @@
   <a href="https://github.com/totigm/humanjs"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-totigm%2Fhumanjs-181717?logo=github"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/totigm/humanjs/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/skill"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
 </p>
 
 Teach your AI **coding** assistant to write correct [HumanJS](https://humanjs.dev) — humanized Playwright automation. One command drops the skill into your project for Claude Code, Cursor, and/or Codex.
@@ -68,7 +68,7 @@ If `AGENTS.md` doesn't exist it's created; if it exists, the block is appended (
 
 ### Non-interactive use
 
-In CI or any non-TTY context the prompt is skipped — pass explicit flags (`--all`, etc.). Running with no flags and no TTY prints usage and exits non-zero instead of hanging.
+In CI or any non-TTY context the prompt is skipped — pass explicit flags (`--all`, etc.). Running with no flags and no TTY prints usage and exits non-zero instead of hanging. An option it does not know is an error, and nothing is written. If one tool cannot be installed, the others are, and the exit code is non-zero.
 
 ## Copy-paste instead
 

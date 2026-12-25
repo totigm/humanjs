@@ -1,5 +1,5 @@
 import { resolve } from 'node:path';
-import { recordReplay, replayTimeline } from '@humanjs/playwright';
+import { recordReplay, replayTimeline, timelineSecrets } from '@humanjs/playwright';
 import { type Browser, type BrowserContext, chromium, type Page } from 'playwright';
 import { attachCapture } from './capture/attach';
 import { openInBrowser } from './open-browser';
@@ -78,7 +78,9 @@ export async function openSession(
   // The dashboard hears that it is over last, when the next run can start.
   const runReplay = async (): Promise<void> => {
     if (session.activity) return; // one window at a time
-    const steps = store.list();
+    // A copy: editing goes on during a run, and a badge belongs to the step
+    // that was at that position when it started.
+    const steps = [...store.list()];
     if (steps.length === 0) return;
     session.activity = 'replay';
     const stepId = (index: number): string | undefined => steps[index]?.id;
@@ -97,10 +99,19 @@ export async function openSession(
       const page = await context.newPage();
       const result = await replayTimeline(page, steps, {
         personality: session.personality,
+        // The person at the dashboard marked them.
+        secrets: timelineSecrets(steps),
         signal: controller.signal,
-        onStep: ({ index, status, error }) => {
+        onStep: ({ index, status, error, reason }) => {
           const id = stepId(index);
-          if (id) server.broadcast({ type: 'replayStep', id, status, ...(error ? { error } : {}) });
+          if (!id) return;
+          server.broadcast({
+            type: 'replayStep',
+            id,
+            status,
+            ...(error ? { error } : {}),
+            ...(reason ? { reason } : {}),
+          });
         },
       });
       const failedStepId =
@@ -108,6 +119,7 @@ export async function openSession(
       done = {
         type: 'replayDone',
         status: result.status,
+        skipped: result.skipped,
         durationMs: result.durationMs,
         ...(failedStepId ? { failedStepId } : {}),
       };
@@ -132,7 +144,7 @@ export async function openSession(
   // user watches the clean replay happen; the window/frames are always released.
   const exportVideo = async (format: 'mp4' | 'gif'): Promise<void> => {
     if (session.activity) return;
-    const steps = store.list();
+    const steps = [...store.list()];
     if (steps.length === 0) return;
     session.activity = 'export';
     const path = resolve(outputDir, `humanjs-recording.${format}`);
@@ -148,6 +160,7 @@ export async function openSession(
       const page = await context.newPage();
       recording = await recordReplay(page, steps, {
         personality: session.personality,
+        secrets: timelineSecrets(steps),
         onStep: ({ index, type, status, error }) => {
           if (status === 'fail' && !firstFailure) {
             firstFailure = { index, type, ...(error ? { error } : {}) };

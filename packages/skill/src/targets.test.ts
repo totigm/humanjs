@@ -32,4 +32,12 @@ describe('parseArgs', () => {
     expect(parsed.global).toBe(true);
     expect(parsed.targets).toEqual(['claude']);
   });
+
+  it.each(['--globl', '--claud', 'claude', '--all=yes', '--global --codex'])(
+    'refuses %s instead of ignoring it',
+    (typo) => {
+      expect(() => parseArgs(['--claude', typo])).toThrow(`unknown option "${typo}"`);
+      expect(() => parseArgs(['--claude', typo])).toThrow(/--all, --global/);
+    },
+  );
 });

@@ -8,7 +8,7 @@ import {
   type ReplayStatus,
   type Step,
 } from '../../src/protocol';
-import { type Generator, type ReplayResultState, useGenerator } from './api';
+import { type Generator, type ReplayResultState, type ReplayStepState, useGenerator } from './api';
 import { CodePreview } from './components/CodePreview';
 import { RecordingNote } from './components/RecordingNote';
 import { Select } from './components/Select';
@@ -99,18 +99,23 @@ function AssertForm({ afterId, send }: { afterId: string; send: Generator['send'
   );
 }
 
-const REPLAY_GLYPH: Record<ReplayStatus, string> = { running: '', pass: '✓', fail: '✗' };
+const REPLAY_GLYPH: Record<ReplayStatus, string> = {
+  running: '',
+  pass: '✓',
+  fail: '✗',
+  skipped: '–',
+};
 
 function StepRow({
   step,
   send,
-  status,
+  replay,
   onDragStart,
   onDragEnd,
 }: {
   step: Step;
   send: Generator['send'];
-  status?: ReplayStatus;
+  replay?: ReplayStepState;
   onDragStart: () => void;
   onDragEnd: () => void;
 }) {
@@ -142,9 +147,14 @@ function StepRow({
         </button>
         <span className={`kind kind-${step.type}`}>{step.type}</span>
         <span className="detail">{detailFor(step)}</span>
-        {status && (
-          <span className={`replay-badge ${status}`} role="img" aria-label={`replay ${status}`}>
-            {REPLAY_GLYPH[status]}
+        {replay && (
+          <span
+            className={`replay-badge ${replay.status}`}
+            role="img"
+            aria-label={`replay ${replay.status}${replay.reason ? `: ${replay.reason}` : ''}`}
+            title={replay.reason ?? replay.error}
+          >
+            {REPLAY_GLYPH[replay.status]}
           </span>
         )}
         <button
@@ -230,7 +240,14 @@ function StepRow({
 function ReplayBanner({ result, error }: { result: ReplayResultState; error?: string }) {
   const secs = `${(result.durationMs / 1000).toFixed(1)}s`;
   if (result.aborted) return <p className="replay-result aborted">Replay cancelled · {secs}</p>;
-  if (result.status === 'pass') return <p className="replay-result pass">✓ Passed · {secs}</p>;
+  if (result.status === 'pass') {
+    const skipped = result.skipped ? ` · ${result.skipped} skipped` : '';
+    return (
+      <p className="replay-result pass">
+        ✓ Passed{skipped} · {secs}
+      </p>
+    );
+  }
   return (
     <p className="replay-result fail">
       ✗ Failed{error ? ` — ${error}` : ''} · {secs}
@@ -389,7 +406,7 @@ export function App() {
                 key={step.id}
                 step={step}
                 send={send}
-                status={replay.steps[step.id]?.status}
+                replay={replay.steps[step.id]}
                 onDragStart={() => {
                   dragging.current = true;
                 }}

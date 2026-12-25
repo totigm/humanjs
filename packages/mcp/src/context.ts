@@ -1,5 +1,5 @@
 import type { McpEnv } from './env';
-import type { SessionManager } from './session';
+import type { SessionManager } from './session-manager';
 
 /**
  * Everything a tool registrar needs: the session registry plus the
