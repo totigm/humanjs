@@ -147,8 +147,13 @@ export class OurTargets {
         ({ message }: Error) => this.onmessage?.({ id, error: { message } }),
       );
     } else if (method === 'Target.setAutoAttach') {
-      const filter = sessionId ? INSIDE_A_TAB : ONLY_TABS;
-      this.#socket.send(JSON.stringify({ ...message, params: { ...params, filter } }));
+      // Playwright hears of its pages without a session, so there the filter is always
+      // ours. It never sets one itself: one that comes with a session is from a script
+      // that opened that session, and only that script hears of what it finds.
+      const filtered = sessionId
+        ? { filter: INSIDE_A_TAB, ...params }
+        : { ...params, filter: ONLY_TABS };
+      this.#socket.send(JSON.stringify({ ...message, params: filtered }));
     } else {
       this.#socket.send(JSON.stringify(message));
     }

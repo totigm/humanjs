@@ -234,6 +234,42 @@ describe.skipIf(!works)('my browser (integration)', () => {
     expect(seen).toHaveLength(2);
   });
 
+  it('lets a script look for targets on a session of its own, which Playwright does not hear of', async () => {
+    const { openWindow, browser } = await connect();
+    const { page } = await openWindow();
+    const seen: Page[] = [];
+    page.context().on('page', (one) => seen.push(one));
+
+    /** What a session is told about, when it asks for these. */
+    const lookFor = async (type: string) => {
+      const session = await browser.newBrowserCDPSession();
+      const found: { type: string; targetId: string }[] = [];
+      session.on('Target.attachedToTarget', ({ targetInfo }) => found.push(targetInfo));
+      await session.send('Target.setAutoAttach', {
+        autoAttach: true,
+        waitForDebuggerOnStart: false,
+        flatten: true,
+        filter: [{ type }],
+      });
+      return { session, found };
+    };
+    const tabs = await lookFor('tab');
+    const pages = await lookFor('page');
+    const theirs = await person.openTab(`${site}/later`);
+    const ids = () => pages.found.map(({ targetId }) => targetId);
+    await expect.poll(ids).toEqual(expect.arrayContaining([first.id, theirs.id]));
+    await expect.poll(() => tabs.found.length).toBeGreaterThan(before.length);
+    expect(new Set(tabs.found.map(({ type }) => type))).toEqual(new Set(['tab']));
+    expect(new Set(pages.found.map(({ type }) => type))).toEqual(new Set(['page']));
+
+    expect(page.context().pages()).toEqual([page]);
+    expect(seen).toEqual([]);
+    for (const { session } of [tabs, pages]) await session.detach();
+    await mine?.disconnect();
+    expect(await theirs.evaluate('document.title')).toBe('/later');
+    await person.closeTab(theirs.id);
+  });
+
   it('leaves empty tabs alone that the person opens at the same moment', async () => {
     const { openWindow, browser } = await connect();
     for (let round = 0; round < 5; round++) {

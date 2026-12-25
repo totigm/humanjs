@@ -238,6 +238,16 @@ describe('what Playwright sends', () => {
     });
   });
 
+  it('keeps what a script chose for a session of its own, and nowhere else', () => {
+    const params = { autoAttach: true, waitForDebuggerOnStart: false, filter: [{ type: 'tab' }] };
+    targets.send({ id: 1, method: 'Target.setAutoAttach', params, sessionId: 'their own' });
+    expect(socket.sent.at(-1)?.params).toEqual(params);
+
+    // This is where Playwright finds its pages.
+    targets.send({ id: 2, method: 'Target.setAutoAttach', params });
+    expect(socket.sent.at(-1)?.params).toEqual({ ...params, filter: [{ type: 'page' }] });
+  });
+
   it('gets its own answers, and not those to our requests', async () => {
     await open('ours');
     targets.send({ id: 1, method: 'Browser.getVersion' });
