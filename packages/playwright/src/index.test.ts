@@ -1665,7 +1665,11 @@ describe('human.outline', () => {
     locator: { ariaSnapshot: ReturnType<typeof vi.fn> };
     locatorFn: ReturnType<typeof vi.fn>;
   } {
-    const locator = { ariaSnapshot: vi.fn().mockResolvedValue(snapshot) };
+    const locator = {
+      ariaSnapshot: vi.fn().mockResolvedValue(snapshot),
+      // The values of the password fields on the page: none.
+      evaluate: vi.fn().mockResolvedValue([]),
+    };
     const locatorFn = vi.fn().mockReturnValue(locator);
     const page = { locator: locatorFn } as unknown as Page;
     return { page, locator, locatorFn };

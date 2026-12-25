@@ -6,7 +6,7 @@
   <a href="https://github.com/totigm/humanjs"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-totigm%2Fhumanjs-181717?logo=github"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/totigm/humanjs/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/cli"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
 </p>
 
 Command line for [HumanJS](https://humanjs.dev). Watch humanized browser automation on any page, compare it against plain Playwright, check the accessibility and theming paths, run HumanJS scripts, and replay a recorded session as a regression check — without creating a project.
@@ -16,6 +16,13 @@ npx @humanjs/cli demo https://example.com
 ```
 
 A browser opens, lands on the page, reads the heading, scrolls in stages, and drifts the cursor over a link — the way a person skims. That is the whole pitch, in one command, before you write a line of code.
+
+**The first run downloads Chromium.** npm cannot ship a browser, so on a machine that has never run Playwright the CLI says so in one line, fetches the build it needs (a few hundred MB, once), and carries on. Set `HUMANJS_AUTO_INSTALL=false` to have it stop and print the install command instead.
+
+Two machines it cannot fix for you, and says so instead of printing a stack trace:
+
+- **No display** (CI, a container, an SSH session). A window cannot open, so it prints the same command with `--headless` — and, for `demo`, with `--record tour.gif`, since a headless tour that records nothing shows nothing. It does not switch to headless on its own: a run that reports success after showing nothing would be worse than the error.
+- **Missing system libraries** (a bare Linux image). Chromium is on disk but cannot start; it prints the `install-deps` command that fixes it.
 
 > **On the command name.** The unscoped `humanjs` name on npm belongs to an unrelated package from 2022, so `npx humanjs` does **not** reach this CLI. Use `npx @humanjs/cli`. Installed (`npm i -g @humanjs/cli`), the binary is plain `humanjs`.
 
@@ -74,7 +81,13 @@ checked https://example.com at 1280×800
                  humanjs demo <url> --reduced-motion --record motion.mp4
 ```
 
-Four screenshots on their own are four screenshots you have to compare by eye. The comparison is the point: **a condition that renders byte-identical to baseline is a page that very likely has no branch for it**, which is a finding you can act on.
+Four screenshots on their own are four screenshots you have to compare by eye. The comparison is the point: **a condition that renders the same as baseline is a page that very likely has no branch for it**, which is a finding you can act on.
+
+The baseline is light with no accessibility preference set — what a fresh browser reports — whatever your own machine is set to. Each condition changes one thing from there.
+
+Animation does not count as a difference. Each screenshot is taken with time held still: CSS animations and transitions finished, timers and `requestAnimationFrame` on a paused clock, the text caret hidden. Whatever still changes from one load to the next (a video, a background drawn at random) is found by loading the baseline again, and left out of the comparison. The report says how much of the page that is, and calls a condition identical only when all of the page was compared.
+
+An error page is not the page you asked about. When the site answers with one, the report says so and the command exits 1.
 
 Reduced motion is the honest exception, and the command says so rather than implying a verdict it cannot support. The difference there is in movement, not layout, so proving it needs a recording — see below.
 

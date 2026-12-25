@@ -4,5 +4,5 @@ contact_links:
     url: https://github.com/totigm/humanjs/discussions
     about: Ask how to do something, share a setup, or discuss an idea before filing a request.
   - name: Documentation
-    url: https://humanjs.dev
-    about: API reference, personalities, and guides.
+    url: https://github.com/totigm/humanjs/tree/main/packages/playwright#readme
+    about: API reference, options, and guides. Each package has its own README.
