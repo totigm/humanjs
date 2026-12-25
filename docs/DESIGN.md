@@ -54,7 +54,7 @@ The most important architectural decision. Even if v1 ships no plugins, the cont
 ```ts
 interface HumanPlugin {
   name: string;
-  install?(context: PluginContext): void | Promise<void>; // { personality, rng }
+  install?(context: PluginContext): void | Promise<void>; // { personality, rng, pointer }
   // hooks: beforeAction, afterAction, onError — they observe, they do not change an action
 }
 

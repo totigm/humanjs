@@ -626,6 +626,9 @@ export interface Human {
    * Take a screenshot of the page. Forwards to `page.screenshot(options)`
    * unchanged — see Playwright docs for the full options shape.
    *
+   * Under emulated `forcedColors`, keep to the viewport: Chromium 159 and later
+   * drop the forced colors in a larger image, and in the ones taken after it.
+   *
    * Not a humanized action: no plugin events fire. Pure ergonomic
    * re-export so `human.*` stays a single surface.
    */
@@ -1009,10 +1012,9 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
   // callback, so normal use pays nothing.
   //
   // What the first field holds afterwards is recorded on the same terms, but
-  // only when the next run would get the same: a field that already had text
-  // puts the new text wherever the click left the caret, which `instant` does
-  // not do, and a personality that leaves typos in leaves different ones for
-  // each seed.
+  // only when the next run would get the same. A field that already had text may
+  // not have the same text by then, and a personality that leaves typos in
+  // leaves different ones for each seed.
   const inputCapture = (value: string, params: object): InputCapture => {
     const asIs: InputCapture['around'] = (enterText) => enterText;
     const meta: RecordMeta = {};

@@ -122,6 +122,8 @@ const VARIANTS: Readonly<Record<string, Act>> = {
   'a scroll inside a container': (human) => human.scroll('end', { within: '#box' }),
   'a scroll inside a container given as a Locator': (human, page) =>
     human.scroll({ by: 300 }, { within: page.locator('#box') }),
+  'a scroll to a Locator inside a container': (human, page) =>
+    human.scroll(page.locator('#box').getByText('deep'), { within: page.locator('#box') }),
   'a horizontal scroll': (human) => human.scroll({ by: 400 }, { axis: 'x' }),
   'a scroll aligned to the centre': (human) => human.scroll('#below', { block: 'center' }),
   'a scroll to a Locator': (human, page) => human.scroll(page.getByText('Further down.')),

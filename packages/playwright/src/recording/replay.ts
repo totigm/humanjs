@@ -103,6 +103,14 @@ function checkSecrets(events: readonly TimelineEvent[], allowed: readonly string
   );
 }
 
+/**
+ * The steps that can pass without a page: two that let time pass, and a check
+ * of the address, which Playwright still knows. The others fail by themselves
+ * when the browser has quit or somebody closed the window. With one of these at
+ * the end, the replay would pass all the same.
+ */
+const CAN_PASS_WITHOUT_PAGE: ReadonlySet<string> = new Set(['sleep', 'read', 'assert']);
+
 /** The settings a replay runs with: what the caller asks for, then what was recorded. */
 function replaySettings(
   timeline: Timeline | readonly TimelineEvent[],
@@ -171,6 +179,9 @@ export async function replayTimeline(
       const problem = problemWith(event);
       if (problem !== null) throw new Error(problem);
       await actionFor(type)?.run(event, { human, page });
+      if (CAN_PASS_WITHOUT_PAGE.has(type) && page.isClosed()) {
+        throw new Error('The page was closed before this step was over.');
+      }
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : String(cause);
       settle({ index, type, status: 'fail', error });

@@ -62,6 +62,22 @@ describe('a session outlives a change of settings', () => {
     expect((await call('human_click', { selector: '#b' })).isError).toBe(false);
     expect((await call('human_list_sessions')).text).toBe(blended);
   });
+
+  it('leaves the cursor where it was', async () => {
+    const { call, sessions } = await start({ speed: 'fast' });
+    const cursor = async () =>
+      (await sessions.run(undefined, async ({ human }) => human.cursorPosition)).value;
+    await call('human_goto', { url: site.url });
+    await call('human_click', { selector: '#b' });
+    const left = await cursor();
+    expect(left).not.toEqual({ x: 0, y: 0 });
+
+    await call('human_set_speed', { speed: 'human' });
+    expect(await cursor()).toEqual(left);
+    await call('human_start_recording', { video: false });
+    await call('human_stop_recording', { filenames: ['take.json'] });
+    expect(await cursor()).toEqual(left);
+  });
 });
 
 describe('a page that moves under the cursor', () => {
