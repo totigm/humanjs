@@ -116,7 +116,8 @@ export interface RecordOptions extends CreateHumanOptions {
    * Record in a window of **the browser you already have open**, with your
    * logins and extensions: `true`, or its name when several are open
    * (`'chrome'`, `'dia'`, …). **The callback acts with your accounts there**,
-   * and the recording shows what is on the pages. Off by default.
+   * and the recording shows what is on the pages. Whoever connects can reach
+   * your whole profile, and not only one site. Off by default.
    *
    * It works as `cdpUrl` does, with the same options left out. See
    * `openInMyBrowser` in `@humanjs/playwright` for what you do to let HumanJS

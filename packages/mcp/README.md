@@ -287,7 +287,7 @@ Google Chrome is open, but it is not accepting connections yet.
 In Google Chrome, open  chrome://inspect/#remote-debugging  and tick the checkbox.
 ```
 
-An action waits 20 seconds for you before it answers with that. The server keeps trying behind it, for two minutes for each step, so you can do it and tell the agent to go on.
+An action waits 20 seconds for you before it answers with that. The server keeps trying behind it, for two minutes for each step, so you can do it and tell the agent to go on. If you do not allow it, the agent is told not to try again until you say so.
 
 It needs Chrome 144 or later, or a browser made from it: that is where the setting is. It looks for these:
 
@@ -307,6 +307,8 @@ What to expect:
 
 - **Your tabs are left alone.** They are not read, changed or closed, the visible cursor is not in them, and nothing of them reaches the agent: neither the console and network tools nor any other sees them. It also does not move your mouse.
 - **It closes only its own window**, with the tabs that were opened from it: when the session is closed, on `human_restart_browser`, and when the server ends. Your browser stays open. If the server is killed or crashes, or your browser hangs, it cannot do that, and you close the window yourself.
+- **A tab that the agent opens from a link with Cmd, Ctrl or Shift counts as yours**, for example with Cmd+Enter in `human_press`. Your browser does not say who opened it. So the agent does not see that tab, and it stays open, together with the window it is in.
+- **If something pauses the server**, such as a debugger, a link of yours that opens in a new tab waits until the server goes on or ends.
 - **You can close that window at any time.** What the agent was doing in it fails, and its next action opens another one, without asking for permission again.
 - **The window keeps its size.** `human_set_viewport`, a size for `human_create_session` and `HUMANJS_VIEWPORT` do nothing there, and the answer says so. `HUMANJS_HEADLESS` and `HUMANJS_CHANNEL` do not apply either.
 - **Screenshots match the coordinates of the tools**, whatever the zoom of your browser and the pixels of your screen: one pixel of the image is one CSS pixel. The exception is while a video is being recorded. In a zoomed browser `human_screenshot` then fails and says so, and works again after the recording, or at a zoom of 100%.

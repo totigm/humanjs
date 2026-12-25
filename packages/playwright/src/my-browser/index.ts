@@ -40,7 +40,17 @@ export interface MyBrowserOptions {
 /** A window of our own in the person's browser. */
 export interface MyBrowserWindow {
   readonly page: Page;
-  /** Closes the page and the tabs opened from it, and no other. Safe to call twice. */
+  /**
+   * Closes the page and the tabs opened from it, and no other. Safe to call twice.
+   *
+   * A tab opened from a link with Cmd, Ctrl or Shift, or with a middle click,
+   * counts as the person's, because the browser does not say who opened it. It
+   * stays open, and so does the window it is in.
+   *
+   * In a browser that hangs, the window can stay. For a window of
+   * {@link MyBrowser.openWindow} this then rejects after ten seconds. For the one
+   * of {@link openInMyBrowser} it also disconnects, so it resolves, after eleven.
+   */
   close(): Promise<void>;
 }
 
@@ -52,7 +62,10 @@ export interface MyBrowser {
   readonly browser: Browser;
   /** Opens a window, in the profile the person used last. Asks for no new permission. */
   openWindow(): Promise<MyBrowserWindow>;
-  /** Closes our windows and then the connection. The browser stays open. */
+  /**
+   * Closes our windows and then the connection. The browser stays open. In one
+   * that hangs, this resolves after eleven seconds, and the windows can stay.
+   */
   disconnect(): Promise<void>;
 }
 
@@ -148,10 +161,12 @@ async function takeCareOf(
  * @example
  * ```ts
  * const mine = await connectToMyBrowser({ browser: 'chrome' });
- * const { page, close } = await mine.openWindow();
- * await page.goto('https://example.com');
- * await close();
- * await mine.disconnect();
+ * try {
+ *   const { page } = await mine.openWindow();
+ *   await page.goto('https://example.com');
+ * } finally {
+ *   await mine.disconnect();
+ * }
  * ```
  */
 export async function connectToMyBrowser(options: MyBrowserOptions = {}): Promise<MyBrowser> {
@@ -177,12 +192,22 @@ export async function connectToMyBrowser(options: MyBrowserOptions = {}): Promis
  * Opens a window in the browser the person already has open: both steps of
  * {@link connectToMyBrowser} in one. Closing the window also disconnects.
  *
+ * Whoever connects can reach the whole profile, so this is for code the person
+ * decided to run in their browser.
+ *
+ * The window stays open if the program ends before it calls `close()`. In a
+ * browser that hangs, `close()` resolves after eleven seconds, and the window can
+ * stay there too.
+ *
  * @example
  * ```ts
  * const { page, close } = await openInMyBrowser();
- * const human = await createHuman(page);
- * await human.goto('https://example.com');
- * await close();
+ * try {
+ *   const human = await createHuman(page);
+ *   await human.goto('https://example.com');
+ * } finally {
+ *   await close();
+ * }
  * ```
  */
 export async function openInMyBrowser(

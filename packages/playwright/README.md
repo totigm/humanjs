@@ -699,11 +699,15 @@ The `cursorPosition` of a session is where it last left the cursor. Without it t
 import { createHuman, openInMyBrowser } from '@humanjs/playwright';
 
 const { page, close } = await openInMyBrowser();
-const human = await createHuman(page);
-
-await human.goto('https://example.com');
-await close();
+try {
+  const human = await createHuman(page);
+  await human.goto('https://example.com');
+} finally {
+  await close();
+}
 ```
+
+Keep the `try … finally`. If your script ends before `close()`, because of an error or Ctrl-C, the window stays open and you have to close it yourself. `page.context().close()` and `browser.close()` close it too.
 
 **What you do, the first time:** open `chrome://inspect/#remote-debugging` in your browser and tick the checkbox that lets programs connect to it. It stays ticked. **Every time something connects,** your browser asks for permission: choose Allow. HumanJS writes both steps to stderr when it is waiting for you, for up to two minutes each.
 
@@ -712,6 +716,7 @@ await close();
 What to expect:
 
 - **Your own tabs are left alone.** They are not read, changed or closed, their dialogs wait for you, and the visible cursor is only in our window. Closing it also closes the tabs that were opened from it, and nothing else: a tab of yours that you moved there stays.
+- **A tab opened from a link with Cmd, Ctrl or Shift, or with a middle click, counts as yours**, also when your script did it, for example with `human.press('Mod+Enter')`. The browser does not say who opened it. So Playwright does not see that tab, and `close()` leaves it open, together with the window it is in.
 - **The window opens in the profile you used last**, if you have several.
 - **Playwright only knows about our pages.** `page.context().pages()` does not have your tabs, and what you set on that context, such as a route or `page.clock`, does not reach them. What belongs to the profile is shared: `page.context().clearCookies()` signs you out too.
 - **Service workers are out of sight**, those of your extensions included: `context.serviceWorkers()` is empty, and routes and request events do not get what a service worker asks for.
@@ -742,6 +747,8 @@ It needs Chrome 144 or later, or a browser made from it, and Playwright 1.61 or 
 
 "Should work" means that nobody has tried it by hand yet. Firefox and Safari do not offer this connection.
 
+On Linux, a browser installed as a Snap or a Flatpak keeps its profile in another folder, so HumanJS says that it is not open. Start it yourself and pass `cdpUrl` instead. Nobody has tried this yet.
+
 To open several windows and be asked for permission once, keep the connection:
 
 ```ts
@@ -749,12 +756,14 @@ import { connectToMyBrowser, createHuman } from '@humanjs/playwright';
 
 const mine = await connectToMyBrowser({ browser: 'chrome' });
 
-const first = await mine.openWindow();
-const second = await mine.openWindow();
-const human = await createHuman(second.page);
-await human.goto('https://example.com');
-
-await mine.disconnect(); // closes both windows; your browser stays open
+try {
+  const first = await mine.openWindow();
+  const second = await mine.openWindow();
+  const human = await createHuman(second.page);
+  await human.goto('https://example.com');
+} finally {
+  await mine.disconnect(); // closes both windows; your browser stays open
+}
 ```
 
 If you close one of the windows yourself, `mine.openWindow()` opens another.

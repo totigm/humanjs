@@ -247,6 +247,8 @@ What to expect:
 
 - **Your tabs are left alone.** The command has a window of its own. It does not read, change or close your tabs, and does not move your mouse.
 - **It closes its window at the end**, also when it fails and when you press Ctrl-C, which can take up to two seconds here. Your browser stays open. The window stays, for you to close, if your browser hangs, if the command is killed with `kill -9`, or if a flow calls `process.exit()`.
+- **A tab that a flow opens from a link with Cmd, Ctrl or Shift, or with a middle click, counts as yours**, for example with `human.press('Mod+Enter')`. Your browser does not say who opened it. So the flow does not see that tab, and it stays open, together with the window it is in.
+- **If you pause the command with Ctrl-Z**, a link of yours that opens in a new tab waits until the command goes on or ends.
 - **You can close that window, or quit the browser, at any time.** The command stops there, says so, exits with code 1 and writes no recording. Only `run` can take longer to notice a closed window: a flow may close its page on purpose and go on, so it stops the next time the flow does something in the page, and ends as usual if it does nothing more there.
 - **The page has the size of the window.** `--viewport` does not go with it, and `replay` does not use the size the timeline was recorded at. In a flow, `page.viewportSize()` is `null`. If you resize one of the windows of `compare`, the shorter side of the video is black at the bottom.
 - **`--reduced-motion`, `--color-scheme` and `--forced-colors` apply to its window only**, from the first page on. A tab that a page opens gets them a moment after it starts to load, so a script that reads a preference only once can miss it.

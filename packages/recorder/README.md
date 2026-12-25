@@ -136,7 +136,7 @@ await record({ output: 'flow.mp4', cdpUrl: 'http://localhost:9222' }, async (hum
 });
 ```
 
-> **With `myBrowser`, your script acts with your accounts**, and the recording shows what is on your pages: names, mail, balances. Watch a recording before you share it.
+> **With `myBrowser`, your script acts with your accounts**, and the recording shows what is on your pages: names, mail, balances. Watch a recording before you share it. The permission your browser gives is for the whole profile, not for one site: whoever connects can reach every tab, and every site you are signed in to.
 
 - **`myBrowser`** takes `true`, or the name of the browser if several are open (`'chrome'`, `'dia'`, …). You tick a checkbox once, and your browser asks for permission when the script connects. HumanJS writes what to do to stderr. [The library's README](https://github.com/totigm/humanjs/blob/main/packages/playwright/README.md#use-the-browser-you-already-have-open) has the steps, the names and what to expect. It needs Chrome 144 or later, or a browser made from it. So far it has only been tried with a test copy of Chromium.
 - **`cdpUrl`** works in the same way with a browser you started with `--remote-debugging-port`. Chrome ignores that port on the profile you use every day, so give it a `--user-data-dir` of its own.
@@ -146,6 +146,7 @@ await record({ output: 'flow.mp4', cdpUrl: 'http://localhost:9222' }, async (hum
 With `myBrowser` and `cdpUrl`:
 
 - **The recording is of a window of HumanJS's own.** Your tabs are left alone, and have no cursor drawn on them. `record()` closes its window at the end, also when your callback throws, and the browser stays open. If you stop the script with Ctrl-C, the window stays for you to close.
+- **A tab opened from a link with Cmd, Ctrl or Shift, or with a middle click, counts as yours**, also when your callback did it, for example with `human.press('Mod+Enter')`. Your browser does not say who opened it. It stays open at the end, together with the window it is in.
 - **The video has the size of the page in that window**, in screen pixels, so twice as many each way on a screen with a scale of 2. `viewport` does not apply, and `quality` decides only the encoding. For a fixed size, use a browser that `record()` launches.
 - **They need Playwright 1.61 or later.** The rest of this package works from 1.49.
 
