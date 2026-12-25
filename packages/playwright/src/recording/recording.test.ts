@@ -324,6 +324,7 @@ describe('Recording', () => {
   });
 });
 
+// Everything takes 40 times as long as it did, which the exporters undo.
 describe('buildConcatFile', () => {
   it('holds each frame until the next one, and the last until the end', () => {
     const frames = [
@@ -334,11 +335,11 @@ describe('buildConcatFile', () => {
     ];
     expect(buildConcatFile(frames, 2500).trimEnd().split('\n')).toEqual([
       "file '/t/a.jpg'",
-      'duration 0.040000',
+      'duration 1.600000',
       "file '/t/b.jpg'",
-      'duration 2.000000',
+      'duration 80.000000',
       "file '/t/c.jpg'",
-      'duration 0.460000',
+      'duration 18.400000',
       // Repeated because ffmpeg ignores the duration of the final entry.
       "file '/t/c.jpg'",
     ]);
@@ -346,7 +347,7 @@ describe('buildConcatFile', () => {
 
   it('shows the first frame from the start, however late it came', () => {
     const lines = buildConcatFile([{ path: '/t/a.jpg', tMs: 900 }], 2000).split('\n');
-    expect(lines[1]).toBe('duration 2.000000');
+    expect(lines[1]).toBe('duration 80.000000');
   });
 
   it('never gives a frame no time at all, and quotes awkward paths', () => {
@@ -356,7 +357,7 @@ describe('buildConcatFile', () => {
     ];
     const lines = buildConcatFile(frames, 0).split('\n');
     expect(lines[0]).toBe("file '/t/it'\\''s.jpg'");
-    expect(lines[1]).toBe('duration 0.001000');
-    expect(lines[3]).toBe('duration 0.001000');
+    expect(lines[1]).toBe('duration 0.040000');
+    expect(lines[3]).toBe('duration 0.040000');
   });
 });
