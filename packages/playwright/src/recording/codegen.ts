@@ -56,18 +56,72 @@ function rootImport(names: readonly string[], used: ReadonlySet<GeneratedName>):
   return all.length > 0 ? `import { ${all.join(', ')} } from '@humanjs/playwright';\n` : '';
 }
 
+/** Options for {@link generateHumanJS} / `Recording.toHumanJS`. */
+export interface HumanJSScriptOptions {
+  /**
+   * Export the session as a flow for `npx @humanjs/cli run`, which brings the
+   * browser and the `human`, instead of as a script that opens its own.
+   * Nothing has to be installed next to a flow. Default false.
+   */
+  readonly flow?: boolean;
+}
+
+/** The flags that make `humanjs run` replay a flow as it was recorded. */
+function runFlags(timeline: Timeline): string {
+  const { seed, viewport } = timeline;
+  const personality = timelinePersonality(timeline);
+  const speed = timelineSpeed(timeline);
+  // What is left out is what the command does by itself, and a personality that
+  // is not a preset, which it has no flag for.
+  const flags = [
+    ...(typeof personality !== 'string' || personality === 'careful'
+      ? []
+      : [`--personality ${personality}`]),
+    ...(speed === 'human' ? [] : [`--speed ${speed}`]),
+    ...(viewport && !(viewport.width === 1280 && viewport.height === 800)
+      ? [`--viewport ${viewport.width}x${viewport.height}`]
+      : []),
+    ...(seed === null ? [] : [`--seed ${JSON.stringify(String(seed))}`]),
+  ];
+  if (flags.length === 0) return '';
+  // It goes in a comment, which a line break would end.
+  return `, recorded with ${flags.join(' ').replace(/[\r\n\u2028\u2029]+/g, ' ')}`;
+}
+
+function generateFlow(timeline: Timeline, events: readonly TimelineEvent[]): string {
+  const used = new Set<GeneratedName>();
+  const body = events
+    .map((e) =>
+      // From the `human` it is given, so that the only imports are types and the
+      // file runs in a folder where the package is not installed.
+      e.type === 'sleep'
+        ? `  await human.sleep(${Number(e.params.ms) || 0});`
+        : emitAction(e, { use: (name) => used.add(name) }),
+    )
+    .join('\n');
+  const types = ['Human', ...(used.has('KeyOrChord') ? ['KeyOrChord'] : [])];
+  return `// A flow for \`npx @humanjs/cli run\`${runFlags(timeline)}.
+import type { ${types.join(', ')} } from '@humanjs/playwright';
+${used.has('fromEnv') ? `\n${FROM_ENV_HELPER}` : ''}
+export default async (human: Human) => {
+${body}
+};
+`;
+}
+
 /**
  * Generates a standalone, runnable HumanJS script that replays the recorded
- * session. String selectors round-trip verbatim; raw coordinates and
- * un-captured inputs are emitted with a flag so they're easy to fix up.
+ * session, or a flow for the `humanjs` command with `{ flow: true }`. String
+ * selectors round-trip verbatim; raw coordinates and un-captured inputs are
+ * emitted with a flag so they're easy to fix up.
  */
-export function generateHumanJS(timeline: Timeline): string {
-  const used = new Set<GeneratedName>();
+export function generateHumanJS(timeline: Timeline, options: HumanJSScriptOptions = {}): string {
   // Assertions are a test concept; the standalone replay script drops them.
-  const body = timeline.events
-    .filter((e) => e.type !== 'assert')
-    .map((e) => emitAction(e, { use: (name) => used.add(name) }))
-    .join('\n');
+  const events = timeline.events.filter((e) => e.type !== 'assert');
+  if (options.flow) return generateFlow(timeline, events);
+
+  const used = new Set<GeneratedName>();
+  const body = events.map((e) => emitAction(e, { use: (name) => used.add(name) })).join('\n');
   const { viewport } = timeline;
   return `${rootImport(['chromium', 'createHuman'], used)}
 ${used.has('fromEnv') ? `${FROM_ENV_HELPER}\n` : ''}async function main() {

@@ -7,5 +7,10 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['**/*.integration.test.ts'],
+    // A real browser, and on a cold machine a real first launch: the unit
+    // defaults (5s per test, 10s per hook) are sized for mocks, and time out
+    // here before chromium has finished starting.
+    testTimeout: 30_000,
+    hookTimeout: 60_000,
   },
 });

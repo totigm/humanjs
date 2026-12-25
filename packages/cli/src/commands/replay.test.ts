@@ -1,5 +1,13 @@
+import type { Timeline } from '@humanjs/playwright';
 import { describe, expect, it } from 'vitest';
-import { formatDuration, formatStep, formatSummary, succeeded } from './replay';
+import {
+  checkSecrets,
+  formatDuration,
+  formatStep,
+  formatSummary,
+  navigationProblem,
+  succeeded,
+} from './replay';
 
 describe('formatDuration', () => {
   it('uses ms below a second', () => {
@@ -83,5 +91,32 @@ describe('succeeded', () => {
     const steps = [skip(0, 'type')];
     expect(succeeded(steps)).toBe(false);
     expect(formatSummary(steps, 1, 90)).toBe('FAIL  nothing was replayed, 1 skipped · 90ms');
+  });
+});
+
+describe('navigationProblem', () => {
+  it.each(['goto', 'reload', 'goBack', 'goForward'])(
+    'fails a %s that got an error page',
+    (type) => {
+      expect(navigationProblem(type, 500)).toContain('The site answered 500');
+      expect(navigationProblem(type, undefined)).toBeUndefined();
+    },
+  );
+
+  it('leaves the answer to a form to the steps after it', () => {
+    expect(navigationProblem('click', 422)).toBeUndefined();
+  });
+});
+
+describe('checkSecrets', () => {
+  const timeline = {
+    events: [{ type: 'type', params: { target: '#p', length: 3, secret: 'APP_PASSWORD' } }],
+  } as unknown as Timeline;
+
+  it('stops at a variable that was not allowed, and says how to allow it', () => {
+    expect(() => checkSecrets(timeline, ['APP_USER'], 'flow.json')).toThrow(
+      /flow\.json .*APP_PASSWORD\.\n.*--secret APP_PASSWORD\./,
+    );
+    expect(() => checkSecrets(timeline, ['APP_PASSWORD'], 'flow.json')).not.toThrow();
   });
 });

@@ -29,8 +29,14 @@ export function composeAgentsBlock(body: string): string {
   return `${AGENTS_START}\n\n${body.trimEnd()}\n\n${AGENTS_END}`;
 }
 
-function escapeRegExp(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+/**
+ * A pattern for a marker that has its line to itself, as the installer writes
+ * it. In the middle of a sentence it is someone writing about the block, and
+ * what follows is theirs.
+ */
+function markerLine(marker: string): string {
+  const literal = marker.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return `(?<=^[ \\t]*)${literal}(?=[ \\t]*\\r?$)`;
 }
 
 /**
@@ -47,9 +53,15 @@ export function mergeAgentsMd(existing: string | null, body: string): string {
   if (existing === null || existing.trim() === '') {
     return `${block}\n`;
   }
-  const markerRe = new RegExp(`${escapeRegExp(AGENTS_START)}[\\s\\S]*?${escapeRegExp(AGENTS_END)}`);
+  // From a start marker to the end marker it belongs to: with no other start in
+  // between. If someone deleted an end marker by hand, matching from that
+  // orphaned start would swallow whatever they wrote after it.
+  const start = markerLine(AGENTS_START);
+  const end = markerLine(AGENTS_END);
+  const markerRe = new RegExp(`${start}(?:(?!${start})[\\s\\S])*?${end}`, 'm');
   if (markerRe.test(existing)) {
-    return existing.replace(markerRe, block);
+    // A replacer function, because `$&` and friends mean something in a string.
+    return existing.replace(markerRe, () => block);
   }
   return `${existing.trimEnd()}\n\n${block}\n`;
 }

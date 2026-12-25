@@ -6,7 +6,7 @@
   <a href="https://github.com/totigm/humanjs"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-totigm%2Fhumanjs-181717?logo=github"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/totigm/humanjs/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/recorder"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
 </p>
 
 One-call session recording for [HumanJS](https://humanjs.dev) — turn a humanized Playwright session into an mp4, an animated GIF, a structured JSON timeline, or any combination.
@@ -17,7 +17,7 @@ One-call session recording for [HumanJS](https://humanjs.dev) — turn a humaniz
 pnpm add @humanjs/recorder @humanjs/playwright playwright
 ```
 
-`@humanjs/playwright` bundles `ffmpeg-static`, so no system ffmpeg install is required.
+ffmpeg comes with it, as `ffmpeg-static`. That package downloads its binary from an install script, and pnpm does not run those until you allow them: if `record()` says ffmpeg is missing, run `pnpm approve-builds`, put an `ffmpeg` on the `PATH`, or point `FFMPEG_PATH` at one. `record()` checks before it opens a browser.
 
 ## Quick start
 
@@ -26,12 +26,14 @@ import { record } from '@humanjs/recorder';
 
 // Record a session to mp4
 await record({ output: 'demo.mp4' }, async (human) => {
-  await human.click('a');
+  await human.goto('https://your-app.com');
   await human.type('#search', 'humanjs');
+  await human.press('Enter');
 });
 
 // Timeline-only — no video overhead
 const rec = await record(async (human) => {
+  await human.goto('https://your-app.com');
   await human.click('#login');
 });
 await rec.toTimeline('actions.json');
@@ -55,6 +57,7 @@ The returned `Recording` has:
 
 | | |
 |---|---|
+| `rec.save(path)` | Write any of the formats below; the extension picks which. This is what `output` uses. |
 | `rec.toVideo(path, options?)` | Write an mp4 or webm. Repeatable. |
 | `rec.toGif(path, options?)` | Write an animated GIF (palette-optimized, defaults to 15fps). Repeatable. |
 | `rec.toTimeline(path)` | Write the structured JSON timeline. Repeatable. |
@@ -62,8 +65,8 @@ The returned `Recording` has:
 | `rec.toPlaywright(path)` | Write a `@playwright/test` spec (humanized — uses HumanJS). |
 | `rec.timeline` | Read the in-memory `Timeline` object. |
 | `rec.durationMs` | Wall-clock duration of the recorded window. |
-| `rec.hasVideo` | True if frames were captured (i.e. `output` was set). |
-| `rec.dispose()` | *Optional.* Release the captured-frames temp directory early — otherwise a sweep-on-exit handler cleans it when the process ends. After this, `toVideo` / `toGif` throw; `toTimeline` still works. Idempotent. |
+| `rec.hasVideo` | True if frames were captured (i.e. `output` was a video or a GIF). |
+| `rec.dispose()` | *Optional.* Release the captured-frames temp directory early — otherwise it is deleted when the process ends. After this, `toVideo` / `toGif` throw; `toTimeline` still works. Idempotent. |
 
 The exporters are **repeatable and interleavable** — they read the captured frames, they don't consume them. If `output` was passed to `record()`, the matching exporter has already run for you, but you can still call any other exporter (or call the same one again to a different path) on the returned recording. Want mp4 and GIF from the same recording? Just do both:
 
@@ -74,17 +77,17 @@ await rec.toTimeline('demo.json');
 // Done. No explicit cleanup needed for one-shot scripts.
 ```
 
-Captured frames live in a temp dir under `os.tmpdir()`. A `process.on('exit')` handler installed on first use sweeps any un-disposed frame dirs, so casual scripts don't have to think about lifecycle. For long-running services or anywhere you want predictable disk usage, call `await rec.dispose()` (idempotent) or use `await using rec = await record(...)` (TypeScript ≥ 5.2 / Node ≥ 20.4).
+Captured frames live in a temp dir under `os.tmpdir()`. They are deleted when the process exits, or by the next recording if the process was killed first, so casual scripts don't have to think about lifecycle. For long-running services or anywhere you want predictable disk usage, call `await rec.dispose()` (idempotent) or use `await using rec = await record(...)` (TypeScript ≥ 5.2 / Node ≥ 20.4).
 
 ## Options
 
 ```ts
 await record(
   {
-    output: 'demo.mp4',          // .mp4 / .webm / .gif — omit to skip video entirely
+    output: 'demo.mp4',          // .mp4 / .webm / .gif / .json / .spec.ts / .ts — omit to save nothing
     quality: 'high',             // 'fast' | 'standard' | 'high' (default) | 'lossless'
     captureInputs: true,         // capture typed/pasted text for code export (default; passwords masked)
-    url: 'https://example.com',  // optional — navigate before the callback
+    url: 'https://example.com',  // optional — open this first; the video starts once it has loaded
     personality: 'careful',      // any PersonalityConfig
     seed: 'session-42',          // deterministic when set
     viewport: { width: 1920, height: 1080 }, // ephemeral/persistent only — CDP uses the real window
@@ -106,7 +109,7 @@ await record(
 );
 ```
 
-**No-video mode**: omit `output` entirely (or call `record(fn)` with no options). No screenshot polling, no temp files, no encoding overhead. The structured timeline is still captured.
+**No-video mode**: omit `output` entirely (or call `record(fn)` with no options), or give it a `.json`, `.spec.ts` or `.ts`. No screenshot polling, no temp files, no encoding overhead. The structured timeline is still captured.
 
 ## Recording a logged-in flow
 
@@ -126,7 +129,7 @@ await record({ output: 'flow.mp4', cdpUrl: 'http://localhost:9222' }, async (hum
 ```
 
 - **`userDataDir`** keeps cookies/logins across runs (a dedicated profile, starts empty).
-- **`cdpUrl`** records a browser you launched yourself — its existing session. HumanJS **never closes** a browser it attached to; it only borrows it. Takes precedence over `userDataDir`.
+- **`cdpUrl`** records a browser you launched yourself — its existing session. HumanJS **never closes** a browser it attached to; it disconnects when the recording is done, takes its cursor off the page and leaves the tabs open. Takes precedence over `userDataDir`.
 - **`channel`** (`'chrome'` / `'msedge'`) swaps the binary but, on its own, still uses a fresh profile — pair it with `userDataDir` or `cdpUrl` for real logins.
 
 > You can't attach to your everyday Chrome — it only exposes a CDP port when launched with `--remote-debugging-port`, and Chrome refuses that on the default profile. Use a dedicated `--user-data-dir` (you sign in once there), or `userDataDir` to let HumanJS manage one.

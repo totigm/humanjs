@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseArgs, parseViewport, parseViewportList, UsageError } from './args';
+import { normalizeUrl, parseArgs, parseViewport, parseViewportList, UsageError } from './args';
 
 describe('parseArgs', () => {
   it('defaults to help with no arguments', () => {
@@ -50,7 +50,7 @@ describe('parseArgs', () => {
     expect(parseArgs(['replay', 'f.json']).options.timeoutMs).toBeUndefined();
   });
 
-  it.each([['0'], ['abc'], ['-1']])('rejects --timeout=%s', (bad) => {
+  it.each([['0'], ['abc'], ['-1'], ['Infinity'], ['2147483648']])('rejects --timeout=%s', (bad) => {
     expect(() => parseArgs(['replay', 'f.json', `--timeout=${bad}`])).toThrow(/Invalid --timeout/);
   });
 
@@ -213,5 +213,119 @@ describe('parseArgs viewports', () => {
   it('keeps options.viewport pointing at the first, for single-size callers', () => {
     const parsed = parseArgs(['demo', 'u', '--viewport=1440x900,390x844']);
     expect(parsed.options.viewport).toEqual({ width: 1440, height: 900 });
+  });
+});
+
+describe('flags that are on or off', () => {
+  it.each([
+    '--headless',
+    '--headed',
+    '--reduced-motion',
+    '--forced-colors',
+    '--help',
+    '-h',
+    '--version',
+    '-v',
+  ])('%s refuses a value rather than ignoring it', (flag) => {
+    // `--headless=false` used to turn headless on.
+    for (const value of ['false', 'true', '']) {
+      expect(() => parseArgs(['demo', 'u', `${flag}=${value}`])).toThrow(UsageError);
+      expect(() => parseArgs(['demo', 'u', `${flag}=${value}`])).toThrow(/takes no value/);
+    }
+  });
+
+  it('says how to get what --headless=false was after', () => {
+    expect(() => parseArgs(['demo', 'u', '--headless=false'])).toThrow(/--headed/);
+  });
+});
+
+describe('a flag the command does nothing with', () => {
+  it.each([
+    ['compare', '--speed', 'fast'],
+    ['compare', '--out', 'shots'],
+    ['demo', '--out', 'shots'],
+    ['run', '--out', 'shots'],
+    ['replay', '--out', 'shots'],
+    ['check', '--record', 'a.gif'],
+    ['check', '--personality', 'fast'],
+    ['check', '--speed', 'fast'],
+    ['check', '--seed', 'a'],
+    ['check', '--color-scheme', 'dark'],
+    ['check', '--reduced-motion'],
+    ['check', '--forced-colors'],
+  ])('is refused: %s %s', (command, flag, ...value) => {
+    // Wherever it is, also before the command it does not belong to.
+    for (const argv of [
+      [command, 'x', flag, ...value],
+      [flag, ...value, command, 'x'],
+    ]) {
+      expect(() => parseArgs(argv)).toThrow(UsageError);
+      expect(() => parseArgs(argv)).toThrow(`${command} does not use ${flag}. It takes: --headed,`);
+    }
+  });
+
+  it('is no reason to refuse help', () => {
+    expect(parseArgs(['compare', '--speed', 'fast', '--help']).command).toBe('help');
+  });
+});
+
+describe('normalizeUrl', () => {
+  it.each([
+    ['example.com', 'https://example.com'],
+    ['example.com/a?b=c#d', 'https://example.com/a?b=c#d'],
+    ['example.com:8443', 'https://example.com:8443'],
+    // This machine: a dev server, which rarely speaks TLS.
+    ['localhost', 'http://localhost'],
+    ['localhost:3000', 'http://localhost:3000'],
+    ['LOCALHOST:3000/path', 'http://LOCALHOST:3000/path'],
+    ['shop.localhost:3000', 'http://shop.localhost:3000'],
+    ['127.0.0.1:8080', 'http://127.0.0.1:8080'],
+    ['[::1]:8080', 'http://[::1]:8080'],
+    // Not this machine, whatever it starts with.
+    ['localhost.example.com', 'https://localhost.example.com'],
+    ['notlocalhost', 'https://notlocalhost'],
+  ])('reads %s as %s', (typed, url) => {
+    expect(normalizeUrl(typed)).toBe(url);
+  });
+
+  it.each([
+    'http://example.com',
+    'https://localhost:3000',
+    'file:///tmp/page.html',
+    'data:text/html,<p>x',
+    'about:blank',
+  ])('leaves %s alone', (url) => {
+    expect(normalizeUrl(url)).toBe(url);
+  });
+
+  it.each(['not a url', 'http://', 'example.com:port', ''])('refuses %j', (typed) => {
+    expect(() => normalizeUrl(typed)).toThrow(UsageError);
+    expect(() => normalizeUrl(typed)).toThrow(/is not a URL/);
+  });
+});
+
+describe('parseArgs for replay', () => {
+  it('takes the folder and the variables a timeline may use', () => {
+    const { options } = parseArgs([
+      'replay',
+      'f.json',
+      '--upload-dir',
+      'files',
+      '--secret',
+      'A_USER',
+      '--secret=A_KEY',
+    ]);
+    expect(options).toMatchObject({ uploadDir: 'files', secrets: ['A_USER', 'A_KEY'] });
+  });
+
+  it('wants the name of a variable, and does not repeat what it got instead', () => {
+    const wrong = () => parseArgs(['replay', 'f.json', '--secret', 'A_KEY=hunter2']);
+    expect(wrong).toThrow(/name of an environment variable/);
+    expect(wrong).not.toThrow(/hunter2/);
+  });
+
+  it('tells a size that was asked for from the default', () => {
+    expect(parseArgs(['replay', 'f.json']).options.viewportGiven).toBeUndefined();
+    expect(parseArgs(['replay', 'f.json', '--viewport=1280x800']).options.viewportGiven).toBe(true);
   });
 });

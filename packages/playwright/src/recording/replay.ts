@@ -2,6 +2,7 @@ import { type PersonalityConfig, resolvePersonality } from '@humanjs/core';
 import type { Page } from 'playwright';
 import { createHuman, type Speed } from '../index';
 import type { InstallMouseHelperOptions } from '../mouse-helper';
+import { isTouchContext } from '../touch';
 import { actionFor, problemWith, secretOf, skipReason } from './actions';
 import { startCapture } from './capture';
 import { Recording, type Timeline, type TimelineEvent } from './index';
@@ -211,6 +212,8 @@ export async function recordReplay(
   checkSecrets(events, options.secrets);
   const { personality, seed, speed } = replaySettings(timeline, options);
   const viewport = page.viewportSize() ?? undefined;
+  // What `createHuman` settles on for the same page.
+  const pointer = (await isTouchContext(page)) ? 'touch' : 'mouse';
 
   const capture = await startCapture(page, {
     ...(options.fps !== undefined ? { fps: options.fps } : {}),
@@ -231,6 +234,7 @@ export async function recordReplay(
     ...('events' in timeline && timeline.name !== undefined ? { name: timeline.name } : {}),
     ...describeSettings(resolvePersonality(personality), seed),
     speed,
+    pointer,
     viewport,
     events,
   });

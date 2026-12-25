@@ -15,19 +15,21 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import {
-  chromium,
   installMouseHelper,
   type ReplayStepResult,
   type ReplayStepUpdate,
   recordReplay,
   replayTimeline,
   type Timeline,
+  timelineSecrets,
 } from '@humanjs/playwright';
 import {
   type CliOptions,
   // What the entry point prints without a stack trace, with exit code 2.
   UsageError,
 } from '../args';
+import { launchBrowser } from '../browser';
+import { errorPageLine, type SiteAnswers, watchAnswers } from '../error-page';
 import { assertRecordFormat, exportRecording } from '../export';
 import { applyMedia } from '../media';
 import { confineUploads, parseTimelineText, printable } from '../timeline';
@@ -86,6 +88,41 @@ export function formatSummary(
   return `PASS  ${count} step${total === 1 ? '' : 's'}${skips} · ${time}`;
 }
 
+/** The steps that ask the site for a page. */
+const NAVIGATIONS: ReadonlySet<string> = new Set(['goto', 'reload', 'goBack', 'goForward']);
+
+/**
+ * Why a step that Playwright passed is a failure after all: it asked the site
+ * for a page and got its error page.
+ *
+ * To Playwright any answer is a success, and a flow with nothing after it that
+ * needs the real page would pass. Only for steps that ask for a page: what
+ * comes back from a form may be an error on purpose, such as the 422 of one
+ * that was filled in wrong.
+ */
+export function navigationProblem(
+  type: string,
+  errorStatus: number | undefined,
+): string | undefined {
+  return errorStatus !== undefined && NAVIGATIONS.has(type)
+    ? errorPageLine(errorStatus)
+    : undefined;
+}
+
+/** Stops before a browser opens when the timeline reads a variable nobody allowed. */
+export function checkSecrets(
+  timeline: Timeline,
+  allowed: readonly string[] = [],
+  source: string,
+): void {
+  const refused = timelineSecrets(timeline).filter((name) => !allowed.includes(name));
+  if (refused.length === 0) return;
+  throw new UsageError(
+    `${source} types what these environment variables hold: ${refused.join(', ')}.\n` +
+      `If that is what you want, allow it with ${refused.map((name) => `--secret ${name}`).join(' ')}.`,
+  );
+}
+
 async function loadTimeline(path: string, uploadDir: string | undefined): Promise<Timeline> {
   const absolute = resolve(path);
   let text: string;
@@ -102,7 +139,8 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
   // Checked before anything else so a bad --record extension fails instantly.
   if (options.record) assertRecordFormat(options.record);
   const timeline = await loadTimeline(path, options.uploadDir);
-  const { personality, speed, seed } = options;
+  checkSecrets(timeline, options.secrets, path);
+  const { personality, speed, seed, secrets } = options;
   const total = timeline.events.length;
 
   // What was not asked for comes from the timeline, here and in the replay.
@@ -110,33 +148,51 @@ export async function runReplay(path: string, options: CliOptions): Promise<bool
   console.log(`replaying ${path} — ${total} steps (${settings})\n`);
 
   const steps: ReplayStepResult[] = [];
+  const stop = new AbortController();
+  let answers: SiteAnswers | undefined;
   const onStep = ({ status, ...step }: ReplayStepUpdate): void => {
     // Only settled steps are printed. Rendering "running" would need
     // cursor control to overwrite, and ANSI escapes turn CI logs to soup.
-    if (status === 'running') return;
-    const settled = { ...step, status };
+    if (status === 'running') {
+      answers?.forget();
+      return;
+    }
+    if (stop.signal.aborted) return;
+    const problem =
+      status === 'pass' ? navigationProblem(step.type, answers?.errorStatus()) : undefined;
+    if (problem !== undefined) stop.abort();
+    const settled: ReplayStepResult =
+      problem === undefined ? { ...step, status } : { ...step, status: 'fail', error: problem };
     steps.push(settled);
     console.log(formatStep(settled, total));
   };
-  const replayOptions = { personality, speed, seed, onStep };
+  const replayOptions = { personality, speed, seed, secrets, onStep };
 
-  const browser = await chromium.launch({ headless: options.headless });
+  const browser = await launchBrowser({ headless: options.headless });
   const startedAt = Date.now();
   try {
-    const context = await browser.newContext({ viewport: options.viewport });
+    const context = await browser.newContext({
+      viewport: options.viewportGiven ? options.viewport : (timeline.viewport ?? options.viewport),
+    });
     if (options.timeoutMs !== undefined) context.setDefaultTimeout(options.timeoutMs);
     await installMouseHelper(context);
     const page = await context.newPage();
+    answers = watchAnswers(page);
     await applyMedia(page, options);
 
     if (options.record) {
       // recordReplay returns the Recording but discards the ReplayResult,
       // so the verdict comes from the same onStep stream either way. That
-      // keeps one code path for the summary instead of two.
+      // keeps one code path for the summary instead of two. It is not stopped
+      // at an error page: that would throw away the video that shows it.
       const clip = await recordReplay(page, timeline, replayOptions);
       await exportRecording(clip, options.record);
     } else {
-      await replayTimeline(page, timeline, replayOptions);
+      const replay = replayTimeline(page, timeline, { ...replayOptions, signal: stop.signal });
+      await replay.catch((error: unknown) => {
+        // Stopped from here, at a step that is already reported.
+        if (!stop.signal.aborted) throw error;
+      });
     }
   } finally {
     await browser.close();

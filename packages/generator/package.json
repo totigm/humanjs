@@ -26,23 +26,10 @@
   },
   "bugs": "https://github.com/totigm/humanjs/issues",
   "type": "module",
-  "main": "./dist/index.cjs",
-  "module": "./dist/index.js",
-  "types": "./dist/index.d.ts",
   "bin": {
     "humanjs-generator": "./dist/index.js"
   },
   "exports": {
-    ".": {
-      "import": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      },
-      "require": {
-        "types": "./dist/index.d.cts",
-        "default": "./dist/index.cjs"
-      }
-    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -52,7 +39,7 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsup && vite build",
@@ -66,21 +53,21 @@
     "clean": "rm -rf dist .turbo"
   },
   "dependencies": {
-    "@humanjs/core": "workspace:*",
     "@humanjs/playwright": "workspace:*",
-    "playwright": "^1.63.0",
-    "ws": "^8.21.3"
+    "ffmpeg-static": "^5.2.0",
+    "playwright": "^1.65.0",
+    "ws": "^8.22.2"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.5.12",
-    "@vitejs/plugin-react": "^6.1.2",
-    "framer-motion": "^13.4.2",
-    "happy-dom": "^20.10.6",
+    "@vitejs/plugin-react": "^6.3.0",
+    "framer-motion": "^14.12.0",
+    "happy-dom": "^21.0.4",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
-    "vite": "^8.3.5"
+    "vite": "^8.3.8"
   },
   "publishConfig": {
     "access": "public"
