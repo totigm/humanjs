@@ -331,7 +331,9 @@ export async function startCapture(
     }
   };
 
-  let startedAtMs = Date.now();
+  // Not yet: the first picture is what the recording opens with, at 0, however
+  // long it took and however often it was taken.
+  let startedAtMs = Number.POSITIVE_INFINITY;
   const first = await shoot();
   if (first === null) {
     screenshotWaitMs = Math.min(screenshotWaitMs, SECOND_SCREENSHOT_WAIT_MS);
@@ -339,7 +341,7 @@ export async function startCapture(
     screenshotWaitMs = MIN_SCREENSHOT_WAIT_MS;
     countFailure(first.error);
   }
-  // The recording starts here, with that picture on screen.
+  // It starts here, with that picture on screen.
   startedAtMs = Date.now();
   if (missedAtMs !== null) missedAtMs = startedAtMs;
 

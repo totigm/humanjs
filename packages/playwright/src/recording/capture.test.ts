@@ -18,6 +18,8 @@ vi.mock('node:fs/promises', async (importOriginal) => {
 function makePage(behaviour: {
   screenshot: (call: number) => Promise<Buffer>;
   isClosed?: () => boolean;
+  /** How far the page is scrolled, each time it is asked. */
+  scrolledTo?: () => number;
 }): { page: Page; calls: () => number; navigate: () => void } {
   let call = 0;
   const events = new EventEmitter();
@@ -27,6 +29,7 @@ function makePage(behaviour: {
     off: events.off.bind(events),
     mainFrame: () => mainFrame,
     viewportSize: () => ({ width: 800, height: 600 }),
+    evaluate: async () => ({ x: 0, y: behaviour.scrolledTo?.() ?? 0 }),
     screenshot: () => {
       const n = call++;
       return behaviour.screenshot(n);
@@ -296,6 +299,25 @@ describe('startCapture around a navigation, and at both ends', () => {
     expect(taken).toBe(1);
     const result = await session.stop();
     expect(result.frames[0]?.tMs).toBe(0);
+    await result.cleanup();
+  });
+
+  it('opens with the first picture, also of a page that was moving', async () => {
+    let y = 0;
+    const { page } = makePage({
+      screenshot: async (n) => {
+        // The first is taken twice, because the page moved during it.
+        if (n < 2) await tick(60);
+        return Buffer.from(`picture ${n}`);
+      },
+      scrolledTo: () => y++,
+    });
+    const session = await startCapture(page, { fps: 30 });
+    await tick(200);
+    const result = await session.stop();
+
+    expect(result.frames[0]?.tMs).toBe(0);
+    expect((await picturesOf(result)).slice(0, 3)).toEqual(['picture 1', 'picture 2', 'picture 3']);
     await result.cleanup();
   });
 
