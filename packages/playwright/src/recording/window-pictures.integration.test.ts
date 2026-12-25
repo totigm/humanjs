@@ -31,7 +31,9 @@ describe('recording a real window (integration)', () => {
     context = await chromium.launchPersistentContext(profile, {
       channel: 'chromium',
       viewport: null,
-      args: ['--window-size=800,600'],
+      // Old versions of Playwright leave the bar about automation in. It comes a
+      // moment after the first page, and makes that smaller.
+      args: ['--window-size=800,600', '--disable-infobars'],
     });
   });
   afterAll(async () => {

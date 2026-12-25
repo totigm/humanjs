@@ -72,8 +72,13 @@ interface QualityPreset {
 /** Quality of a recording that did not ask for one. */
 const DEFAULT_QUALITY: RecordingQuality = 'high';
 
-/** ffmpeg reads a list of still pictures at 25 a second, and rounds their times to that. */
-const CONCAT_STEP_MS = 40;
+/**
+ * How many times as long the list for ffmpeg says that everything takes. It
+ * reads still pictures at 25 a second and rounds their times to that, so two
+ * of them 33 ms apart could get the same time, and one was lost. This makes a
+ * step of the list a millisecond, and the first filter puts the times right.
+ */
+const LIST_TIME_SCALE = 40;
 
 const QUALITY_PRESETS: Record<RecordingQuality, QualityPreset> = {
   fast: {
@@ -384,7 +389,7 @@ export class Recording {
     }
 
     await replaceFile(outputPath, (path) =>
-      runFfmpeg([...args, ...source.length, '-f', ext.slice(1), path]),
+      runFfmpeg([...args, '-t', source.seconds, '-f', ext.slice(1), path]),
     );
     return outputPath;
   }
@@ -433,7 +438,8 @@ export class Recording {
       '-y',
       ...source.input,
       '-vf',
-      `${preFilter},format=rgba,tpad=stop=1:color=black@0,palettegen=stats_mode=diff`,
+      `${preFilter},trim=duration=${source.seconds},format=rgba,tpad=stop=1:color=black@0,` +
+        'palettegen=stats_mode=diff',
       '-frames:v',
       '1',
       palettePath,
@@ -448,7 +454,8 @@ export class Recording {
         `[0:v]${preFilter}[frames];[frames][1:v]paletteuse=dither=bayer:bayer_scale=5`,
         '-loop',
         '0',
-        ...source.length,
+        '-t',
+        source.seconds,
         '-f',
         'gif',
         path,
@@ -495,27 +502,24 @@ export class Recording {
     /** Where this export can put its own working files; add an extension. */
     readonly name: string;
     readonly input: readonly string[];
-    /** Filters that make every frame the same size. They go before any other. */
+    /** Filters that put every frame at its size and its time. They go before any other. */
     readonly filters: readonly string[];
     /**
-     * Output options that end the file when the recording ended. The list
+     * How long the recording is, in seconds, for ffmpeg to stop there. The list
      * alone does not settle it: how long the final picture stays is something
-     * ffmpeg versions disagree on, and recent ones hold it twice.
+     * ffmpeg versions disagree on. Recent ones hold it twice, and one from
+     * 2018 for all the time that the list says.
      */
-    readonly length: readonly string[];
+    readonly seconds: string;
   }> {
     this.#exports += 1;
     const name = `${capture.dir}/export-${this.#exports}`;
     const list = `${name}.txt`;
-    // ffmpeg rounds the time of a picture twice: to a step of its list, and to
-    // a frame of the export. One that came just before the end can be moved to
-    // the end itself, where the file is cut. With a step and a frame to itself
-    // the last picture is in the file at any frame rate.
+    // ffmpeg moves a picture to the nearest frame of the export. For one that
+    // came just before the end that can be the end itself, where the file is
+    // cut. With a frame to itself the last picture is always in the file.
     const lastTMs = capture.frames.at(-1)?.tMs ?? 0;
-    const totalMs = Math.max(
-      capture.stoppedAtMs - capture.startedAtMs,
-      lastTMs + CONCAT_STEP_MS + 1000 / fps,
-    );
+    const totalMs = Math.max(capture.stoppedAtMs - capture.startedAtMs, lastTMs + 1000 / fps);
     await writeFile(list, buildConcatFile(capture.frames, totalMs), 'utf8');
     const canvas = canvasFor(capture.frames);
     return {
@@ -523,15 +527,21 @@ export class Recording {
       // ffmpeg starts its filters over when the size of the frames changes, and
       // `fps` with them, which then forgets what it was in the middle of. The
       // one filter that gets the frames as they come is told to expect that.
+      //
+      // And it takes a step of more than 30 hours for a mistake in the times,
+      // and drops what follows. In the list, 45 minutes are that long.
       input: [
         ...(canvas === null ? [] : ['-reinit_filter', '0']),
+        ...['-dts_error_threshold', '1000000000'],
         ...['-f', 'concat', '-safe', '0', '-i', list],
       ],
-      filters:
-        canvas === null
+      filters: [
+        ...(canvas === null
           ? []
-          : [`pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2:eval=frame`],
-      length: ['-t', (totalMs / 1000).toFixed(3)],
+          : [`pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2:eval=frame`]),
+        ...['settb=1/1000000', `setpts=PTS/${LIST_TIME_SCALE}`],
+      ],
+      seconds: (totalMs / 1000).toFixed(3),
     };
   }
 
@@ -645,10 +655,11 @@ function canvasFor(frames: CaptureResult['frames']): ImageSize | null {
 
 /**
  * Builds an ffmpeg concat-demuxer file describing each captured frame and
- * its duration in seconds. The last frame's duration is the gap to the
- * stop timestamp, and the first one is on screen from the very start: if it
- * came late there is nothing else to show before it, and leaving the gap out
- * would make the file shorter than the recording.
+ * its duration in seconds, `LIST_TIME_SCALE` times as long as it is. The last
+ * frame's duration is the gap to the stop timestamp, and the first one is on
+ * screen from the very start: if it came late there is nothing else to show
+ * before it, and leaving the gap out would make the file shorter than the
+ * recording.
  *
  * Exported for its tests, not part of the package's API.
  */
@@ -662,7 +673,7 @@ export function buildConcatFile(
     const next = frames[i + 1];
     const nextTMs = next ? next.tMs : totalMs;
     const fromMs = i === 0 ? 0 : frame.tMs;
-    const durationS = Math.max(0.001, (nextTMs - fromMs) / 1000);
+    const durationS = (LIST_TIME_SCALE * Math.max(1, nextTMs - fromMs)) / 1000;
     lines.push(`file '${frame.path.replaceAll("'", "'\\''")}'`);
     lines.push(`duration ${durationS.toFixed(6)}`);
   }

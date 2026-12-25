@@ -209,10 +209,42 @@ describe('createWindowCamera', () => {
     const brief = { type: 'png', timeout: 50 } as const;
     for (let take = 0; take < 3; take++) expect(await camera.take(brief)).toBeNull();
     expect(allowed).toHaveLength(1);
-    expect(allowed[0]).toBeGreaterThan(1000);
+    expect(allowed[0]).toBeGreaterThan(500);
 
     finish();
     expect(await camera.take(options)).toEqual(WINDOW);
+  });
+
+  it('holds up the next screenshot of the flow for a second at most', async () => {
+    vi.useFakeTimers();
+    try {
+      // A navigation can leave the camera's without an answer. Playwright only
+      // starts the next one when that has had its time.
+      let isInTheWay = false;
+      const { page } = makePage({
+        direct: [direct(WINDOW), direct(WHOLE_PAGE)],
+        screenshot: ({ timeout }) => {
+          isInTheWay = true;
+          return new Promise((_resolve, reject) => {
+            setTimeout(() => {
+              isInTheWay = false;
+              reject(Object.assign(new Error('Timeout exceeded.'), { name: 'TimeoutError' }));
+            }, timeout);
+          });
+        },
+      });
+      const camera = createWindowCamera(page);
+      await camera.take(options);
+
+      const picture = camera.take({ type: 'png', timeout: 500 });
+      await vi.advanceTimersByTimeAsync(500);
+      expect(await picture).toBeNull();
+      expect(isInTheWay).toBe(true);
+      await vi.advanceTimersByTimeAsync(500);
+      expect(isInTheWay).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('has none when it is stuck behind a screenshot of the whole page', async () => {

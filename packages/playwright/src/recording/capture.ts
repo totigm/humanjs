@@ -40,6 +40,10 @@ const FIRST_SCREENSHOT_WAIT_MS = 5000;
  * Longest wait for the second. How long the first took says more about the
  * browser starting than about the page, and the second is the likeliest to be
  * lost to a navigation, so it is not waited for on that evidence.
+ *
+ * The same goes for the last, which everyone waits for. A page that has not
+ * answered for long is given longer each time, and that is no reason to expect
+ * an answer now.
  */
 const SECOND_SCREENSHOT_WAIT_MS = 2000;
 
@@ -391,6 +395,7 @@ export async function startCapture(
       // worth making everyone wait longer for the end.
       if (!gaveUp && !page.isClosed()) {
         const document = navigations;
+        screenshotWaitMs = Math.min(screenshotWaitMs, SECOND_SCREENSHOT_WAIT_MS);
         const failure = await shoot();
         if (failure !== null) {
           await sleep(intervalMs);

@@ -106,6 +106,28 @@ describe('startCapture failure handling', () => {
     expect(result.frames.length).toBeGreaterThan(1);
   });
 
+  it('does not wait long for the last one on a page that has been silent for long', async () => {
+    const waited: number[] = [];
+    const { page } = makePage({ screenshot: () => frame() });
+    Object.assign(page, {
+      screenshot: ({ timeout }: { timeout: number }) => {
+        waited.push(timeout);
+        if (waited.length === 1) return frame();
+        return new Promise((_, reject) => {
+          const late = new Error(`Timeout ${timeout}ms exceeded.`);
+          late.name = 'TimeoutError';
+          setTimeout(reject, timeout / 1000, late);
+        });
+      },
+    });
+    const session = await startCapture(page, { fps: 60 });
+    await vi.waitFor(() => expect(waited).toContain(8000));
+    const result = await session.stop();
+
+    expect(waited.at(-1)).toBe(2000);
+    await result.cleanup();
+  });
+
   it('does not take a slow start for a slow page', async () => {
     const waited: number[] = [];
     const { page } = makePage({ screenshot: () => frame() });
