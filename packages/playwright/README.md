@@ -76,6 +76,8 @@ test.use({ humanOptions: { personality: 'distracted', speed: 'human' } });
 
 Requires `@playwright/test` (an optional peer — you already have it to run the tests).
 
+When a humanized action's target moves while the cursor is on its way to it, the fixture leaves a `target shifted` annotation on the test — see [What a humanized action guarantees](#what-a-humanized-action-guarantees).
+
 ### Primitives
 
 The full `Human` surface, at a glance. Each one fires real DOM events through Playwright; the humanization wraps the timing and the path, not the dispatch.
@@ -85,7 +87,7 @@ The full `Human` surface, at a glance. Each one fires real DOM events through Pl
 | `goto(url)` | Navigate the page. |
 | `click(target)` | Bezier path → pre-click hover dwell → click. Occasionally near-misses (cursor wobble outside the target, then corrects) per `personality.mouse.misclickProbability`. |
 | `rightClick(target)` | Same as `click` but with `button: 'right'`. Fires `contextmenu`. Same near-miss behavior. |
-| `drag(from, to)` | Two-phase Bezier (to start → mouse down → curve to end → mouse up). Both endpoints accept `Locator \| string \| Point` — `Point` is essential for canvas / SVG / slider drags. Both endpoints independently near-miss per `misclickProbability` — a drag may wobble on the grab, the drop, both, or neither. |
+| `drag(from, to)` | Two-phase Bezier (to start → mouse down → curve to end → mouse up). A drop target that is off screen is scrolled to, with the button held if both ends do not fit on the screen together. Both endpoints accept `Locator \| string \| Point` — `Point` is essential for canvas / SVG / slider drags. Both endpoints independently near-miss per `misclickProbability` — a drag may wobble on the grab, the drop, both, or neither. |
 | `hover(target)` | Walk to the element and settle. No click. Hover-state UI (tooltips, dropdowns) fires. |
 | `move(target)` | Walk to a `Locator \| string \| Point`. Pure positional motion. No dwell, no element interaction — use this when you want the cursor parked somewhere with no implied click. |
 | `type(target, value)` | Clicks the field for focus, then per-key rhythm with optional typos + Backspace recovery. |
@@ -99,6 +101,40 @@ The full `Human` surface, at a glance. Each one fires real DOM events through Pl
 Targets accept a CSS selector string or a Playwright `Locator`. `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`.
 
 Near-miss (cursor wobble before committing — see `personality.mouse.misclickProbability`) applies to the primitives that commit a button event at the resolved coordinates: `click`, `rightClick`, both `drag` endpoints, and the implicit focus-acquiring click inside `type` / `paste` (the keystrokes themselves are unaffected). `hover`, `move`, `press`, `read`, and `scroll` never misclick, by design — a wobble would trigger handlers on the wrong element for `hover`, and would contradict the explicit-coordinate contract for `move`. The misclick is also skipped when the cursor is already on the target (no approach means no overshoot).
+
+### What a humanized action guarantees
+
+A plain `locator.click()` is atomic: Playwright checks the element is visible, stable, enabled and actually receiving events at the click point, then clicks. A humanized click is not atomic — it measures the target, spends most of a second walking the cursor over, settles, and only then presses. Pages move in that time.
+
+So the press goes through the locator too. Once the cursor has arrived, the click is dispatched with `locator.click()` at the exact spot the cursor is resting on, which means:
+
+- **It succeeds when the plain click would, and fails with the same error when it would not.** A target covered by a cookie banner, a disabled submit button, an element that never becomes visible: each waits and then throws Playwright's own timeout, naming what got in the way — in `'human'` and `'instant'` alike. A test cannot pass at your desk and fail in CI because the two speeds disagreed about the page.
+- **It lands on the element you asked for.** The spot is on the element itself, not only inside its box, which for a link that wraps onto a second line or a rotated card is not the same thing. If the layout shifts during the approach — an image loads, a row is inserted above — the cursor walks the extra distance to where the target went, then clicks it there.
+
+The same holds for everything built on a click (`rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`), for `hover`, and for the grab of a `drag`. The *drop* of a drag is not checked: mid-drag, the thing under the cursor is the element being dragged. A drag that cannot be finished fails with the button released, and without clicking its source.
+
+Raw `Point` targets have no element to check against. The caller owns the coordinates, and the click goes to whatever is there.
+
+#### When the target moves
+
+Re-aiming keeps the action correct, but the shift itself is worth knowing about. A person cannot re-aim mid-reach: where HumanJS had to follow a target, a real user would have clicked whatever slid under their cursor. That is a layout bug, and one a straight Playwright run cannot see, because it never takes long enough to be overtaken.
+
+Every action that had to re-aim says so on its result:
+
+```ts
+import { createHuman, targetShiftReporter } from '@humanjs/playwright';
+
+const human = await createHuman(page, {
+  plugins: [targetShiftReporter(console.warn)],
+});
+
+await human.click('#save');
+// click #save: target moved 60px down while the cursor was on its way to it
+```
+
+`targetShiftReporter` is a three-line plugin over the underlying data — `ActionResult.targetShifts`, an array of `{ dx, dy }` in CSS pixels, one entry per re-aim, which any plugin's `afterAction` receives. The same array is written to the matching event in a recorded timeline. The [Playwright Test fixture](#playwright-test-fixture) installs the reporter for you and attaches each line to the test as an annotation, so it shows in the HTML report.
+
+A target that keeps moving is followed three times; after that the cursor stops chasing and the click — still element-relative — lands as soon as the element holds still. Nothing is reported on a page that held still, and nothing in `'instant'`, which has no approach to be overtaken during. A target that moved and is still under the cursor, like a button that lifts on `:hover`, is not reported either: a person pressing there presses it too.
 
 ### Media emulation
 
@@ -367,6 +403,14 @@ await rec.toVideo('demo.mp4');
 await rec.toGif('demo.gif', { width: 720 });
 // No explicit cleanup needed for one-shot scripts — see below.
 ```
+
+A screenshot can fail on a page under load — a heavy animation or a font swap is enough. The recording carries on without that frame and holds its neighbour a moment longer, and the capture reports the total once, when it finishes:
+
+```
+humanjs capture: dropped 2 of 412 frames (page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot). The recording is otherwise complete; set HUMANJS_DEBUG=1 to see each failure.
+```
+
+Set `HUMANJS_DEBUG=1` to print every failure in full as it happens. Ten in a row is treated differently: the capture stops and says the recording ends early, and an export with no frames at all still throws.
 
 Captured frames live in a temp directory under `os.tmpdir()`. Cleanup happens automatically at process exit (a single `process.on('exit')` handler sweeps any un-disposed frame dirs), so casual scripts don't have to think about it. For long-running services, batch jobs, or anywhere you want predictable disk usage, release them proactively:
 
