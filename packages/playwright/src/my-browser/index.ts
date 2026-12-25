@@ -77,6 +77,29 @@ async function targetOf(page: Page): Promise<string> {
   return targetInfo.targetId;
 }
 
+/**
+ * Has the browser go on drawing a page that another tab covers.
+ *
+ * On Linux it draws such a page about once a second, also when the page is told
+ * that it has the focus. Playwright waits for that at each step of the mouse, so
+ * a movement that takes half a second took half a minute. A page that is being
+ * filmed is drawn as if it was in sight. Unlike with `bringToFront()`, the person
+ * keeps the keyboard and the tab they are looking at.
+ *
+ * Nobody watches the film: it is one pixel, and the browser stops sending it when
+ * nobody says that it arrived. It ends with the page or with the connection.
+ */
+async function keepDrawing(page: Page): Promise<void> {
+  const session = await page.context().newCDPSession(page);
+  await session.send('Page.startScreencast', {
+    format: 'jpeg',
+    quality: 1,
+    maxWidth: 1,
+    maxHeight: 1,
+    everyNthFrame: 1000,
+  });
+}
+
 async function takeCareOf(
   { name, browser, targets }: Connection,
   cursor: InstallMouseHelperOptions | null,
@@ -89,6 +112,7 @@ async function takeCareOf(
   /** Who waits for the first page of a window. */
   const waiting = new Map<OurWindow, (page: Page) => void>();
   context.on('page', async (page) => {
+    keepDrawing(page).catch(() => undefined); // It closed meanwhile.
     if (waiting.size === 0) return;
     const target = await targetOf(page).catch(() => ''); // It closed meanwhile.
     const window = targets.windowOf(target);
