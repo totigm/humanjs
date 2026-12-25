@@ -9,6 +9,8 @@ export interface KeyboardContext {
   readonly personality: Personality;
   readonly rng: Rng;
   readonly speed: Speed;
+  /** Called once the field exists and has focus, before any text reaches it. */
+  readonly beforeInput?: (field: Locator) => Promise<void>;
 }
 
 /** Result of a typing action, returned to the caller for observability. */
@@ -51,11 +53,16 @@ export async function executeType(
   }
 
   if (ctx.speed === 'instant') {
+    if (ctx.beforeInput) {
+      await locator.focus();
+      await ctx.beforeInput(locator);
+    }
     await locator.pressSequentially(value, { delay: 0 });
     return { characters: value.length, typos: 0, corrections: 0 };
   }
 
   await locator.focus();
+  await ctx.beforeInput?.(locator);
 
   const plan = planTypeKeystrokes(value, ctx.personality.typing, ctx.rng, {
     personalitySpeed: ctx.personality.speed,
@@ -118,6 +125,7 @@ export async function executePaste(
   if (value.length === 0) return { characters: 0 };
   const locator = typeof target === 'string' ? ctx.page.locator(target) : target;
   await locator.focus();
+  await ctx.beforeInput?.(locator);
   await ctx.page.keyboard.insertText(value);
   return { characters: value.length };
 }

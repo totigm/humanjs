@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { relative } from 'node:path';
 import { cancel, intro, isCancel, multiselect, outro } from '@clack/prompts';
-import { installTarget } from './install';
+import { installTargets } from './install';
 import { ALL_TARGETS, parseArgs, TARGET_LABELS, type Target } from './targets';
 
 const HELP = `humanjs-skill — install the HumanJS coding-agent skill
@@ -67,13 +67,7 @@ async function main(): Promise<void> {
 
   const body = readBody();
   const cwd = process.cwd();
-  const written: string[] = [];
-  const skipped: Target[] = [];
-  for (const target of targets) {
-    const path = await installTarget(target, body, cwd, { global });
-    if (path === null) skipped.push(target);
-    else written.push(path);
-  }
+  const { written, skipped, failed } = await installTargets(targets, body, cwd, { global });
 
   // Global paths live outside the project, so show them absolute.
   const fmt = (p: string) => (global ? p : relative(cwd, p) || p);
@@ -88,7 +82,11 @@ async function main(): Promise<void> {
     lines.push('`npx @humanjs/skill --cursor`, or paste the skill into');
     lines.push('Cursor → Settings → Rules (User Rules).');
   }
-  outro(lines.join('\n'));
+  if (lines.length > 0) outro(lines.join('\n'));
+  for (const { target, reason } of failed) {
+    console.error(`[humanjs-skill] ${TARGET_LABELS[target]} was not installed: ${reason}`);
+  }
+  if (failed.length > 0) process.exitCode = 1;
 }
 
 main().catch((error) => {

@@ -12,10 +12,10 @@
  * else's site is worse than one that does slightly less on it.
  */
 
-import { chromium, createHuman, type Human, installMouseHelper } from '@humanjs/playwright';
-import { record } from '@humanjs/recorder';
+import { createHuman, type Human, installMouseHelper } from '@humanjs/playwright';
 import type { Page } from 'playwright';
 import { type CliOptions, DEFAULT_PERSONALITY, DEFAULT_SPEED } from '../args';
+import { launchBrowser, record } from '../browser';
 import { assertRecordFormat, exportRecording, recordNeedsFrames } from '../export';
 import { applyMedia } from '../media';
 
@@ -54,6 +54,9 @@ const HOVER_CANDIDATES = 30;
  * are covered is a page behind a modal — there is nothing to point at.
  */
 const HOVER_MISSES = 6;
+
+/** How long the closing hover may wait for its target before it is skipped. */
+const HOVER_TIMEOUT_MS = 2000;
 
 /**
  * First element a person looking at the page *right now* could put their
@@ -187,12 +190,20 @@ export async function tour(
     options.hoverTarget === undefined
       ? await firstHoverable(page, ['a[href]', 'button', '[role="button"]'])
       : options.hoverTarget;
-  if (hoverTarget) {
+  if (!hoverTarget) return { hoverTarget: null };
+  try {
+    // The target was there when it was picked, in `compare` by the other lane
+    // and seconds ago. A banner that has covered it since is not worth the
+    // usual half a minute of waiting, nor the recording. Set for the page
+    // because a hover takes no timeout of its own; nothing follows it here.
+    page.setDefaultTimeout(HOVER_TIMEOUT_MS);
     // Hover, never click: this runs on someone else's site and must not
     // navigate away, submit anything, or trigger a side effect.
     await human.hover(hoverTarget);
-    await human.sleep(700);
+  } catch {
+    return { hoverTarget: null };
   }
+  await human.sleep(700);
   return { hoverTarget };
 }
 
@@ -228,7 +239,7 @@ export async function runDemo(url: string, options: CliOptions): Promise<void> {
     return;
   }
 
-  const browser = await chromium.launch({ headless });
+  const browser = await launchBrowser({ headless });
   const startedAt = Date.now();
   try {
     const context = await browser.newContext({ viewport });

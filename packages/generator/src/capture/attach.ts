@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { BrowserContext } from 'playwright';
+import { NAV_INTENT, parseCapturedAction } from './parse';
 import type { CapturedAction } from './types';
 
 let injectedSource: string | null = null;
@@ -15,15 +16,6 @@ function loadInjectedScript(): string {
   return injectedSource;
 }
 
-function isCapturedAction(value: unknown): value is CapturedAction {
-  return (
-    typeof value === 'object' &&
-    value !== null &&
-    typeof (value as { type?: unknown }).type === 'string' &&
-    typeof (value as { params?: unknown }).params === 'object'
-  );
-}
-
 /**
  * A main-frame navigation within this window of the last in-page gesture
  * (pointerdown / keydown) is treated as a *consequence* of that gesture — a
@@ -34,9 +26,6 @@ function isCapturedAction(value: unknown): value is CapturedAction {
  * address bar — are still captured.
  */
 const NAV_AFTER_GESTURE_MS = 2500;
-
-/** Sentinel action the recorder pings on each gesture; bumps the clock, never a step. */
-const NAV_INTENT = '__navIntent';
 
 /**
  * Attach interaction capture to a browser context: expose the `__humanjsEmit`
@@ -55,8 +44,9 @@ export async function attachCapture(
   // user-driven navigation from one caused by an interaction we already logged.
   let lastGestureAt = 0;
 
-  await context.exposeBinding('__humanjsEmit', (_source, action: unknown) => {
-    if (!isCapturedAction(action)) return;
+  await context.exposeBinding('__humanjsEmit', (_source, payload: unknown) => {
+    const action = parseCapturedAction(payload);
+    if (action === null) return;
     lastGestureAt = Date.now();
     // Gesture pings only advance the clock — they aren't timeline steps.
     if (action.type === NAV_INTENT) return;
