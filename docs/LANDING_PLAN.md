@@ -17,7 +17,7 @@ A professional, cinematic first impression for HumanJS. Audience: AI agent build
 - **Motion**: Framer Motion for complex animations, CSS for simple transitions
 - **Code rendering**: Shiki at build time (no client runtime)
 - **Icons**: lucide-react (direct imports, tree-shaken)
-- **Video**: Mux or Cloudflare Stream for the hero (adaptive bitrate)
+- **Video**: one short, silent mp4 in `apps/web/public/video`, made by `pnpm demo:video`
 - **Analytics**: Vercel Analytics + Speed Insights
 
 ## Design system
@@ -157,7 +157,7 @@ Hero headline: `clamp(2.25rem, 8vw, 5rem)`.
 | Initial JS bundle | < 100KB gzipped |
 
 **Tactics:**
-- Video via Mux/Cloudflare Stream (adaptive bitrate, no `.mp4` in `/public`)
+- Video of about 1 MB, `preload="none"` behind a poster: nothing of it loads until it is on screen. Move to Mux/Cloudflare Stream if it ever grows past a few MB
 - Self-hosted fonts with `font-display: swap` and preload only Inter weight 400/700
 - Framer Motion split via dynamic imports — only loaded on motion components
 - Shiki at build time (zero client runtime cost)
@@ -169,7 +169,7 @@ Hero headline: `clamp(2.25rem, 8vw, 5rem)`.
 
 | Asset | Status | Blocker |
 |---|---|---|
-| Hero video (30s side-by-side) | Placeholder | Record after `feat/type` lands |
+| Hero video (side by side) | Done: `pnpm demo:video` | None |
 | Logo / wordmark | Missing | Need to design or commission |
 | Favicon set | Missing | Needs logo first |
 | OG image (1200×630) | Missing | Needs logo + tagline |
@@ -217,5 +217,4 @@ Hero headline: `clamp(2.25rem, 8vw, 5rem)`.
 ## Open questions
 
 - DNS: where is humanjs.dev currently pointed? Need to switch to Vercel before launch.
-- Hero video production: timing depends on `feat/type` shipping (typing in the comparison demo).
 - Logo: design in-house, commission, or wordmark-only for v1?

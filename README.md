@@ -25,6 +25,10 @@
   <sub>Curved cursor paths, typing with real rhythm, reading pauses. This GIF is not a mockup — it is a HumanJS session, recorded and exported by <code>@humanjs/recorder</code>. Regenerate it with <code>pnpm demo:readme</code>.</sub>
 </p>
 
+<p align="center">
+  <a href="https://humanjs.dev/#features"><b>Watch one script run both ways: Playwright next to HumanJS →</b></a>
+</p>
+
 ---
 
 ## Try it without a project

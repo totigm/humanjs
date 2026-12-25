@@ -43,6 +43,15 @@ function hiddenText(page: Page): Promise<string[]> {
   );
 }
 
+/** Collects what the page asks for of the video, from here on. */
+function videoRequests(page: Page): string[] {
+  const urls: string[] = [];
+  page.on('request', (request) => {
+    if (request.url().endsWith('.mp4')) urls.push(request.url());
+  });
+  return urls;
+}
+
 describe('the landing page', () => {
   it('loads without errors', async () => {
     const { page, errors } = await open({ reducedMotion: 'no-preference' });
@@ -82,6 +91,28 @@ describe('the landing page', () => {
     const { page } = await open({ javaScriptEnabled: false });
     // Polled: the entrance above the fold is CSS, and plays here too.
     await expect.poll(() => hiddenText(page), { timeout: 5_000 }).toEqual([]);
+    await page.context().close();
+  });
+
+  it('plays the side-by-side video once it is on screen, and loads none of it before', async () => {
+    const { page } = await open({ reducedMotion: 'no-preference' });
+    const requests = videoRequests(page);
+    const video = page.getByLabel(/^The same script/);
+    expect(await video.getAttribute('preload')).toBe('none');
+    expect(requests).toEqual([]);
+    await video.scrollIntoViewIfNeeded();
+    await expect.poll(() => requests.length).toBeGreaterThan(0);
+    await page.context().close();
+  });
+
+  it('leaves the side-by-side video to the visitor under reduced motion', async () => {
+    const { page } = await open({ reducedMotion: 'reduce' });
+    const requests = videoRequests(page);
+    const video = page.getByLabel(/^The same script/);
+    await video.scrollIntoViewIfNeeded();
+    await page.waitForTimeout(500);
+    expect(requests).toEqual([]);
+    expect(await video.getAttribute('controls')).not.toBeNull();
     await page.context().close();
   });
 });
