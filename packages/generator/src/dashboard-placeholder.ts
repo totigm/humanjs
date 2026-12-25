@@ -103,9 +103,13 @@ export const PLACEHOLDER_HTML = `<!doctype html>
         }
       }
 
-      var ws = new WebSocket((location.protocol === 'https:' ? 'wss://' : 'ws://') + location.host);
+      // The CLI puts this run's token in the fragment of the link it opens.
+      var ws = new WebSocket('ws://' + location.host + '/?token=' + location.hash.slice(1));
       ws.onopen = function () { dot.classList.add('on'); status.textContent = 'connected'; };
-      ws.onclose = function () { dot.classList.remove('on'); status.textContent = 'disconnected'; };
+      ws.onclose = function () {
+        dot.classList.remove('on');
+        status.textContent = 'disconnected - open the link the CLI printed';
+      };
       ws.onmessage = function (event) {
         try {
           var msg = JSON.parse(event.data);
@@ -115,6 +119,8 @@ export const PLACEHOLDER_HTML = `<!doctype html>
             code.textContent = msg.code || '';
           } else if (msg.type === 'exported') {
             saved.textContent = 'Saved ' + msg.path;
+          } else if (msg.type === 'exportFailed') {
+            saved.textContent = 'Export failed: ' + msg.error;
           }
         } catch (_) { /* ignore non-JSON frames */ }
       };

@@ -5,6 +5,8 @@ import {
   type Timeline,
   type TimelineEvent,
 } from '@humanjs/playwright';
+import type { Step } from './protocol';
+import { replayNote } from './replay-note';
 
 export type ExportFormat = 'spec' | 'script';
 
@@ -20,30 +22,30 @@ export interface ExportOptions {
   readonly playwright?: PlaywrightTestOptions;
 }
 
-// A `type`/`paste` step flagged secret (`params.secret = 'ENV_NAME'`) exports
-// its value as `process.env.ENV_NAME` instead of a literal. We can't make the
-// codegen emit a raw identifier directly, so we route the value through a
-// sentinel string and unquote it in the generated output.
-const ENV_PREFIX = '__HUMANJS_ENV__';
-const ENV_SENTINEL_RE = /['"]__HUMANJS_ENV__([A-Za-z0-9_]+)__['"]/g;
+/** A timeline event, with what the recorder knows about it when it comes from there. */
+export type ExportedEvent = TimelineEvent & Pick<Step, 'fieldValue' | 'outside'>;
 
-function sanitizeEnvName(name: string): string {
-  return name.replace(/[^A-Za-z0-9_]/g, '_');
+/** Event types no action has. The codegen writes them as a comment of their own. */
+const LEFT_OUT = { start: 'left-out', end: 'left-out-end' } as const;
+
+/**
+ * The events to generate code from. A step that will not replay gets a label
+ * that says why, and a mark before and after it for {@link commentOut}.
+ */
+function withNote(event: ExportedEvent): TimelineEvent[] {
+  const note = replayNote(event);
+  if (note === null) return [event];
+  const { label } = event.params;
+  const params = { ...event.params, label: label ? `${String(label)} (${note})` : note };
+  const mark = (type: string): TimelineEvent => ({ type, params: {}, tMs: 0, durationMs: 0 });
+  return [mark(LEFT_OUT.start), { ...event, params }, mark(LEFT_OUT.end)];
 }
 
-/** Replace the value of secret-flagged type/paste steps with an env sentinel. */
-function applySecrets(events: readonly TimelineEvent[]): TimelineEvent[] {
-  return events.map((event) => {
-    const secret = event.params.secret;
-    if ((event.type === 'type' || event.type === 'paste') && typeof secret === 'string' && secret) {
-      return { ...event, inputValue: `${ENV_PREFIX}${sanitizeEnvName(secret)}__` };
-    }
-    return event;
-  });
-}
-
-function restoreSecrets(code: string): string {
-  return code.replace(ENV_SENTINEL_RE, 'process.env.$1');
+/** Turn the calls between two marks into comments, and drop the marks. */
+function commentOut(code: string): string {
+  const mark = (type: string): string => `^ *// unsupported action: ${type}\\n`;
+  const marked = new RegExp(`${mark(LEFT_OUT.start)}([^]*?)${mark(LEFT_OUT.end)}`, 'gm');
+  return code.replace(marked, (_, calls: string) => calls.replace(/^( *)(?!\/\/| |$)/gm, '$1// '));
 }
 
 /** Pick the export format from an output filename. `.spec.ts` / `.test.ts` → spec. */
@@ -54,9 +56,12 @@ export function formatFromFilename(filename: string): ExportFormat {
 /**
  * Generate code from a captured timeline. Wraps the events in a `Timeline` with
  * the chosen personality/seed/speed and runs the shared `@humanjs/playwright`
- * codegen, then substitutes `process.env.*` for any secret-flagged values.
+ * codegen, which reads the value of a secret-flagged step from the environment.
+ *
+ * A step that will not replay is exported as a comment, under another that says
+ * why: it is part of what the person did, and theirs to finish by hand.
  */
-export function generateCode(events: readonly TimelineEvent[], options: ExportOptions): string {
+export function generateCode(events: readonly ExportedEvent[], options: ExportOptions): string {
   const timeline: Timeline = {
     version: 1,
     name: options.title,
@@ -64,11 +69,11 @@ export function generateCode(events: readonly TimelineEvent[], options: ExportOp
     seed: options.seed ?? null,
     speed: options.speed ?? 'human',
     durationMs: 0,
-    events: applySecrets(events),
+    events: events.flatMap(withNote),
   };
-  const code =
+  return commentOut(
     options.format === 'script'
       ? generateHumanJS(timeline)
-      : generatePlaywrightTest(timeline, options.playwright);
-  return restoreSecrets(code);
+      : generatePlaywrightTest(timeline, options.playwright),
+  );
 }

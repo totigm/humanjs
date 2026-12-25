@@ -1,13 +1,22 @@
-import { spawn } from 'node:child_process';
-import { rmSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, extname } from 'node:path';
-import ffmpegStatic from 'ffmpeg-static';
+import type { Pointer, TargetShift } from '@humanjs/core';
 import type { CaptureResult } from './capture';
-import { generateHumanJS, generatePlaywrightTest, type PlaywrightTestOptions } from './codegen';
+import {
+  generateHumanJS,
+  generatePlaywrightTest,
+  type HumanJSScriptOptions,
+  type PlaywrightTestOptions,
+} from './codegen';
+import { runFfmpeg } from './ffmpeg';
+import { resolveRecordingFormat } from './format';
+import type { ImageSize } from './image-size';
+import { replaceFile } from './output-file';
 
-export type { PlaywrightTestOptions } from './codegen';
+export type { HumanJSScriptOptions, PlaywrightTestOptions } from './codegen';
 export { generateHumanJS, generatePlaywrightTest } from './codegen';
+export { resolveFfmpeg } from './ffmpeg';
+export { type RecordingFormat, recordingNeedsFrames, resolveRecordingFormat } from './format';
 export type {
   RecordReplayOptions,
   ReplayOptions,
@@ -15,40 +24,7 @@ export type {
   ReplayStepResult,
   ReplayStepUpdate,
 } from './replay';
-export { recordReplay, replayTimeline } from './replay';
-
-// Safety net for captured-frame temp dirs: every live Recording registers
-// its dir here, and a single lazy `process.on('exit')` handler sweeps
-// whatever's left when the process ends. The OS would eventually reap
-// `os.tmpdir()` anyway, but cleaning on exit avoids the "100 demo runs and
-// now /tmp has 20GB of frames" failure mode. Explicit `dispose()` removes
-// from this set so we don't double-clean.
-const pendingFrameCleanups = new Set<string>();
-let exitHandlerInstalled = false;
-
-function ensureExitHandler(): void {
-  if (exitHandlerInstalled) return;
-  exitHandlerInstalled = true;
-  process.on('exit', () => {
-    for (const dir of pendingFrameCleanups) {
-      try {
-        // Sync rm — `process.on('exit')` can't await Promises. The dirs are
-        // small (frames already encoded into the user's output by now in
-        // most cases), so the blocking shutdown cost is negligible.
-        rmSync(dir, { recursive: true, force: true });
-      } catch {
-        // Swallow — exit-phase cleanup can race the OS or hit a perms
-        // issue we can't recover from anyway. Worst case: the OS reaps
-        // tmpdir on its own schedule.
-      }
-    }
-    pendingFrameCleanups.clear();
-  });
-}
-
-// `ffmpeg-static` returns the absolute path of a bundled ffmpeg binary at
-// require time, or `null` on platforms it can't support. We resolve once.
-const FFMPEG_PATH = ffmpegStatic as unknown as string | null;
+export { recordReplay, replayTimeline, timelineSecrets } from './replay';
 
 /**
  * Encoding quality preset. Picks the per-frame capture quality + the
@@ -92,6 +68,9 @@ interface QualityPreset {
   /** Target capture FPS — the polling rate for `page.screenshot()`. */
   readonly captureFps: number;
 }
+
+/** Quality of a recording that did not ask for one. */
+const DEFAULT_QUALITY: RecordingQuality = 'high';
 
 const QUALITY_PRESETS: Record<RecordingQuality, QualityPreset> = {
   fast: {
@@ -147,7 +126,7 @@ export function getCaptureSettingsForQuality(quality: RecordingQuality): {
 
 /** Options for {@link Recording.toVideo}. */
 export interface ToVideoOptions {
-  /** Encoding quality preset. Defaults to `'high'`. */
+  /** Encoding quality preset. Defaults to the one the recording was made with. */
   readonly quality?: RecordingQuality;
   /** Override CRF (0–51, lower = better). Defaults to the quality preset's CRF. */
   readonly crf?: number;
@@ -183,11 +162,25 @@ export interface TimelineEvent {
   /** Error message, present only if the action threw. */
   readonly error?: string;
   /**
+   * For `type` / `paste` into an empty field: what it held once the action was
+   * done, which is not always the text that went in — a page may reformat it.
+   * Exported tests assert it. Kept under the same rules as `inputValue`, and
+   * absent when the element has no value (contenteditable) or already had one,
+   * because where the new text lands then varies between runs.
+   */
+  readonly fieldValue?: string;
+  /**
    * For `type` / `paste`: the actual text written, captured when
    * `captureInputs` is on (the default). Omitted when capture is off or the
    * target is a password field (always masked). Flows into exported code.
    */
   readonly inputValue?: string;
+  /**
+   * Present only when the action's target moved while the cursor was on its
+   * way to it — one entry per re-aim. The action still landed on the right
+   * element; a person making the same reach would not have.
+   */
+  readonly targetShifts?: readonly TargetShift[];
 }
 
 /** Structured action timeline of a recording. */
@@ -195,9 +188,26 @@ export interface Timeline {
   readonly version: 1;
   /** Optional label for the recording (used as the generated test's title). */
   readonly name?: string;
+  /** The personality's name. On its own, it only identifies a built-in preset. */
   readonly personality: string;
-  readonly seed: string | null;
+  /** The whole personality, present when it is anything but an unmodified preset. */
+  readonly personalityProfile?: import('@humanjs/core').Personality;
+  readonly seed: number | string | null;
   readonly speed: string;
+  /**
+   * Present, as `'touch'`, when the session was pointing with a finger;
+   * absent for a mouse. Informational: a replay uses whatever pointer the
+   * page it runs on supports, so a timeline recorded on a phone context
+   * replays with a mouse on a desktop one, and the other way round.
+   */
+  readonly pointer?: Pointer;
+
+  /**
+   * The size of the page, when it had one of its own. Absent for a page that is
+   * as big as its window (`viewport: null`), and in timelines written before it
+   * was recorded.
+   */
+  readonly viewport?: { readonly width: number; readonly height: number };
   readonly durationMs: number;
   readonly events: readonly TimelineEvent[];
 }
@@ -206,8 +216,11 @@ export interface Timeline {
 export interface RecordingTimelineSource {
   readonly name?: string;
   readonly personality: string;
-  readonly seed: string | null;
+  readonly personalityProfile?: Timeline['personalityProfile'];
+  readonly seed: number | string | null;
   readonly speed: string;
+  readonly pointer?: Pointer;
+  readonly viewport?: Timeline['viewport'];
   readonly events: readonly TimelineEvent[];
 }
 
@@ -220,10 +233,9 @@ export interface RecordingTimelineSource {
  *
  * The video exporters are repeatable and interleavable — they read the
  * captured frames without consuming them. Calling `dispose()` is OPTIONAL:
- * the captured-frames temp dir is also swept by a `process.on('exit')`
- * handler installed on first use, so casual scripts can skip it entirely.
- * Call `dispose()` (or use `await using`) when you want to release the
- * frames proactively — long-running services, batch jobs, etc.
+ * the frames are also deleted when the process exits, so casual scripts can
+ * skip it entirely. Call `dispose()` (or use `await using`) when you want to
+ * release them sooner — long-running services, batch jobs, etc.
  */
 export class Recording {
   readonly #capture: CaptureResult | null;
@@ -234,6 +246,8 @@ export class Recording {
   // (`toVideo`, `toGif`) are repeatable and interleavable — they read the
   // same frame source, they don't consume it.
   #disposed = false;
+  /** How many exports have started, to give each its own working files. */
+  #exports = 0;
 
   constructor(
     capture: CaptureResult | null,
@@ -245,14 +259,6 @@ export class Recording {
     this.#windowStartMs = windowStartMs;
     this.#windowEndMs = windowEndMs;
     this.#timelineSource = timelineSource;
-
-    // Register the captured-frames dir for sweep-on-exit. If the user
-    // forgets to call `dispose()`, the process-exit handler still cleans
-    // it up — so casual scripts don't have to think about lifecycle.
-    if (capture !== null) {
-      pendingFrameCleanups.add(capture.dir);
-      ensureExitHandler();
-    }
   }
 
   /** Wall-clock duration of the recorded window. */
@@ -274,11 +280,45 @@ export class Recording {
       version: 1,
       ...(this.#timelineSource.name !== undefined ? { name: this.#timelineSource.name } : {}),
       personality: this.#timelineSource.personality,
+      ...(this.#timelineSource.personalityProfile
+        ? { personalityProfile: this.#timelineSource.personalityProfile }
+        : {}),
       seed: this.#timelineSource.seed,
       speed: this.#timelineSource.speed,
+      ...(this.#timelineSource.pointer === 'touch' ? { pointer: 'touch' as const } : {}),
+      ...(this.#timelineSource.viewport ? { viewport: this.#timelineSource.viewport } : {}),
       durationMs: this.durationMs,
       events: this.#timelineSource.events,
     };
+  }
+
+  /**
+   * Writes the recording to `outputPath` in the format its extension asks for:
+   *
+   * - `.mp4`, `.webm` — video, as {@link toVideo}
+   * - `.gif` — animated GIF, as {@link toGif}
+   * - `.json` — the timeline, as {@link toTimeline}
+   * - `.spec.ts`, `.test.ts` — a Playwright test, as {@link toPlaywright}
+   * - `.ts` — a HumanJS script, as {@link toHumanJS}
+   *
+   * An unsupported extension is refused before anything is written. Call the
+   * exporter itself when you need its options.
+   *
+   * @returns the resolved output path.
+   */
+  async save(outputPath: string): Promise<string> {
+    switch (resolveRecordingFormat(outputPath)) {
+      case 'video':
+        return this.toVideo(outputPath);
+      case 'gif':
+        return this.toGif(outputPath);
+      case 'timeline':
+        return this.toTimeline(outputPath);
+      case 'playwright':
+        return this.toPlaywright(outputPath);
+      case 'humanjs':
+        return this.toHumanJS(outputPath);
+    }
   }
 
   /**
@@ -286,85 +326,63 @@ export class Recording {
    * format is inferred from the extension — `.mp4` (H.264, re-encoded
    * with the configured quality) or `.webm` (VP9).
    *
+   * Encodes at the quality the recording was made with unless `options` says
+   * otherwise. An `.mp4` needs even sides, so an odd viewport loses its last
+   * column or row of pixels.
+   *
    * Repeatable and interleavable with `toGif()` — the frame source is read,
    * not consumed. Frames live until you call `dispose()` (or `await using`
-   * goes out of scope, or the process exits and the OS reaps `tmpdir`).
+   * goes out of scope, or the process exits).
    *
    * @returns the resolved output path.
    */
   async toVideo(outputPath: string, options: ToVideoOptions = {}): Promise<string> {
-    if (this.#disposed) {
-      throw new Error('Recording.toVideo() called after dispose() — the source frames are gone.');
-    }
-    if (this.#capture === null) {
-      throw new Error(
-        'Recording.toVideo() requires video capture, which was disabled for this recording. ' +
-          'Call `human.record(cb)` (default captures video) or pass `output` to ' +
-          "@humanjs/recorder's `record()`. `toTimeline()` and `.timeline` work without capture.",
-      );
-    }
-
-    const preset = QUALITY_PRESETS[options.quality ?? 'high'];
-    const crf = options.crf ?? preset.crf;
-    const ffmpegPreset = options.preset ?? preset.preset;
-    const tune = options.tune ?? preset.tune;
-
-    const { dir, frames, startedAtMs, stoppedAtMs } = this.#capture;
-    if (frames.length === 0) {
-      throw new Error(
-        'No frames were captured. The recording window may have been too short, ' +
-          'or the page may not have rendered any frames before the callback completed.',
-      );
-    }
-
-    await mkdir(dirname(outputPath), { recursive: true });
-
+    const capture = this.#requireFrames('toVideo');
     const ext = extname(outputPath).toLowerCase();
     if (ext !== '.mp4' && ext !== '.webm') {
       throw new Error(`Unsupported output extension: ${ext || '(none)'}. Use .mp4 or .webm.`);
     }
 
-    // Use a concat-demuxer file with per-frame duration so the assembled
-    // video matches the real-world capture timing. Handles uneven frame
-    // intervals from the polling loop.
-    const concatPath = `${dir}/concat.txt`;
-    const concatBody = buildConcatFile(frames, stoppedAtMs - startedAtMs);
-    await writeFile(concatPath, concatBody, 'utf8');
+    const preset = QUALITY_PRESETS[options.quality ?? capture.preset ?? DEFAULT_QUALITY];
+    const crf = options.crf ?? preset.crf;
+    const ffmpegPreset = options.preset ?? preset.preset;
+    const tune = options.tune ?? preset.tune;
 
-    const args: string[] = ['-y', '-f', 'concat', '-safe', '0', '-i', concatPath, '-vsync', 'vfr'];
+    const source = await this.#exportSource(capture);
+
+    // Frames arrive unevenly: a busy page is shot less often, and a still one
+    // is stored once however long it stays still. `fps` turns that into a
+    // constant rate by repeating the frame on screen, which costs the encoder
+    // next to nothing and is what makes the file last as long as the session.
+    // With a variable rate, the final still picture of a recording is cut off
+    // in players that trust the header.
+    const filters = [...source.filters, `fps=${capture.fps}`];
+    const args: string[] = ['-y', ...source.input];
 
     if (ext === '.mp4') {
-      args.push(
-        '-c:v',
-        'libx264',
-        '-pix_fmt',
-        'yuv420p',
-        '-crf',
-        String(crf),
-        '-preset',
-        ffmpegPreset,
-      );
+      // yuv420p stores colour for every second pixel, so h264 refuses an odd
+      // side. Cropping the spare pixel keeps the rest exactly as it was;
+      // scaling to fit would resample, and blur, the whole picture.
+      filters.push('crop=trunc(iw/2)*2:trunc(ih/2)*2:0:0');
+      args.push('-vf', filters.join(','));
+      args.push('-c:v', 'libx264', '-pix_fmt', 'yuv420p');
+      args.push('-crf', String(crf), '-preset', ffmpegPreset);
       if (tune) args.push('-tune', tune);
       args.push('-movflags', '+faststart');
     } else {
       // .webm via libvpx-vp9 — lossless friendly, good gradient handling.
+      args.push('-vf', filters.join(','));
+      args.push('-c:v', 'libvpx-vp9', '-pix_fmt', 'yuv420p');
+      args.push('-crf', String(crf), '-b:v', '0');
       args.push(
-        '-c:v',
-        'libvpx-vp9',
-        '-pix_fmt',
-        'yuv420p',
-        '-crf',
-        String(crf),
-        '-b:v',
-        '0',
         '-deadline',
         ffmpegPreset === 'fast' || ffmpegPreset === 'veryfast' ? 'realtime' : 'good',
       );
     }
 
-    args.push(outputPath);
-    await runFfmpeg(args);
-
+    await replaceFile(outputPath, (path) =>
+      runFfmpeg([...args, ...source.length, '-f', ext.slice(1), path]),
+    );
     return outputPath;
   }
 
@@ -380,71 +398,125 @@ export class Recording {
    * @returns the resolved output path.
    */
   async toGif(outputPath: string, options: ToGifOptions = {}): Promise<string> {
-    if (this.#disposed) {
-      throw new Error('Recording.toGif() called after dispose() — the source frames are gone.');
-    }
-    if (this.#capture === null) {
-      throw new Error(
-        'Recording.toGif() requires video capture, which was disabled for this recording. ' +
-          'Call `human.record(cb)` (default captures video) or pass `output` to ' +
-          "@humanjs/recorder's `record()`. `toTimeline()` and `.timeline` work without capture.",
-      );
-    }
-
-    const fps = options.fps ?? 15;
-    const width = options.width;
-
-    const { dir, frames, startedAtMs, stoppedAtMs } = this.#capture;
-    if (frames.length === 0) {
-      throw new Error(
-        'No frames were captured. The recording window may have been too short, ' +
-          'or the page may not have rendered any frames before the callback completed.',
-      );
-    }
-
-    await mkdir(dirname(outputPath), { recursive: true });
-
+    const capture = this.#requireFrames('toGif');
     const ext = extname(outputPath).toLowerCase();
     if (ext !== '.gif') {
       throw new Error(`Unsupported output extension: ${ext || '(none)'}. Use .gif.`);
     }
 
-    const concatPath = `${dir}/concat.txt`;
-    const concatBody = buildConcatFile(frames, stoppedAtMs - startedAtMs);
-    await writeFile(concatPath, concatBody, 'utf8');
+    const { fps = 15, width } = options;
+    const source = await this.#exportSource(capture);
 
-    // Filter graph: drop to the target fps, optionally scale, then run the
-    // standard split → palettegen → paletteuse pattern. `stats_mode=diff`
-    // weights changing pixels more heavily so the palette favors regions
-    // that actually move; Bayer dither at scale 5 is the usual sweet spot
-    // for screen content (sharp edges, large flat regions).
-    const filterSteps: string[] = [`fps=${fps}`];
+    const filterSteps: string[] = [...source.filters, `fps=${fps}`];
     if (width !== undefined) {
       filterSteps.push(`scale=${width}:-1:flags=lanczos`);
     }
     const preFilter = filterSteps.join(',');
-    const filterComplex =
-      `${preFilter},split [a][b]; ` +
-      `[a] palettegen=stats_mode=diff [p]; ` +
-      `[b][p] paletteuse=dither=bayer:bayer_scale=5`;
 
-    const args: string[] = [
+    // Two passes over the frames rather than one graph that splits them. The
+    // palette is only known once every frame has been seen, so a single graph
+    // has to hold all of them, uncompressed, until then: several gigabytes
+    // for a minute at 1080p.
+    //
+    // `stats_mode=diff` weights changing pixels more heavily so the palette
+    // favors regions that actually move. It does so by counting the colour a
+    // pixel changes *from*, which misses whatever is on screen at the end: a
+    // dialog that opens and stays would be painted in somebody else's colours.
+    // One extra frame that differs everywhere (it is transparent) makes the
+    // last picture count too. Bayer dither at scale 5 is the usual sweet spot
+    // for screen content (sharp edges, large flat regions).
+    const palettePath = `${source.name}-palette.png`;
+    await runFfmpeg([
       '-y',
-      '-f',
-      'concat',
-      '-safe',
-      '0',
-      '-i',
-      concatPath,
-      '-filter_complex',
-      filterComplex,
-      '-loop',
-      '0',
-      outputPath,
-    ];
-    await runFfmpeg(args);
+      ...source.input,
+      '-vf',
+      `${preFilter},format=rgba,tpad=stop=1:color=black@0,palettegen=stats_mode=diff`,
+      '-frames:v',
+      '1',
+      palettePath,
+    ]);
+    await replaceFile(outputPath, (path) =>
+      runFfmpeg([
+        '-y',
+        ...source.input,
+        '-i',
+        palettePath,
+        '-filter_complex',
+        `[0:v]${preFilter}[frames];[frames][1:v]paletteuse=dither=bayer:bayer_scale=5`,
+        '-loop',
+        '0',
+        ...source.length,
+        '-f',
+        'gif',
+        path,
+      ]),
+    );
 
     return outputPath;
+  }
+
+  /** The captured frames, or the reason this recording has none to export. */
+  #requireFrames(exporter: 'toGif' | 'toVideo'): CaptureResult {
+    if (this.#disposed) {
+      throw new Error(
+        `Recording.${exporter}() called after dispose() — the source frames are gone.`,
+      );
+    }
+    if (this.#capture === null) {
+      throw new Error(
+        `Recording.${exporter}() requires video capture, which was disabled for this recording. ` +
+          'Call `human.record(cb)` (default captures video) or pass a video or GIF `output` to ' +
+          "@humanjs/recorder's `record()`. `toTimeline()` and `.timeline` work without capture.",
+      );
+    }
+    if (this.#capture.frames.length === 0) {
+      throw new Error(
+        'No frames were captured. The recording window may have been too short, ' +
+          'or the page may not have rendered any frames before the callback completed.',
+      );
+    }
+    return this.#capture;
+  }
+
+  /**
+   * Describes the frames to ffmpeg: a list of files with how long each one
+   * stays on screen. Written once per export, under a name of its own, so two
+   * exports of one recording can run at the same time.
+   */
+  async #exportSource(capture: CaptureResult): Promise<{
+    /** Where this export can put its own working files; add an extension. */
+    readonly name: string;
+    readonly input: readonly string[];
+    /** Filters that make every frame the same size. They go before any other. */
+    readonly filters: readonly string[];
+    /**
+     * Output options that end the file when the recording ended. The list
+     * alone does not settle it: how long the final picture stays is something
+     * ffmpeg versions disagree on, and recent ones hold it twice.
+     */
+    readonly length: readonly string[];
+  }> {
+    this.#exports += 1;
+    const name = `${capture.dir}/export-${this.#exports}`;
+    const list = `${name}.txt`;
+    const totalMs = Math.max(1, capture.stoppedAtMs - capture.startedAtMs);
+    await writeFile(list, buildConcatFile(capture.frames, totalMs), 'utf8');
+    const canvas = canvasFor(capture.frames);
+    return {
+      name,
+      // ffmpeg starts its filters over when the size of the frames changes, and
+      // `fps` with them, which then forgets what it was in the middle of. The
+      // one filter that gets the frames as they come is told to expect that.
+      input: [
+        ...(canvas === null ? [] : ['-reinit_filter', '0']),
+        ...['-f', 'concat', '-safe', '0', '-i', list],
+      ],
+      filters:
+        canvas === null
+          ? []
+          : [`pad=${canvas.width}:${canvas.height}:(ow-iw)/2:(oh-ih)/2:eval=frame`],
+      length: ['-t', (totalMs / 1000).toFixed(3)],
+    };
   }
 
   /**
@@ -466,14 +538,17 @@ export class Recording {
    * writes it to `outputPath`. String selectors round-trip verbatim; typed
    * values are included when `captureInputs` was on (passwords masked).
    *
+   * `{ flow: true }` writes a flow for `npx @humanjs/cli run` instead, which
+   * opens the browser itself.
+   *
    * Independent of frame capture — works on timeline-only recordings and is
    * unaffected by `dispose()`.
    *
    * @returns the resolved output path.
    */
-  async toHumanJS(outputPath: string): Promise<string> {
+  async toHumanJS(outputPath: string, options?: HumanJSScriptOptions): Promise<string> {
     await mkdir(dirname(outputPath), { recursive: true });
-    await writeFile(outputPath, generateHumanJS(this.timeline), 'utf8');
+    await writeFile(outputPath, generateHumanJS(this.timeline, options), 'utf8');
     return outputPath;
   }
 
@@ -500,8 +575,8 @@ export class Recording {
    * and `toGif()` throw — but `toTimeline()` and the in-memory `timeline`
    * still work because those don't depend on the frames.
    *
-   * **Optional.** A process-exit handler also sweeps any un-disposed frame
-   * dirs, so casual scripts can skip this entirely. Call it explicitly when
+   * **Optional.** Frames that were not disposed are deleted when the process
+   * exits, so casual scripts can skip this entirely. Call it explicitly when
    * you want to release frames proactively (long-running services, batch
    * jobs, or anywhere you want predictable disk usage).
    *
@@ -520,12 +595,7 @@ export class Recording {
    */
   async dispose(): Promise<void> {
     if (this.#disposed) return;
-    if (this.#capture !== null) {
-      await this.#capture.cleanup();
-      // Only unregister from the exit-sweep AFTER cleanup succeeds — if
-      // cleanup throws, the sweep stays armed as a last-resort fallback.
-      pendingFrameCleanups.delete(this.#capture.dir);
-    }
+    await this.#capture?.cleanup();
     this.#disposed = true;
   }
 
@@ -535,11 +605,38 @@ export class Recording {
 }
 
 /**
+ * The size of a video of these frames: room for the widest and for the tallest,
+ * so that a page that changed size on the way is shown whole and at its own
+ * scale. Null when they are all alike and there is nothing to do.
+ */
+function canvasFor(frames: CaptureResult['frames']): ImageSize | null {
+  const sizes = frames.flatMap(({ size }) => size ?? []);
+  const canvas = sizes.reduce(
+    (room, { width, height }) => ({
+      width: Math.max(room.width, width),
+      height: Math.max(room.height, height),
+    }),
+    { width: 0, height: 0 },
+  );
+  const fills = ({ width, height }: ImageSize): boolean =>
+    width === canvas.width && height === canvas.height;
+  if (sizes.every(fills)) return null;
+  // Colour is stored for every second pixel, and `pad` would round an odd side
+  // down, to less than the frame it has to hold.
+  const even = (side: number): number => side + (side % 2);
+  return { width: even(canvas.width), height: even(canvas.height) };
+}
+
+/**
  * Builds an ffmpeg concat-demuxer file describing each captured frame and
  * its duration in seconds. The last frame's duration is the gap to the
- * stop timestamp.
+ * stop timestamp, and the first one is on screen from the very start: if it
+ * came late there is nothing else to show before it, and leaving the gap out
+ * would make the file shorter than the recording.
+ *
+ * Exported for its tests, not part of the package's API.
  */
-function buildConcatFile(
+export function buildConcatFile(
   frames: readonly { readonly path: string; readonly tMs: number }[],
   totalMs: number,
 ): string {
@@ -548,7 +645,8 @@ function buildConcatFile(
     const frame = frames[i] as { readonly path: string; readonly tMs: number };
     const next = frames[i + 1];
     const nextTMs = next ? next.tMs : totalMs;
-    const durationS = Math.max(0.001, (nextTMs - frame.tMs) / 1000);
+    const fromMs = i === 0 ? 0 : frame.tMs;
+    const durationS = Math.max(0.001, (nextTMs - fromMs) / 1000);
     lines.push(`file '${frame.path.replaceAll("'", "'\\''")}'`);
     lines.push(`duration ${durationS.toFixed(6)}`);
   }
@@ -559,27 +657,4 @@ function buildConcatFile(
     lines.push(`file '${last.path.replaceAll("'", "'\\''")}'`);
   }
   return `${lines.join('\n')}\n`;
-}
-
-function runFfmpeg(args: readonly string[]): Promise<void> {
-  if (!FFMPEG_PATH) {
-    return Promise.reject(
-      new Error(
-        'ffmpeg-static did not bundle a binary for this platform. ' +
-          'Install system ffmpeg and set FFMPEG_PATH, or run on a supported platform.',
-      ),
-    );
-  }
-  return new Promise<void>((resolve, reject) => {
-    const proc = spawn(FFMPEG_PATH, [...args]);
-    let stderr = '';
-    proc.stderr?.on('data', (chunk: Buffer) => {
-      stderr += chunk.toString();
-    });
-    proc.on('error', reject);
-    proc.on('close', (code) => {
-      if (code === 0) resolve();
-      else reject(new Error(`ffmpeg exited with code ${code}\n${stderr.trim()}`));
-    });
-  });
 }

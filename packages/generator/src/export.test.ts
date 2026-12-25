@@ -54,21 +54,19 @@ describe('generateCode', () => {
     expect(out).toContain("personality: 'distracted',");
   });
 
-  it('substitutes process.env for a secret-flagged field (unquoted)', () => {
+  it('reads a secret-flagged field from the environment', () => {
     const out = generateCode([ev('type', { target: '#token', secret: 'API_TOKEN' }, 'shhh')], {
       format: 'spec',
     });
-    expect(out).toContain('process.env.API_TOKEN');
+    expect(out).toContain("await human.type('#token', fromEnv('API_TOKEN'));");
     expect(out).not.toContain('shhh');
-    expect(out).not.toContain('__HUMANJS_ENV__');
-    expect(out).not.toContain("'process.env.API_TOKEN'");
   });
 
-  it('substitutes env even when the password value was masked', () => {
+  it('does so even when the password value was masked', () => {
     const out = generateCode([ev('type', { target: '#pw', secret: 'APP_PASSWORD' })], {
       format: 'spec',
     });
-    expect(out).toContain('process.env.APP_PASSWORD');
+    expect(out).toContain("fromEnv('APP_PASSWORD')");
   });
 
   it('renders user assertions through the shared codegen', () => {
@@ -77,5 +75,45 @@ describe('generateCode', () => {
       { format: 'spec' },
     );
     expect(out).toContain("await expect(page).toHaveURL('/done');");
+  });
+
+  it('exports a step that will not replay as a comment, under one that says why', () => {
+    const out = generateCode(
+      [
+        {
+          ...ev('click', { target: '#pay', label: 'pay' }),
+          outside: { place: 'iframe', url: 'https://pay.example/' },
+        },
+        ev('click', { target: '#next' }),
+      ],
+      { format: 'script' },
+    );
+    expect(out).toContain("\n  await human.click('#next');\n");
+    expect(out).toMatch(
+      /\/\/ pay \(recorded in an iframe \(pay\.example\), will not replay.*\n {2}\/\/ await human\.click\('#pay'\);\n/,
+    );
+  });
+
+  it('leaves the assertion of a step that will not replay out with it', () => {
+    const typed = ev('type', { target: '#card' }, 'line\n  await human.click("#x");');
+    const outside = { place: 'iframe', url: 'https://pay.example/' } as const;
+    const out = generateCode([{ ...typed, outside, fieldValue: 'x' }], { format: 'spec' });
+    const live = out.split('\n').filter((line) => /^ *await /.test(line));
+    expect(live).toEqual([]);
+    expect(out).toMatch(/\/\/ await human\.type\('#card'/);
+  });
+
+  it('names the files of an upload that has no paths yet, and uses the paths once it has', () => {
+    const upload = { target: '#f', names: ['a.png'], files: ['a.png'] };
+    const pending = generateCode([ev('upload', { ...upload, unresolved: ['files'] })], {
+      format: 'script',
+    });
+    expect(pending).toMatch(/\/\/ choose the file.*\n {2}\/\/ .*\bupload\b.*a\.png/);
+
+    const chosen = generateCode([ev('upload', { ...upload, files: ['./fixtures/a.png'] })], {
+      format: 'script',
+    });
+    expect(chosen).toContain("await human.upload('#f', ['./fixtures/a.png']);");
+    expect(chosen).not.toContain('choose the file');
   });
 });

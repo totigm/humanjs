@@ -13,7 +13,7 @@
   <a href="https://www.npmjs.com/package/@humanjs/playwright"><img alt="npm" src="https://img.shields.io/npm/v/@humanjs/playwright"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="#license"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/playwright"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
   <a href="https://github.com/totigm/humanjs/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/totigm/humanjs?style=flat"></a>
 </p>
 
@@ -87,16 +87,16 @@ const human = await createHuman(page, {
   speed: 'human',          // human | fast | instant
 });
 
-await human.goto('https://example.com');
-await human.click('Sign in');
-await human.type('Email', 'gonzalo@example.com');
-await human.paste('Password', process.env.PW!);
-await human.check('Remember me');
-await human.read('Welcome back');
+await human.goto('https://your-app.com/login');
+await human.type(page.getByLabel('Email'), 'gonzalo@example.com');
+await human.paste(page.getByLabel('Password'), process.env.PW!);
+await human.check(page.getByLabel('Remember me'));
+await human.click(page.getByRole('button', { name: 'Sign in' }));
+await human.read(page.getByText('Welcome back'));
 await human.scroll('natural');
 ```
 
-Everything that's not specified humanizes by default. Selectors prefer accessible names and roles over CSS. Determinism via `seed`. CI-friendly via `speed: 'instant'`.
+Everything that's not specified humanizes by default. A target is a Playwright `Locator`, or any selector string `page.locator()` accepts: `'role=button[name="Sign in"]'`, `'text=Welcome back'`, `'#email'`. Prefer roles and accessible names, which is how a person finds things. Determinism via `seed`. CI-friendly via `speed: 'instant'`.
 
 ## Personalities
 
@@ -148,9 +148,9 @@ Drops the HumanJS skill into your project (`.claude/skills/`, `.cursor/rules/`, 
 
 ```ts
 const recording = await human.record(async () => {
-  await human.goto('/checkout');
-  await human.click('Buy now');
-  await human.type('Card number', '4242424242424242');
+  await human.goto('https://your-app.com/checkout');
+  await human.type('role=textbox[name="Card number"]', '4242424242424242');
+  await human.click('role=button[name="Buy now"]');
 });
 
 await recording.toVideo('checkout.mp4');          // mp4 / webm of the session
@@ -159,6 +159,8 @@ await recording.toTimeline('checkout.json');      // structured JSON for analysi
 await recording.toHumanJS('checkout.ts');         // runnable HumanJS script
 await recording.toPlaywright('checkout.spec.ts'); // @playwright/test spec (humanized)
 ```
+
+Video and GIF need ffmpeg, which `@humanjs/playwright` does not install for you: `npm install ffmpeg-static`, or [another way to provide it](./packages/playwright/README.md#getting-ffmpeg). The other formats need nothing.
 
 Replay a recorded timeline against a live page — driven through the same humanized
 primitives, with per-step pass/fail and stop-at-first-failure (no `@playwright/test` needed):
@@ -189,8 +191,9 @@ Or one-call for the simple case (browser/page lifecycle handled for you):
 import { record } from '@humanjs/recorder';
 
 await record({ output: 'demo.mp4' }, async (human) => {
-  await human.click('a');
+  await human.goto('https://your-app.com');
   await human.type('#search', 'humanjs');
+  await human.press('Enter');
 });
 ```
 
@@ -205,7 +208,7 @@ npx @humanjs/generator https://your-app.com
 - **reorder** (drag), **relabel**, and **delete** steps, and edit captured values
 - pick a **selector** per step from the ranked candidates
 - **point-and-add assertions** (`toBeVisible` / `toHaveText` / `toHaveURL`)
-- mark a field as a **secret** so it exports as `process.env.X` (passwords are always masked)
+- mark a field as a **secret** so the exported code reads it from an environment variable (passwords are always masked)
 - switch the **personality** (`careful` / `fast` / `distracted` / `precise`)
 
 Hit **Run** to replay the recording in a fresh window and watch each step go green or red — verify it passes before you export. When it looks right, export a `@playwright/test` spec (`.spec.ts`) or a standalone HumanJS script (`.ts`) — it runs through the same codegen the library ships, so generated tests stay in lockstep — or export an **`.mp4` / `.gif`** of the clean replayed flow for a demo or tutorial.
@@ -219,7 +222,7 @@ import { test, expect } from '@humanjs/playwright/test';
 
 test('checkout flow', async ({ human, page }) => {
   await human.goto('/');
-  await human.click('Buy now');
+  await human.click(page.getByRole('button', { name: 'Buy now' }));
   await expect(page).toHaveURL(/checkout/);
 });
 ```
@@ -238,7 +241,7 @@ test('checkout flow', async ({ page }) => {
     speed: process.env.CI ? 'instant' : 'human',
   });
   await human.goto('/');
-  await human.click('Buy now');
+  await human.click(page.getByRole('button', { name: 'Buy now' }));
   await expect(page).toHaveURL(/checkout/);
 });
 ```
@@ -291,8 +294,8 @@ ghost-cursor pioneered humanized mouse paths and is excellent at what it does. H
 - [x] Visual generator (`@humanjs/generator`)
 - [x] CLI (`@humanjs/cli`) — try it on any page with no project
 - [x] Plugin system + community personality authoring (`@yourname/personality-*`)
+- [x] Touch on mobile contexts: taps, swipes, and no hover
 - [ ] Recipes (`@humanjs/recipes`) for common flows
-- [ ] Touch / mobile humanization
 - [ ] Puppeteer adapter (`@humanjs/puppeteer`)
 
 See [`ROADMAP.md`](./ROADMAP.md) for what is in flight, what is blocked upstream, and what will never be built.
