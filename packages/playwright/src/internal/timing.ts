@@ -16,6 +16,17 @@ export function sleep(ms: number): Promise<void> {
  */
 const MAX_CATCH_UP_MS = 50;
 
+/** Paces a run of steps, see {@link createPacer}. */
+export interface Pacer {
+  /** Waits until `ms` after the moment the previous step was due. */
+  (ms: number): Promise<void>;
+  /**
+   * Whether a step `ms` after the previous one is due by now. One that is
+   * counts as taken, for a caller that is late and does several at once.
+   */
+  isDue(ms: number): boolean;
+}
+
 /**
  * Paces a run of steps against the clock. The returned function waits until
  * `ms` after the moment the previous step was due, not after it finished.
@@ -23,14 +34,23 @@ const MAX_CATCH_UP_MS = 50;
  * Every step is a round trip to the browser, and one that moves the mouse or
  * turns the wheel takes a whole frame. Sleeping the full planned delay on top
  * of each made long runs take up to several times what was planned.
+ *
+ * `heldMs` is how long something other than the page can hold a step up. That
+ * much more is made up for, by steps that go out together: see `isDue`.
  */
-export function createPacer(): (ms: number) => Promise<void> {
+export function createPacer(heldMs = 0): Pacer {
   let due = performance.now();
-  return (ms) => {
+  const pace = (ms: number) => {
     const now = performance.now();
-    due = Math.max(due + ms, now - MAX_CATCH_UP_MS);
+    due = Math.max(due + ms, now - MAX_CATCH_UP_MS - heldMs);
     return sleep(due - now);
   };
+  const isDue = (ms: number) => {
+    if (due + ms > performance.now()) return false;
+    due += ms;
+    return true;
+  };
+  return Object.assign(pace, { isDue });
 }
 
 /**

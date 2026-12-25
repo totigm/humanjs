@@ -10,11 +10,12 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import ffmpegStatic from 'ffmpeg-static';
 import { type Browser, chromium, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createHuman, type Human } from '../index';
+import { Recording } from './index';
 
 /**
  * Whether the exported file is the recording: right size, right length, and
@@ -75,6 +76,47 @@ async function colorAt(path: string, atMs: number): Promise<'blue' | 'red'> {
   const [r, , b] = stdout;
   if (r === undefined || b === undefined) throw new Error(`no frame at ${atMs}ms in ${path}`);
   return r > b ? 'red' : 'blue';
+}
+
+/** The average colour of the very last frame in the file. */
+async function lastColor(path: string): Promise<'blue' | 'red'> {
+  const { stdout } = await ffmpeg([
+    ...['-i', path, '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'],
+  ]);
+  const [r = 0, , b = 0] = stdout.subarray(-3);
+  return r > b ? 'red' : 'blue';
+}
+
+/** `count` pictures in `dir`, from dark to light. */
+async function grays(dir: string, count: number): Promise<string[]> {
+  await ffmpeg([
+    ...['-f', 'lavfi', '-i', 'nullsrc=s=64x64:r=60'],
+    ...['-vf', `geq=lum=20+N*200/${count}:cb=128:cr=128`, '-frames:v', String(count)],
+    join(dir, '%d.png'),
+  ]);
+  return Array.from({ length: count }, (_, i) => join(dir, `${i + 1}.png`));
+}
+
+/** How light each frame of the file is, in order. */
+async function lightness(path: string): Promise<number[]> {
+  const { stdout } = await ffmpeg([
+    ...['-i', path, '-vf', 'scale=1:1', '-f', 'rawvideo', '-pix_fmt', 'gray', '-'],
+  ]);
+  return [...stdout];
+}
+
+/** A recording made of these pictures. */
+function recordingOf(
+  frames: { path: string; tMs: number }[],
+  durationMs: number,
+  fps = 30,
+): Recording {
+  const capture = {
+    ...{ dir: dirname(frames[0]?.path ?? ''), frames, fps, format: 'png' as const },
+    ...{ startedAtMs: 0, stoppedAtMs: durationMs, droppedFrames: 0, cleanup: async () => {} },
+  };
+  const settings = { personality: 'careful', seed: null, speed: 'human' as const };
+  return new Recording(capture, 0, durationMs, { ...settings, events: [] });
 }
 
 describe('exported video (integration)', { timeout: 60_000 }, () => {
@@ -156,6 +198,69 @@ describe('exported video (integration)', { timeout: 60_000 }, () => {
       );
     }
     await rec.dispose();
+  });
+
+  it.each([
+    ['just before the end', 983],
+    ['at the end', 1000],
+    // The closing shot is taken when the recording has been told to end.
+    ['after the end', 1100],
+  ])('shows a last frame that came %s, at any frame rate', async (_when, tMs) => {
+    const { page, paintBlue } = await redPage();
+    const frames = await mkdtemp(join(dir, 'late-'));
+    const red = join(frames, 'red.jpg');
+    const blue = join(frames, 'blue.jpg');
+    await page.screenshot({ path: red });
+    await paintBlue();
+    await page.screenshot({ path: blue });
+    await page.context().close();
+    const pictures = [
+      { path: red, tMs: 0 },
+      { path: blue, tMs },
+    ];
+    const rec = recordingOf(pictures, 1000);
+
+    const files = ['mp4', 'webm', 'gif', '5fps.gif', '1fps.gif'].map((ext) =>
+      join(frames, `late.${ext}`),
+    );
+    const [mp4 = '', webm = '', gif = '', slowGif = '', slowestGif = ''] = files;
+    await rec.toVideo(mp4);
+    await rec.toVideo(webm);
+    await rec.toGif(gif);
+    await rec.toGif(slowGif, { fps: 5 });
+    await rec.toGif(slowestGif, { fps: 1 });
+
+    expect(await Promise.all(files.map(lastColor))).toEqual(files.map(() => 'blue'));
+    expect(rec.durationMs).toBe(1000);
+  });
+
+  it.each([30, 60])('keeps every picture of a page that changes %d times a second', async (fps) => {
+    const pictures = await grays(await mkdtemp(join(dir, 'busy-')), 60);
+    const frames = pictures.map((path, i) => ({ path, tMs: Math.round((i * 1000) / fps) }));
+    const rec = recordingOf(frames, 60_000 / fps, fps);
+    const files = { mp4: join(dir, `busy-${fps}.mp4`), gif: join(dir, `busy-${fps}.gif`) };
+    await rec.toVideo(files.mp4, { crf: 0 });
+    // A GIF counts in hundredths of a second, and players stop at 50.
+    await rec.toGif(files.gif, { fps: Math.min(fps, 50) });
+
+    expect(new Set(await lightness(files.mp4)).size).toBe(60);
+    expect(new Set(await lightness(files.gif)).size).toBe(Math.min(fps, 50) === fps ? 60 : 50);
+  });
+
+  it('goes on after a page that stood still for most of an hour', async () => {
+    const pictures = await grays(await mkdtemp(join(dir, 'still-')), 4);
+    const stillMs = 46 * 60_000;
+    const frames = pictures.map((path, i) => ({
+      path,
+      tMs: i === 0 ? 0 : stillMs + (i - 1) * 5000,
+    }));
+    const path = join(dir, 'still.gif');
+    await recordingOf(frames, stillMs + 15_000).toGif(path, { fps: 1 });
+
+    const [first, ...changes] = (await lightness(path)).filter((now, i, all) => now !== all[i - 1]);
+    expect(changes).toHaveLength(3);
+    expect(changes.every((now) => now > (first ?? 255))).toBe(true);
+    expectDuration(await probe(path), stillMs + 15_000);
   });
 
   it('shows all of a page that changes size on the way', async () => {

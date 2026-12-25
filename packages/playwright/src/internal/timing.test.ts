@@ -37,4 +37,29 @@ describe('createPacer', () => {
     // 50ms of the five seconds is made up for, and then the rhythm is back.
     expect(times).toEqual([100, 5100, 5150, 5250, 5350, 5450]);
   });
+
+  it('makes up for as much more as it is told a step can be held up', async () => {
+    const pace = createPacer(300);
+    const startedAt = performance.now();
+    await pace(0);
+    vi.advanceTimersByTime(340);
+    await pace(20);
+    expect(performance.now() - startedAt).toBe(340);
+    // On the clock it started with: this one was due at 40.
+    expect(pace.isDue(20)).toBe(true);
+  });
+
+  it('says which steps are due, and counts them as taken', async () => {
+    const pace = createPacer();
+    await pace(0);
+    vi.advanceTimersByTime(45);
+    expect([pace.isDue(20), pace.isDue(20), pace.isDue(20)]).toEqual([true, true, false]);
+
+    // The third is still ahead, where it always was.
+    const startedAt = performance.now();
+    const third = pace(20);
+    await vi.runAllTimersAsync();
+    await third;
+    expect(performance.now() - startedAt).toBe(15);
+  });
 });

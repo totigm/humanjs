@@ -585,10 +585,10 @@ export interface Human {
    * Records `fn`'s actions. Returns a {@link Recording} you can export
    * to mp4/webm video (`toVideo`), JSON timeline (`toTimeline`), or both.
    *
-   * By default, frames are captured from the browser via timer-polled
-   * `page.screenshot()` — fully controllable quality, not limited by
-   * Playwright's recordVideo bitrate ceiling. Pass `{ video: false }` to
-   * skip capture entirely (timeline-only mode, zero video overhead).
+   * By default, frames are screenshots taken on a timer — fully controllable
+   * quality, not limited by Playwright's recordVideo bitrate ceiling. Pass
+   * `{ video: false }` to skip capture entirely (timeline-only mode, zero
+   * video overhead).
    *
    * Plugins observe `'record'` in `beforeAction` / `afterAction` so
    * recording shows up alongside the other primitives in observability
