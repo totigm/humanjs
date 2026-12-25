@@ -88,17 +88,21 @@ export async function withMyBrowser<T>(
   const { name, browser, openWindow, disconnect } = await connect(options.myBrowser);
   const [context] = browser.contexts();
 
-  // Playwright's own `close` ends the connection to a browser it did not start,
-  // and our window would stay. A flow that calls it means the window.
+  // A flow may close the browser or the context, which closes our window and
+  // ends the connection. That looks the same as when the person takes them away.
   let hasLeft = false;
-  const endConnection = browser.close.bind(browser);
+  for (const closable of [browser, context]) {
+    if (!closable) continue;
+    const close = closable.close.bind(closable);
+    closable.close = (why) => {
+      hasLeft = true;
+      return close(why);
+    };
+  }
   const leave = (): Promise<void> => {
     hasLeft = true;
-    browser.close = endConnection; // `disconnect` calls it.
     return disconnect();
   };
-  browser.close = leave;
-  if (context) context.close = leave;
   const isClosed = closeBeforeExit(leave);
 
   // An error that nobody catches ends the process as it is, and one `await`
