@@ -2,6 +2,7 @@ import type { Locator, Page } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
 import { createHuman } from '../index';
 import { actionable, actionablePage } from '../internal/mock-actions';
+import { mockScroller } from '../internal/mock-scroll';
 
 interface MockBoundingBox {
   readonly x: number;
@@ -329,11 +330,13 @@ describe('human.click', () => {
       // this — boundingBox responses flip as soon as a wheel event lands.
       const offViewportBox: MockBoundingBox = { x: 100, y: 2000, width: 80, height: 30 };
       const inViewportBox: MockBoundingBox = { x: 100, y: 0, width: 80, height: 30 };
-      let scrolled = false;
+      const scroller = mockScroller({ viewport: 720, total: 3000 });
       const wheelCalls: Array<{ dx: number; dy: number }> = [];
 
       const locator: MockLocator = {
-        boundingBox: vi.fn(() => Promise.resolve(scrolled ? inViewportBox : offViewportBox)),
+        boundingBox: vi.fn(() =>
+          Promise.resolve(scroller.position > 0 ? inViewportBox : offViewportBox),
+        ),
         click: vi.fn().mockResolvedValue(undefined),
         scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
       };
@@ -343,13 +346,13 @@ describe('human.click', () => {
       const page = {
         goto: vi.fn().mockResolvedValue(null),
         locator: vi.fn(() => locator),
-        evaluate: vi.fn().mockResolvedValue({ current: 0, viewport: 720, total: 3000 }),
+        evaluate: scroller.evaluate,
         mouse: {
           move: mouseMove,
           click: mouseClick,
           wheel: vi.fn().mockImplementation((dx: number, dy: number) => {
             wheelCalls.push({ dx, dy });
-            scrolled = true;
+            scroller.position += dy;
             return Promise.resolve();
           }),
         },
@@ -802,12 +805,12 @@ describe('human.click', () => {
       // y=615 in a 720-tall viewport): individually in view, but the curve
       // from (90, 615) → (790, 615) at curvature 0.4 reaches ±280 px
       // perpendicular → maxY ≈ 895, well past the 720 bottom edge.
-      let scrolled = false;
+      const scroller = mockScroller({ viewport: 720, total: 2000 });
       const makeLowLocator = (x: number): MockLocator => {
         const lowBox: MockBoundingBox = { x, y: 600, width: 100, height: 30 };
         const liftedBox: MockBoundingBox = { x, y: 200, width: 100, height: 30 };
         return {
-          boundingBox: vi.fn(() => Promise.resolve(scrolled ? liftedBox : lowBox)),
+          boundingBox: vi.fn(() => Promise.resolve(scroller.position > 0 ? liftedBox : lowBox)),
           click: vi.fn().mockResolvedValue(undefined),
           scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
         };
@@ -821,13 +824,13 @@ describe('human.click', () => {
       const page = {
         goto: vi.fn().mockResolvedValue(null),
         locator: vi.fn((selector: string) => (selector === 'source' ? fromLocator : toLocator)),
-        evaluate: vi.fn().mockResolvedValue({ current: 0, viewport: 720, total: 2000 }),
+        evaluate: scroller.evaluate,
         mouse: {
           move: vi.fn().mockResolvedValue(undefined),
           click: vi.fn().mockResolvedValue(undefined),
           wheel: vi.fn().mockImplementation((dx: number, dy: number) => {
             wheelCalls.push({ dx, dy });
-            scrolled = true;
+            scroller.position += dy;
             return Promise.resolve();
           }),
           down: vi.fn().mockResolvedValue(undefined),
@@ -901,16 +904,16 @@ describe('human.click', () => {
     // triggers Chrome's edge-scroll-during-drag.
 
     it('shifts a raw Point `to` by the resolve-time auto-scroll delta', async () => {
-      // Stateful mock: scrollY starts at 0, increments whenever wheel
-      // fires. The locator returns a box below the fold while scrollY is
-      // 0, then a centered box once any scroll has happened — modeling
+      // Stateful mock: the position starts at 0 and follows the wheel. The
+      // locator returns a box below the fold while it is 0, then a centered
+      // box once any scroll has happened — modeling
       // `readBoxWithAutoScroll`'s effect on a previously off-viewport
       // element.
-      let scrollY = 0;
+      const scroller = mockScroller({ viewport: 720, total: 2000 });
       const offViewBox: MockBoundingBox = { x: 50, y: 900, width: 100, height: 30 };
       const inViewBox: MockBoundingBox = { x: 50, y: 350, width: 100, height: 30 };
       const locator: MockLocator = {
-        boundingBox: vi.fn(() => Promise.resolve(scrollY > 0 ? inViewBox : offViewBox)),
+        boundingBox: vi.fn(() => Promise.resolve(scroller.position > 0 ? inViewBox : offViewBox)),
         click: vi.fn().mockResolvedValue(undefined),
         scrollIntoViewIfNeeded: vi.fn().mockResolvedValue(undefined),
       };
@@ -918,15 +921,7 @@ describe('human.click', () => {
       const page = {
         goto: vi.fn().mockResolvedValue(null),
         locator: vi.fn(() => locator),
-        // Dispatch by function source: `executeScroll`'s geometry read
-        // mentions `documentElement` (for `scrollHeight`); all other
-        // `evaluate` calls in this drag path just read `window.scrollY`.
-        evaluate: vi.fn((fn: () => unknown) => {
-          if (fn.toString().includes('documentElement')) {
-            return Promise.resolve({ current: scrollY, viewport: 720, total: 2000 });
-          }
-          return Promise.resolve(scrollY);
-        }),
+        evaluate: scroller.evaluate,
         mouse: {
           move: vi.fn((x: number, y: number) => {
             moveCalls.push({ x, y });
@@ -934,7 +929,7 @@ describe('human.click', () => {
           }),
           click: vi.fn().mockResolvedValue(undefined),
           wheel: vi.fn((_dx: number, dy: number) => {
-            scrollY += dy;
+            scroller.position += dy;
             return Promise.resolve();
           }),
           down: vi.fn().mockResolvedValue(undefined),
@@ -957,16 +952,16 @@ describe('human.click', () => {
       await human.drag('source', { x: 800, y: originalTargetY });
 
       // Auto-scroll fired during the element resolve.
-      expect(scrollY).toBeGreaterThan(0);
+      expect(scroller.position).toBeGreaterThan(0);
 
       // The final cursor position (last `mouse.move` before `mouse.up`)
-      // sits at `originalTargetY - scrollY`, not at the original Point.
+      // sits at `originalTargetY - scroller.position`, not at the original Point.
       // That's the resolve-time shift: the raw `to` followed the page
       // scroll, keeping the drag horizontal relative to the now-centered
       // thumb.
       const finalMove = moveCalls.at(-1);
       expect(finalMove).toBeDefined();
-      expect(finalMove?.y).toBe(originalTargetY - scrollY);
+      expect(finalMove?.y).toBe(originalTargetY - scroller.position);
     });
   });
 });

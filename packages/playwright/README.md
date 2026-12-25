@@ -102,7 +102,7 @@ The full `Human` surface, at a glance. Each one fires real DOM events through Pl
 | `drag(from, to)` | Two-phase Bezier (to start → mouse down → curve to end → mouse up). A drop target that is off screen is scrolled to, with the button held if both ends do not fit on the screen together. Both endpoints accept `Locator \| string \| Point` — `Point` is essential for canvas / SVG / slider drags. Both endpoints independently near-miss per `misclickProbability` — a drag may wobble on the grab, the drop, both, or neither. |
 | `hover(target)` | Walk to the element and settle. No click. Hover-state UI (tooltips, dropdowns) fires. |
 | `move(target)` | Walk to a `Locator \| string \| Point`. Pure positional motion. No dwell, no element interaction — use this when you want the cursor parked somewhere with no implied click. |
-| `type(target, value)` | Clicks the field for focus, then per-key rhythm with optional typos + Backspace recovery. |
+| `type(target, value)` | Clicks the field for focus, then per-key rhythm with optional typos + Backspace recovery. Date, time, month, week and color inputs get the value whole, as HTML writes it (`'2026-02-02'`, `'13:45'`, `'#ff8800'`), from `paste` as well. |
 | `paste(target, value)` | Clicks the field for focus, then `insertText` — instant insertion, no per-character timing. Cmd-V semantic. |
 | `clear(target)` | Clicks the field, selects all, deletes. Pair with `type` to replace a value. |
 | `check(target)` / `uncheck(target)` | Tick or untick a checkbox or radio. Clicks only if the state has to change. |
@@ -119,7 +119,7 @@ These forward to the Playwright page as they are, so `human` can stay the one ob
 
 `outline()` returns the page's accessibility tree as YAML, every element by role and name. It is the quickest way to see what a `getByRole` target should say.
 
-Targets accept a Playwright `Locator` or any selector string `page.locator()` takes: `'role=button[name="Save"]'`, `'text=Save'`, `'#save'`. A bare name is not one of them: `'Save changes'` is read as CSS. The click family, `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`.
+Targets accept a Playwright `Locator` or any selector string `page.locator()` takes: `'role=button[name="Save"]'`, `'text=Save'`, `'#save'`. A bare name is not one of them: `'Save changes'` is read as CSS. The click family, `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`. A target scrolled out of a list, a sidebar or an embedded document is scrolled to in there first, and the page only moves if it still has to.
 
 Near-miss (cursor wobble before committing — see `personality.mouse.misclickProbability`) applies to the primitives that commit a button event at the resolved coordinates: `click`, `rightClick`, both `drag` endpoints, and the implicit focus-acquiring click inside `type` / `paste` (the keystrokes themselves are unaffected). `hover`, `move`, `press`, `read`, and `scroll` never misclick, by design — a wobble would trigger handlers on the wrong element for `hover`, and would contradict the explicit-coordinate contract for `move`. The misclick is also skipped when the cursor is already on the target (no approach means no overshoot).
 
@@ -132,7 +132,7 @@ So the press goes through the locator too. Once the cursor has arrived, the clic
 - **It succeeds when the plain click would, and fails with the same error when it would not.** A target covered by a cookie banner, a disabled submit button, an element that never becomes visible: each waits and then throws Playwright's own timeout, naming what got in the way — in `'human'` and `'instant'` alike. A test cannot pass at your desk and fail in CI because the two speeds disagreed about the page.
 - **It lands on the element you asked for.** The spot is on the element itself, not only inside its box, which for a link that wraps onto a second line or a rotated card is not the same thing. If the layout shifts during the approach — an image loads, a row is inserted above — the cursor walks the extra distance to where the target went, then clicks it there.
 
-The same holds for everything built on a click (`rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`), for `hover`, and for the grab of a `drag`. The *drop* of a drag is not checked: mid-drag, the thing under the cursor is the element being dragged. A drag that cannot be finished fails with the button released, and without clicking its source.
+The same holds for everything built on a click (`rightClick`, `doubleClick`, the focusing click inside `type` / `paste` / `clear`, `check` / `uncheck`), for `hover`, and for the grab of a `drag`. `type`, `paste` and `clear` also fail on a read-only field, which a click does not mind. The *drop* of a drag is not checked: mid-drag, the thing under the cursor is the element being dragged. A drag that cannot be finished fails with the button released, and without clicking its source.
 
 Raw `Point` targets have no element to check against. The caller owns the coordinates, and the click goes to whatever is there.
 
@@ -246,7 +246,14 @@ await human.press('Shift+ArrowDown');   // extend selection down
 | `Alt` / `Option` / `Opt` | `Alt` keycode | Literal. |
 | `Shift` | `Shift` keycode | Literal. |
 
-Case-insensitive at runtime. Modifier typos (`'Mosd+S'`) are caught at compile time — the modifier union is closed.
+Modifiers are case-insensitive at runtime. Letters follow the keyboard:
+
+- On its own, a letter is the character it is: `press('a')` types `a`, `press('A')` types `A`.
+- In a chord it names a key, and the page sees what a keyboard would send: `event.key` is `'s'` for `Mod+S`, and `'S'` only with `Shift` held.
+
+The plus key is written as it is: `press('+')`, `press('Mod++')`.
+
+Modifier typos (`'Mosd+S'`) are caught at compile time — the modifier union is closed.
 
 **Escape hatch for uncommon keys.** Uncommon keys (`'BracketLeft'`, `'NumpadAdd'`, locale-specific keys) and 3+ modifier chords aren't in the typed `KeyOrChord` union. Cast at the call site — the runtime parser handles them:
 
@@ -259,6 +266,8 @@ await human.press('Ctrl+Shift+Alt+K' as KeyOrChord);
 
 Why a cast? Including a `(string & {})` escape hatch in the type collapses TypeScript's literal-template IntelliSense, so `'Shift+...'` completions disappear. Autocomplete wins for the 95% case; the cast handles the 5%.
 
+**Keys keep a human distance.** A `press` right after another key, from `press` or at the end of a `type`, waits for as long as the personality takes between two keys of a word. After a click or a pause there is nothing left to wait for, and in `'instant'` there never is.
+
 **Press does NOT move the cursor** — keyboard input dispatches against focus, not cursor position. Compose with `click` / `hover` / `move` when you need both.
 
 ### Typing
@@ -267,13 +276,19 @@ Why a cast? Including a `(string & {})` escape hatch in the type collapses TypeS
 await human.type('input[name="email"]', 'gonzalo@example.com');
 ```
 
-`type` simulates a real keyboard. Per-key delays scale with the personality's typing speed (with jitter); the `distracted` personality occasionally injects QWERTY typos and recovers them with `Backspace`. Single ASCII characters route through Playwright's `keyboard.press` so per-key handlers (autocomplete, validation) fire; non-ASCII characters fall back to `keyboard.insertText` since `press` is keyboard-layout-aware and can't reliably synthesize `é` or `🎉` on every layout.
+`type` simulates a real keyboard. Per-key delays scale with the personality's typing speed (with jitter); the `distracted` personality occasionally injects QWERTY typos and recovers them with `Backspace`. Single ASCII characters route through Playwright's `keyboard.press` so per-key handlers (autocomplete, validation) fire; non-ASCII characters fall back to `keyboard.insertText` since `press` is keyboard-layout-aware and can't reliably synthesize `é` or `🎉` on every layout. An emoji is one keystroke, however many code units it takes.
 
-Like every other element-bound primitive, `type` clicks the field first to focus it — a real user moves the cursor to the input and clicks; they don't teleport-focus a field. The implicit click is a sub-step of the `'type'` action, not its own timeline event.
+The text goes after whatever the field already holds, wherever the click landed. To replace that, `clear` the field first. The target can be the field's `<label>`, or part of a rich-text editor, like one paragraph: the text then goes after what that part holds. A page that selects a field's content when it is entered, or an input mask that places the caret itself, still has its way.
 
-**Privacy.** The typed value is never echoed to plugin params. The `'type'` action surfaces only `{ target, length }` — by design, since this argument may carry passwords, tokens, or other secrets.
+Firefox is the exception for `email` and `number` fields: it has no way to place a caret in them, so there the text goes where the click landed. Through a `<label>`, it replaces what such a field holds, in WebKit too. `clear` first and it makes no difference.
 
-In `'instant'` speed mode, the humanized loop is bypassed for Playwright's `locator.pressSequentially(value, { delay: 0 })` — per-key events still fire, just without the timing.
+A line break in the text (`\n`, `\r\n`) is one press of Enter. A tab is the Tab key: it moves the focus, and the rest of the text goes to the next field. All of this holds at every speed, `'instant'` included.
+
+Like every other element-bound primitive, `type` clicks the field first to focus it — a real user moves the cursor to the input and clicks; they don't teleport-focus a field. That is so at every speed, so a field that is covered, disabled or read-only fails the action at every speed. The implicit click is a sub-step of the `'type'` action, not its own timeline event.
+
+**Privacy.** The typed value is never echoed to plugin params. The `'type'` action surfaces only `{ target, length }` — by design, since this argument may carry passwords, tokens, or other secrets. An action that fails does not repeat it in its error either.
+
+In `'instant'` speed mode, the humanized loop is bypassed for Playwright's `keyboard.type(value)` — per-key events still fire, just without the timing.
 
 ### Pasting
 
@@ -281,7 +296,7 @@ In `'instant'` speed mode, the humanized loop is bypassed for Playwright's `loca
 await human.paste('textarea', longCodeBlock);
 ```
 
-The Cmd-V semantic. `paste` clicks the field for focus (same mouse-led pattern as `type`), then dispatches the value via `page.keyboard.insertText` — instant, no per-character timing, the value lands in the field in a single beat.
+The Cmd-V semantic. `paste` clicks the field for focus (same mouse-led pattern as `type`), then dispatches the value via `page.keyboard.insertText` — instant, no per-character timing, the value lands in the field in a single beat, after whatever it already holds.
 
 When to use which:
 
@@ -344,7 +359,7 @@ await human.read('article');                       // motion: on
 await human.read('article', { withMotion: false }); // motion: off
 ```
 
-The cursor walks a humanized L→R sweep through every line of rendered text and emits a small return-saccade between lines — same `mousemove` events a real reader would dispatch (so reading-time tooltip / hover handlers fire). Pass `{ withMotion: false }` when you only care about the temporal pattern (typical AI-agent use case).
+The cursor walks a humanized L→R sweep through every line of text that is on screen and emits a small return-saccade between lines — same `mousemove` events a real reader would dispatch (so reading-time tooltip / hover handlers fire). It takes as long as the read does: where there are too many short lines for that, as in a table, the sweeps get coarser and then skip lines. Pass `{ withMotion: false }` when you only care about the temporal pattern (typical AI-agent use case).
 
 For demos and screen recordings, pair it with `installMouseHelper(page)` to render a visible cursor that follows the synthetic motion:
 
@@ -358,6 +373,8 @@ await installMouseHelper(page);
 const human = await createHuman(page, { personality: 'careful' });
 await human.read('article');
 ```
+
+A target that is missing, or that matches several elements, fails with Playwright's own error, like it does for every other primitive.
 
 **Returns** a `ReadResult`:
 
@@ -376,6 +393,8 @@ await human.scroll();           // ~one viewport down, humanized
 ```
 
 `human.scroll()` produces multi-segment scroll motion with a bell-curve velocity profile (slow start, fast middle, slow end), optional mid-scroll micro-pauses, and — for the `distracted` personality — occasional overshoot + correction. Page scrolls dispatch real `wheel` events; container scrolls advance the element's scroll position directly (more reliable inside nested overflow containers).
+
+A page scroll moves the page. Where the cursor is resting on a list or an iframe that would take the wheel for itself, the page's position is stepped directly until that is out of the way.
 
 **Target options:**
 
@@ -405,7 +424,7 @@ await human.scroll('#newest-item', { within: '.feed', block: 'end' });
 await human.scroll({ by: -200 }, { within: modalBody });          // scroll up inside a modal
 ```
 
-Every target shape (`'natural'`, `'top'`, `'end'`, selectors, `{ by }`, `{ to }`) applies relative to the container. In humanized mode the cursor parks over the container's center (so an `installMouseHelper` overlay reads as "human hand on the wheel") and each segment advances the container's `scrollLeft` / `scrollTop` directly — more reliable than wheel events inside nested overflow containers. In `'instant'` mode the container's scroll position is set with a single `scrollTo` call.
+Every target shape (`'natural'`, `'top'`, `'end'`, selectors, `{ by }`, `{ to }`) applies relative to the container. A selector means what it means on the page, so it can start at the container or above it, and only what the container holds counts, so it does not have to be unique on the page; a `Locator` is used as it is. In humanized mode the cursor walks over to the container's center (so an `installMouseHelper` overlay reads as "human hand on the wheel") and each segment advances the container's `scrollLeft` / `scrollTop` directly — more reliable than wheel events inside nested overflow containers. In `'instant'` mode the container's scroll position is set with a single `scrollTo` call.
 
 **Horizontal scroll** via `axis: 'x'` — same target shapes apply to the X axis:
 
@@ -429,6 +448,14 @@ await human.scroll('#footer', { overshoot: true });
 ```ts
 const { from, to, distance, durationMs } = await human.scroll('end');
 ```
+
+`to` is where the surface ended, read back from the page. Whatever the motion left undone is made up before returning, so `'human'` and `'instant'` end in the same place; a snap point can still pull the position to the nearest slide, and `to` then says so. If the page changed size on the way, an element target is measured again and followed, and a feed that grew is not chased.
+
+A page that does not scroll for whoever is using it, as behind an open dialog that sets `overflow: hidden`, does not scroll here either, at any speed, and `to` is where it was. The humanized speeds still turn the wheel, for pages that listen to it.
+
+Positions are the browser's own. They are negative where the content starts at the far edge: a chat thread laid out with `column-reverse`, a row that runs from right to left. `'top'` and `'end'` still mean the top and the bottom there, or the left and the right. `{ by }` and `{ to }` take a number, `Infinity` included, and throw on anything else.
+
+A target or container that is missing, or that matches several elements, fails with Playwright's own error. An element that is on the page but not rendered (`display: none`) has nowhere to scroll to, and the scroll stays put.
 
 In `speed: 'instant'`, the page jumps directly via `window.scrollTo` — no wheel events — but the action still fires for observability.
 
@@ -587,6 +614,22 @@ await rec.toTimeline('session.json');   // works
 - For a one-call API that owns the entire lifecycle (launch → record → close), use [`@humanjs/recorder`](../recorder)'s `record(options, fn)` instead.
 
 Every recording is a regular plugin action — `beforeAction` and `afterAction` observe `{ type: 'record' }` exactly like `'click'` or `'scroll'`.
+
+## Replacing a session on the same page
+
+Speed and personality are fixed when a session is created. To change them, create another one on the same page and hand it the cursor:
+
+```ts
+const slow = await createHuman(page, { personality: 'careful' });
+await slow.click('#menu');
+
+const quick = await createHuman(page, {
+  personality: 'fast',
+  initialMousePosition: slow.cursorPosition,
+});
+```
+
+The `cursorPosition` of a session is where it last left the cursor. Without it the first path of the new session starts from the top-left corner, and the cursor visibly jumps there.
 
 ## Using your own browser or a persistent profile
 

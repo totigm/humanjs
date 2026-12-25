@@ -22,7 +22,14 @@ import {
 } from './forms';
 import { type EndWatch, watchInput } from './internal/input-watch';
 import { selectSubstringInElement } from './internal/select-substring';
-import { executeClear, executePaste, executePress, executeType, type KeyOrChord } from './keyboard';
+import {
+  executeClear,
+  executePaste,
+  executePress,
+  executeType,
+  type KeyOrChord,
+  prepareFocusingClick,
+} from './keyboard';
 import { executeClick, executeDrag, executeHover, executeMove, type MouseTarget } from './mouse';
 import { type InstallMouseHelperOptions, installMouseHelper } from './mouse-helper';
 import { executeOutline } from './outline';
@@ -210,6 +217,16 @@ export interface Human {
    */
   readonly pointer: Pointer;
   /**
+   * Where this session last left the cursor, in viewport coordinates — or, on
+   * a touch pointer, where the finger last was. Moves made directly through
+   * `page.mouse` are not tracked.
+   *
+   * Pass it as `initialMousePosition` when replacing this session with another
+   * one on the same page (to change its speed or personality), so the next
+   * path starts where the cursor is instead of jumping there from the corner.
+   */
+  readonly cursorPosition: Point;
+  /**
    * Navigate to `url`. Plugins observe the action via `'goto'`; the underlying
    * `page.goto(url)` is awaited unchanged.
    */
@@ -298,8 +315,20 @@ export interface Human {
    * Per-key `keydown`/`press`/`up` events fire for each character, so
    * handlers like autocomplete dropdowns still receive every keystroke.
    *
-   * In `speed: 'instant'`, falls back to `locator.pressSequentially` with
-   * zero inter-key delay — events still fire, but humanization is skipped.
+   * `value` goes after whatever the field already holds; {@link Human.clear}
+   * it first to replace that. A line break is one press of Enter, and a tab is
+   * the Tab key: the focus moves on and the rest of `value` goes to the next
+   * field. All of this holds at every speed.
+   *
+   * A date, time, month, week or color input gets the value whole, in place of
+   * the one it has, written the way HTML writes it: `'2026-02-02'`, `'13:45'`,
+   * `'#ff8800'`. One the field cannot take throws. `paste` does the same.
+   *
+   * A field that is covered, disabled or read-only fails the action, the way
+   * `click()` fails on one.
+   *
+   * In `speed: 'instant'`, the click has no motion and the keys no delay —
+   * events still fire, but humanization is skipped.
    */
   type(target: Locator | string, value: string): Promise<void>;
   /**
@@ -313,8 +342,11 @@ export interface Human {
    * the page's `paste` event handler to fire, call `human.press('Mod+V')`
    * after setting clipboard contents yourself.
    *
-   * In `speed: 'instant'`, behaves identically — paste is already instant
-   * by nature.
+   * Like typed text, it goes after whatever the field already holds, and only
+   * into a field that takes text.
+   *
+   * In `speed: 'instant'`, only the click is different: it has no motion. The
+   * rest of a paste is instant by nature.
    */
   paste(target: Locator | string, value: string): Promise<void>;
   /**
@@ -327,7 +359,11 @@ export interface Human {
    * Pair with `type()` to edit an existing value:
    * `await human.clear('#name'); await human.type('#name', 'New');`
    *
-   * In `speed: 'instant'`, delegates to Playwright's native `locator.clear()`.
+   * In part of an editor, like one paragraph, that part is what is cleared. A
+   * date, time or color input is emptied whole.
+   *
+   * In `speed: 'instant'`, clicks without motion and delegates the rest to
+   * Playwright's native `locator.clear()`.
    */
   clear(target: Locator | string): Promise<void>;
   /**
@@ -413,12 +449,22 @@ export interface Human {
    * - `Alt`, `Option`, `Opt` — literal Alt.
    * - `Shift` — literal Shift.
    *
-   * Case-insensitive. Throws on unknown modifiers. The `KeyOrChord` type
+   * On its own a letter is the character it is: `press('a')` types `a`,
+   * `press('A')` types `A`. In a chord it names a key, and the page sees what a
+   * keyboard sends: a lower-case `event.key` unless `Shift` is held. The plus
+   * key is `'+'`, or `'Mod++'` in a chord.
+   *
+   * Modifiers are case-insensitive. Throws on unknown ones. The `KeyOrChord` type
    * is a template-literal union of every modifier × key combination (up to
    * two literal modifiers + a key), so IDEs autocomplete common bare keys
    * and chords as you type. Less common keys (`BracketLeft`, `NumpadAdd`,
    * locale-specific keys) still typecheck through the union's string
    * escape hatch — they just don't autocomplete.
+   *
+   * A press that comes right after another key, from `press` or at the end of a
+   * `type`, waits for as long as the personality takes between two keys. After
+   * anything that took longer than that there is nothing to wait for, and in
+   * `speed: 'instant'` there never is.
    *
    * Does **not** move the cursor — keyboard input dispatches against
    * focus, not cursor position. Compose with `click` / `hover` / `move`
@@ -754,6 +800,14 @@ const GOES_ON = /[\t\r\n][^\t\r\n]/;
 export async function createHuman(page: Page, options: CreateHumanOptions = {}): Promise<Human> {
   const personality = resolvePersonality(options.personality ?? 'careful');
   const rng = createRng(options.seed);
+  // Streams for motion that is not part of the original sequence, each its own,
+  // so that none of them shifts the draws of another.
+  const streamFor = (purpose: string) =>
+    createRng(options.seed === undefined ? undefined : `${options.seed}/${purpose}`);
+  const sideRng = streamFor('side');
+  const scanRng = streamFor('scan');
+  const reaimRng = streamFor('reaim');
+  const pressRng = streamFor('press');
   const speed = options.speed ?? 'human';
   const plugins = options.plugins ?? [];
   const pointer = await resolvePointer(page, options.pointer ?? 'auto');
@@ -868,6 +922,8 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     page,
     personality,
     rng,
+    sideRng,
+    reaimRng,
     speed,
     getMousePosition: () => lastMousePosition,
     setMousePosition: (point: Point) => {
@@ -930,6 +986,9 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     personality,
     speed,
     pointer,
+    get cursorPosition() {
+      return lastMousePosition;
+    },
     async goto(url) {
       await performAction({ type: 'goto', params: { url } }, async () => {
         await page.goto(url);
@@ -988,9 +1047,11 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           // event (executeClick called directly, bypassing performAction),
           // same pattern as click's built-in hover-before-click motion.
           //
-          // Skipped in instant mode (the whole point of which is to bypass
-          // humanization) and for empty values (no typing to set up).
-          if (speed !== 'instant' && value.length > 0) {
+          // At every speed: it is also what makes sure the field can be typed
+          // into, and what puts the focus where the page wants it. Only
+          // skipped for empty values (no typing to set up).
+          if (value.length > 0) {
+            await prepareFocusingClick(target, { page });
             await executeClick(target, mouseCtx());
           }
           await executeType(target, value, {
@@ -1015,8 +1076,9 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
         around(async () => {
           // Implicit click before pasting — same reasoning as `type`. A real
           // user clicks the field before pasting; they don't teleport-focus.
-          // Skipped in instant mode and for empty values.
-          if (speed !== 'instant' && value.length > 0) {
+          // Skipped for empty values.
+          if (value.length > 0) {
+            await prepareFocusingClick(target, { page });
             await executeClick(target, mouseCtx());
           }
           await executePaste(target, value, {
@@ -1035,11 +1097,8 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
         { type: 'clear', params: { target: describeMouseTarget(target) } },
         async () => {
           // Implicit click to focus the field first — same pattern as type/paste
-          // (a real user clicks into a field before wiping it). Skipped in
-          // instant mode, where executeClear uses native locator.clear().
-          if (speed !== 'instant') {
-            await executeClick(target, mouseCtx());
-          }
+          // (a real user clicks into a field before wiping it).
+          await executeClick(target, mouseCtx());
           await executeClear(target, { page, personality, rng, speed });
         },
       );
@@ -1105,7 +1164,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
     },
     async press(key) {
       await performAction({ type: 'press', params: { key } }, async () => {
-        await executePress(key, { page, personality, rng, speed });
+        await executePress(key, { page, personality, rng: pressRng, speed });
       });
     },
     async read(target, options) {
@@ -1128,6 +1187,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
               page,
               personality,
               rng,
+              scanRng,
               speed,
               // Read shares the session's tracked cursor position so an eye
               // scan starts from where the last click left off, and the next
@@ -1149,12 +1209,7 @@ export async function createHuman(page: Page, options: CreateHumanOptions = {}):
           type: 'scroll',
           params: { target: description },
         },
-        () =>
-          executeScroll(
-            target,
-            { page, personality, rng, speed, ...(touch ? { touch } : {}) },
-            options,
-          ),
+        () => executeScroll(target, mouseCtx(), options),
       );
     },
     async sleep(ms) {
