@@ -1,3 +1,16 @@
+# On every push to `main`: run CI, then either open or update the "Version
+# Packages" pull request (there are changesets waiting) or publish (there are
+# none, and a version is not on npm yet).
+#
+# Each job holds only the permissions its own step needs. In particular, the
+# job that installs every dependency and runs the build has no credential, and
+# the one that can publish runs neither: it uploads tarballs made by the other.
+# scripts/rehearse-release.ts runs the same commands on every pull request.
+#
+# Before merging the version pull request, let the runs of this workflow finish.
+# They add to it the changesets merged since. One that is on `main` and not in
+# the pull request when it merges turns that push into another round of
+# versioning, and the versions it was meant to publish never reach npm.
 name: Release
 
 on:
@@ -6,52 +19,158 @@ on:
 
 concurrency:
   group: release-${{ github.ref }}
+  # Every push gets its turn. By default a push cancels the one waiting before
+  # it, and the one waiting may be the push that publishes.
+  queue: max
+
+permissions: {}
 
 jobs:
-  release:
-    name: Release
+  ci:
+    name: CI
+    permissions:
+      contents: read
+    uses: ./.github/workflows/ci.yml
+
+  plan:
+    name: Decide between versioning and publishing
+    needs: ci
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      mode: ${{ steps.plan.outputs.mode }}
+      publish-plan: ${{ steps.plan.outputs.publish-plan-artifact-id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      # No dependency cache in this workflow: other workflows write to it, and
+      # one of them installs whatever Playwright's latest version is that day.
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+
+      # `--filter humanjs` is the root package: the changesets CLI and the rest
+      # of the repo's tools, without the workspace packages' dependencies.
+      - name: Install the repository's tools
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter humanjs
+
+      - name: Look for changesets and unpublished versions
+        id: plan
+        uses: changesets/action/select-mode@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+
+  version:
+    name: Update the version pull request
+    needs: plan
+    if: needs.plan.outputs.mode == 'version'
     runs-on: ubuntu-latest
     permissions:
       contents: write
       pull-requests: write
-      id-token: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # changesets looks up the commit that added each changeset.
           fetch-depth: 0
+          # The action pushes through the API, with the token it is given.
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
-          cache: pnpm
-          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - name: Install the repository's tools
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter humanjs
+
+      - name: Create or update the pull request
+        uses: changesets/action/version@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          commit-message: "chore: version packages"
+          pr-title: "chore: version packages"
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+  pack:
+    name: Build and pack
+    needs: plan
+    if: needs.plan.outputs.mode == 'publish'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      pack-dir: ${{ steps.pack.outputs.pack-dir-artifact-id }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       - name: Build packages
-        run: pnpm build
+        run: pnpm build:packages
 
-      - name: Create release PR or publish
-        uses: changesets/action@v2
+      - name: Pack the unpublished ones
+        id: pack
+        uses: changesets/action/pack@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
         with:
-          publish-script: pnpm release
-          version-script: pnpm changeset version
-          commit-message: "chore: version packages"
-          pr-title: "chore: version packages"
-          # v2 requires the GitHub credential as an explicit input. It no
-          # longer accepts the GITHUB_TOKEN environment variable, nor the
-          # credentials actions/checkout leaves in the git remote, so
-          # without this line the action cannot open the release PR or push
-          # tags. The env entry below stays for the changesets CLI itself.
+          publish-plan-artifact-id: ${{ needs.plan.outputs.publish-plan }}
+
+  publish:
+    name: Publish to npm
+    needs: pack
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # Git tags and GitHub releases.
+      id-token: write # npm trusted publishing, and provenance.
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+          registry-url: https://registry.npmjs.org
+
+      - name: Install the repository's tools
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter humanjs
+
+      - name: Publish the tarballs
+        uses: changesets/action/publish@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+        with:
+          pack-dir-artifact-id: ${{ needs.pack.outputs.pack-dir }}
           github-token: ${{ secrets.GITHUB_TOKEN }}
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           # Where a package's npm credential comes from, in the order
           # `pnpm publish` tries (pnpm publishes by itself; no npm CLI is
           # involved, so the npm version on the runner does not matter):
@@ -64,6 +183,11 @@ jobs:
           #   2. NODE_AUTH_TOKEN, through the .npmrc that actions/setup-node
           #      writes. Only when npm refuses the exchange; the log then says
           #      "Skipped OIDC".
+          #
+          # Two things to know when adding a trusted publisher on npmjs.com. It
+          # has to allow `npm publish`: a new one allows only staged publishing
+          # unless told otherwise. And it expires unless it publishes within two
+          # days, so add it when a release is about to go out.
           #
           # (2) is there for one case: the first publish of a new package. npm
           # accepts a trusted publisher only for a package that already exists,
@@ -78,5 +202,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
           # Provenance. Trusted publishing attests it on its own. A token
           # publish does only if told to, and pnpm reads its own variable for
-          # that: npm's NPM_CONFIG_PROVENANCE is ignored.
+          # that: npm's NPM_CONFIG_PROVENANCE is ignored. True of pnpm 11;
+          # 12.3 reads neither and wants the `--provenance` flag, so settle
+          # this before upgrading.
           PNPM_CONFIG_PROVENANCE: "true"
