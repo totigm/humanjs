@@ -50,6 +50,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `ReadingProfile from '@humanjs/core'`
 - `RecordReplayOptions`
 - `Recording`
+- `RecordingFormat`
 - `RecordingQuality`
 - `ReplayOptions`
 - `ReplayResult`
@@ -94,8 +95,11 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `planTypeKeystrokes from '@humanjs/core'`
 - `precise from '@humanjs/core'`
 - `recordReplay`
+- `recordingNeedsFrames`
 - `replayTimeline`
+- `resolveFfmpeg`
 - `resolvePersonality from '@humanjs/core'`
+- `resolveRecordingFormat`
 - `sleep from '@humanjs/core'`
 - `targetShiftReporter`
 - `webkit from 'playwright'`
@@ -115,6 +119,7 @@ interface CaptureResult {
     readonly stoppedAtMs: number;
     readonly format: 'jpeg' | 'png';
     readonly fps: number;
+    readonly preset?: RecordingQuality;
     readonly droppedFrames: number;
     cleanup(): Promise<void>;
 }
@@ -122,6 +127,7 @@ interface CaptureResult {
 interface CapturedFrame {
     readonly path: string;
     readonly tMs: number;
+    readonly size?: ImageSize;
 }
 
 interface ClickResult {
@@ -189,9 +195,15 @@ interface Human {
 
 interface HumanRecordOptions {
     readonly name?: string;
+    readonly url?: string;
     readonly video?: boolean;
     readonly quality?: RecordingQuality;
     readonly captureInputs?: boolean;
+}
+
+interface ImageSize {
+    readonly width: number;
+    readonly height: number;
 }
 
 interface InstallMouseHelperOptions {
@@ -253,6 +265,7 @@ declare class Recording {
     get durationMs(): number;
     get hasVideo(): boolean;
     get timeline(): Timeline;
+    save(outputPath: string): Promise<string>;
     toVideo(outputPath: string, options?: ToVideoOptions): Promise<string>;
     toGif(outputPath: string, options?: ToGifOptions): Promise<string>;
     toTimeline(outputPath: string): Promise<string>;
@@ -261,6 +274,8 @@ declare class Recording {
     dispose(): Promise<void>;
     [Symbol.asyncDispose](): Promise<void>;
 }
+
+type RecordingFormat = 'gif' | 'humanjs' | 'playwright' | 'timeline' | 'video';
 
 type RecordingQuality = 'fast' | 'high' | 'lossless' | 'standard';
 
@@ -381,7 +396,13 @@ declare function installMouseHelper(target: BrowserContext | Page, options?: Ins
 
 declare function recordReplay(page: Page, timeline: Timeline | readonly TimelineEvent[], options?: RecordReplayOptions): Promise<Recording>;
 
+declare function recordingNeedsFrames(format: RecordingFormat): boolean;
+
 declare function replayTimeline(page: Page, timeline: Timeline | readonly TimelineEvent[], options?: ReplayOptions): Promise<ReplayResult>;
+
+declare function resolveFfmpeg(): Promise<string>;
+
+declare function resolveRecordingFormat(path: string): RecordingFormat;
 
 declare function targetShiftReporter(report: (message: string) => void): HumanPlugin;
 ```
