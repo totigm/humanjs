@@ -69,7 +69,8 @@ export function RecorderShowcase() {
                 </button>
               ))}
             </div>
-            <RecorderDemo personality={personality} />
+            {/* Keyed, so each personality starts its own session from the top. */}
+            <RecorderDemo key={personality} personality={personality} />
           </div>
         </ScrollReveal>
       </Container>

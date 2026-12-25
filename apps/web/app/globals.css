@@ -110,6 +110,40 @@
   }
 }
 
+/*
+ * Entrance for above-the-fold content: fades in while rising into place.
+ * `backwards` holds the first frame during the delay and lets go at the end,
+ * so no transform is left behind on elements that need `position: fixed`.
+ */
+@utility rise {
+  /* Not just cut short for reduced motion: holding the first frame through the
+     delay would hide what the first paint has already shown. */
+  @media (prefers-reduced-motion: no-preference) {
+    animation: rise 0.75s var(--ease-expo) var(--rise-delay, 0s) backwards;
+  }
+}
+
+/*
+ * `data-reveal` marks content that framer-motion writes into the HTML with
+ * `opacity: 0` and fades in from JavaScript. Whoever will not get that animation
+ * sees the content from the first paint.
+ */
+@media (prefers-reduced-motion: reduce), (scripting: none) {
+  [data-reveal] {
+    /* biome-ignore lint/complexity/noImportantStyles: overrides an inline style */
+    opacity: 1 !important;
+    /* biome-ignore lint/complexity/noImportantStyles: overrides an inline style */
+    transform: none !important;
+  }
+}
+
+@keyframes rise {
+  from {
+    opacity: 0;
+    transform: translateY(var(--rise-from, 16px));
+  }
+}
+
 @utility font-display {
   font-family: var(--font-serif);
   font-feature-settings:

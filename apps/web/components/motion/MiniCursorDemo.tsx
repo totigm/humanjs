@@ -1,10 +1,11 @@
 'use client';
 
 import { careful, type Point } from '@humanjs/core';
-import { motion, useInView, useReducedMotion } from 'framer-motion';
+import { motion, useInView } from 'framer-motion';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { IN_VIEW_MARGIN } from '../../lib/motion';
 import { makeHumanizedPath, pointAt, toSvgPathD } from '../../lib/path';
+import { useReducedMotion } from '../../lib/use-reduced-motion';
 import { DemoStatusBar } from './DemoStatusBar';
 import { HumanCursorIcon } from './HumanCursorIcon';
 

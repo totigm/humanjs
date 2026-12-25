@@ -11,6 +11,8 @@ const JITTER_REFRESH_FRAMES = 7;
 const JITTER_STD_DEV = 0.3;
 const TRAIL_LIFETIME_MS = 650;
 const TRAIL_MIN_DISTANCE_PX = 4;
+/** Close enough to the pointer to stop drawing. */
+const SETTLED_PX = 0.1;
 
 export function HumanCursor() {
   const { enabled } = useHumanCursor();
@@ -55,6 +57,7 @@ export function HumanCursor() {
         hasMoved = true;
         setVisible(true);
       }
+      wake();
     };
     const onLeave = () => setVisible(false);
     const onEnter = () => setVisible(true);
@@ -111,7 +114,13 @@ export function HumanCursor() {
         el.style.transform = `translate3d(${renderX}px, ${renderY}px, 0)`;
       }
 
-      raf = window.requestAnimationFrame(tick);
+      // With the pointer at rest and its trail gone, every further frame would
+      // be the same picture. Stop until it moves.
+      const settled = Math.hypot(target.x - current.x, target.y - current.y) < SETTLED_PX;
+      raf = settled && trail.length === 0 ? 0 : window.requestAnimationFrame(tick);
+    };
+    const wake = () => {
+      if (raf === 0) raf = window.requestAnimationFrame(tick);
     };
 
     // `mouseenter` / `mouseleave` are element-targeted events per the spec;
@@ -121,7 +130,7 @@ export function HumanCursor() {
     document.addEventListener('mousemove', onMove);
     root.addEventListener('mouseenter', onEnter);
     root.addEventListener('mouseleave', onLeave);
-    raf = window.requestAnimationFrame(tick);
+    wake();
 
     return () => {
       document.removeEventListener('mousemove', onMove);

@@ -1,15 +1,15 @@
 'use client';
 
-import { motion, useReducedMotion, useScroll, useSpring, useTransform } from 'framer-motion';
+import { motion, useScroll, useSpring, useTransform } from 'framer-motion';
 import { useId } from 'react';
 
 /**
  * A continuous bezier line that runs down the right edge of the page,
  * drawing in proportion to scroll progress. Mirrors what a HumanJS
- * trajectory looks like — soft curves, not a straight line.
+ * trajectory looks like — soft curves, not a straight line. Hidden by CSS
+ * under reduced motion.
  */
 export function ScrollPath() {
-  const shouldReduceMotion = useReducedMotion();
   const { scrollYProgress } = useScroll();
   const smoothed = useSpring(scrollYProgress, { stiffness: 80, damping: 30, mass: 0.5 });
   const dashOffset = useTransform(smoothed, [0, 1], [1200, 0]);
@@ -17,12 +17,10 @@ export function ScrollPath() {
   const reactId = useId();
   const gradId = `scroll-path-${reactId}`;
 
-  if (shouldReduceMotion) return null;
-
   return (
     <svg
       aria-hidden
-      className="pointer-events-none fixed right-4 top-0 z-[5] hidden h-screen w-12 md:block lg:right-6 lg:w-16"
+      className="pointer-events-none fixed right-4 top-0 z-[5] hidden h-screen w-12 md:motion-safe:block lg:right-6 lg:w-16"
       viewBox="0 0 64 1200"
       preserveAspectRatio="none"
     >
