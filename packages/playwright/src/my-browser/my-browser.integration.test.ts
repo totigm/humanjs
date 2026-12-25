@@ -1,4 +1,5 @@
 import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import { createServer, type Server } from 'node:http';
 import { createRequire } from 'node:module';
 import type { AddressInfo } from 'node:net';
@@ -7,6 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { openPersonsBrowser, type PersonsBrowser, type PersonsTab } from '@humanjs/testing';
 import { type CDPSession, chromium, type Page } from 'playwright';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { WebSocket } from 'ws';
 import type { Machine } from './browsers';
 import {
   connectToMyBrowser,
@@ -14,6 +16,7 @@ import {
   type MyBrowserOptions,
   openInMyBrowser,
 } from './index';
+import { OurTargets, OurWindow } from './transport';
 
 /**
  * What HumanJS does in a browser that has somebody else's tabs in it, and what
@@ -479,6 +482,21 @@ describe.skipIf(!works)('my browser (integration)', () => {
     await Promise.all([ours.close(), other.close()]);
     await disconnect();
     await expect(openWindow()).rejects.toThrow('HumanJS disconnected from the browser.');
+  });
+
+  it('closes a window that the browser gave an id for and never told about', async () => {
+    const { webSocketDebuggerUrl } = (await (
+      await fetch(`${person.cdpUrl}/json/version`)
+    ).json()) as { webSocketDebuggerUrl: string };
+    const socket = new WebSocket(webSocketDebuggerUrl);
+    await once(socket, 'open');
+    // Without Playwright nobody asks the browser to tell about its tabs.
+    const targets = new OurTargets(socket);
+    await targets.open(new OurWindow());
+    expect(await theirTabs()).toHaveLength(before.length + 1);
+
+    await targets.close();
+    await expect.poll(theirTabs).toEqual(before);
   });
 
   it('ends within a limit in a browser that hangs, whichever way it is told to', async () => {

@@ -195,6 +195,15 @@ describe('a tab of ours', () => {
     await closing;
   });
 
+  it('is closed also when the browser gave its id and never told about it', async () => {
+    const window = new OurWindow();
+    const opening = targets.open(window);
+    socket.answers('Target.createTarget', { result: { targetId: 'silent' } });
+    await opening;
+    await targets.closeWindow(window);
+    expect(socket.doneTo('silent')).toEqual(['Target.closeTarget']);
+  });
+
   it('is what Playwright opens too, in a window of its own', async () => {
     const params = { url: 'about:blank', browserContextId: 'one' };
     targets.send({ id: 7, method: 'Target.createTarget', params });

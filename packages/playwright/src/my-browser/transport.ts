@@ -206,7 +206,10 @@ export class OurTargets {
   async #closeTabs(window: OurWindow): Promise<void> {
     window.isClosing = true;
     await window.isSettled;
-    for (const targetId of window.tabs.values()) this.#tell('Target.closeTarget', { targetId });
+    // Also a tab that the browser never told about. For one that is closed it does nothing.
+    for (const [targetId, owner] of this.#windows) {
+      if (owner === window) this.#tell('Target.closeTarget', { targetId });
+    }
     await window.whenEmpty();
   }
 
