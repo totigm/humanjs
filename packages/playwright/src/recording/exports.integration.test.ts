@@ -127,7 +127,7 @@ describe('exported code (integration)', () => {
     await mkdir(installed, { recursive: true });
     const build = await node(
       [
-        join(dirname(require.resolve('tsup/package.json')), 'dist/cli-default.js'),
+        join(dirname(require.resolve('tsdown/package.json')), 'dist/run.mjs'),
         '--out-dir',
         join(installed, 'dist'),
       ],
