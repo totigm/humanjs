@@ -183,6 +183,55 @@ function installScript(config: HelperConfig) {
       config.pointer === 'touch' ||
       (config.pointer === 'auto' && window.matchMedia('(pointer: coarse)').matches);
 
+    // Holds everything this draws. No size and no look of its own, whatever the
+    // page or the browser says about popovers: it is one at times (see `rise`).
+    const overlay = document.createElement('div');
+    overlay.setAttribute('aria-hidden', 'true');
+    overlay.setAttribute('data-humanjs-overlay', 'true');
+    overlay.style.cssText = [
+      'display: block',
+      'position: fixed',
+      'inset: 0 auto auto 0',
+      'width: 0',
+      'height: 0',
+      'margin: 0',
+      'padding: 0',
+      'border: 0',
+      'overflow: visible',
+      'background: none',
+      'pointer-events: none',
+      'z-index: 2147483647',
+    ].join('; ');
+
+    // The browser draws dialogs, popovers and whatever is in full screen above
+    // the page, and no z-index reaches them: only another one, opened later.
+    // So with one of those on screen this becomes a popover, and opens again
+    // each time it may have been covered. Not otherwise: a page can ask whether
+    // it has a popover open, and should not be told of this one.
+    const ABOVE = ':is(:modal, :popover-open, :fullscreen):not([data-humanjs-overlay])';
+    const rise = (e: Event) => {
+      if (e.target === overlay || !overlay.isConnected || !('showPopover' in overlay)) return;
+      // The path as well: it goes into web components, where a query does not.
+      const isCovered =
+        document.querySelector(ABOVE) !== null ||
+        e.composedPath().some((node) => node instanceof Element && node.matches(ABOVE));
+      // Closes it, if it was open.
+      overlay.removeAttribute('popover');
+      if (!isCovered) return;
+      overlay.setAttribute('popover', 'manual');
+      overlay.showPopover();
+    };
+    for (const type of [
+      'toggle',
+      'fullscreenchange',
+      'mouseover',
+      'mousemove',
+      'mousedown',
+      'touchstart',
+    ]) {
+      window.addEventListener(type, rise, { capture: true, passive: true });
+    }
+
     const cursor = document.createElement('div');
     cursor.setAttribute('aria-hidden', 'true');
     cursor.setAttribute('data-humanjs-cursor', 'true');
@@ -238,7 +287,8 @@ function installScript(config: HelperConfig) {
       'stroke-width': 0.7,
       'stroke-linejoin': 'round',
     });
-    document.body.appendChild(cursor);
+    overlay.appendChild(cursor);
+    document.body.appendChild(overlay);
 
     // The finger's contact point. Sized off the cursor (about a fingertip at
     // the default size), in the cursor's color, hidden until something
@@ -265,7 +315,7 @@ function installScript(config: HelperConfig) {
       'transform: translate(0px, 0px)',
       'will-change: transform, opacity',
     ].join('; ');
-    document.body.appendChild(contact);
+    overlay.appendChild(contact);
 
     // A tap is over in an instant — `touchstart` and `touchend` arrive
     // together. The contact point stays up this long regardless, so a tap is
@@ -308,7 +358,7 @@ function installScript(config: HelperConfig) {
         'pointer-events: none',
         'z-index: 2147483646',
       ].join('; ');
-      document.body.appendChild(el);
+      overlay.appendChild(el);
       el.animate(
         [
           { transform: 'translate(-50%, -50%) scale(0.4)', opacity: 0.9 },

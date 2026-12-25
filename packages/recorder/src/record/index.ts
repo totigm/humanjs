@@ -357,7 +357,7 @@ async function removeOverlay(context: BrowserContext): Promise<void> {
   const removed = frames.map((frame) =>
     frame
       .evaluate(
-        "document.querySelectorAll('[data-humanjs-cursor], [data-humanjs-touch]').forEach((node) => node.remove())",
+        "document.querySelectorAll('[data-humanjs-overlay], [data-humanjs-cursor], [data-humanjs-touch]').forEach((node) => node.remove())",
       )
       .catch(() => undefined),
   );
