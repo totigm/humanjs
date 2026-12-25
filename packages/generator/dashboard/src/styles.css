@@ -274,6 +274,9 @@ button.run:disabled {
 .replay-badge.fail {
   color: #f87171;
 }
+.replay-badge.skipped {
+  color: var(--muted);
+}
 .replay-badge.running {
   width: 0.55rem;
   height: 0.55rem;

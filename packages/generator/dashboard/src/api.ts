@@ -21,10 +21,12 @@ export interface GeneratorState {
 export interface ReplayStepState {
   readonly status: ReplayStatus;
   readonly error?: string;
+  readonly reason?: string;
 }
 
 export interface ReplayResultState {
   readonly status: 'pass' | 'fail';
+  readonly skipped?: number;
   readonly aborted?: boolean;
   readonly failedStepId?: string;
   readonly error?: string;
@@ -93,19 +95,23 @@ export function useGenerator(): Generator {
       } else if (message.type === 'replayStarted') {
         setReplay({ running: true, steps: {}, result: null });
       } else if (message.type === 'replayStep') {
-        const { id, status, error } = message;
+        const { id, status, error, reason } = message;
         setReplay((prev) => ({
           ...prev,
-          steps: { ...prev.steps, [id]: { status, ...(error ? { error } : {}) } },
+          steps: {
+            ...prev.steps,
+            [id]: { status, ...(error ? { error } : {}), ...(reason ? { reason } : {}) },
+          },
         }));
       } else if (message.type === 'replayDone') {
-        const { status, aborted, failedStepId, error, durationMs } = message;
+        const { status, skipped, aborted, failedStepId, error, durationMs } = message;
         setReplay((prev) => ({
           ...prev,
           running: false,
           result: {
             status,
             durationMs,
+            ...(skipped ? { skipped } : {}),
             ...(aborted ? { aborted } : {}),
             ...(failedStepId ? { failedStepId } : {}),
             ...(error ? { error } : {}),

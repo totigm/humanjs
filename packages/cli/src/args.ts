@@ -1,11 +1,10 @@
 /**
  * Argument parsing for the `humanjs` command.
  *
- * Hand-rolled rather than pulled from a library: the surface is two
- * commands and seven flags, and keeping it dependency-free means the
- * parser is fully unit-testable — which matters more here than anywhere
- * else in the repo, because on a CLI the error messages *are* the
- * interface. Every rejection below names the offending value and lists
+ * Hand-rolled rather than pulled from a library: the surface is small, and
+ * keeping it dependency-free means the parser is fully unit-testable — which
+ * matters more here than anywhere else in the repo, because on a CLI the
+ * error messages *are* the interface. Every rejection below names the offending value and lists
  * what was expected instead.
  */
 
@@ -47,7 +46,16 @@ export interface CliOptions {
   readonly outDir?: string;
   /** Output file for a recording; the extension picks the format. */
   readonly record?: string;
+  /** The only folder a replayed timeline may attach files from. */
+  readonly uploadDir?: string;
+  /** The environment variables a replayed timeline may read, by name. */
+  readonly secrets?: readonly string[];
   readonly viewport: Viewport;
+  /**
+   * True when the size came from `--viewport`. Without one, `replay` opens the
+   * page at the size the timeline was recorded at.
+   */
+  readonly viewportGiven?: boolean;
 }
 
 export interface ParsedArgs {
@@ -63,6 +71,28 @@ export interface ParsedArgs {
   readonly viewports: readonly Viewport[];
 }
 
+const BROWSER_FLAGS = ['--headed', '--headless', '--viewport', '--timeout'];
+const FLOW_FLAGS = [
+  ...BROWSER_FLAGS,
+  ...['--record', '--personality', '--speed', '--seed'],
+  ...['--reduced-motion', '--color-scheme', '--forced-colors'],
+];
+
+/**
+ * The flags each command does something with. Any other is refused: a flag that
+ * is accepted and ignored reads as one that was obeyed.
+ */
+const COMMAND_FLAGS: Readonly<Record<Exclude<CommandName, 'help' | 'version'>, readonly string[]>> =
+  {
+    demo: FLOW_FLAGS,
+    run: FLOW_FLAGS,
+    replay: [...FLOW_FLAGS, '--upload-dir', '--secret'],
+    // Each lane has its own pace, which is what is being compared.
+    compare: FLOW_FLAGS.filter((flag) => flag !== '--speed'),
+    // It goes through the media settings itself, and nothing in it moves.
+    check: [...BROWSER_FLAGS, '--out'],
+  };
+
 /** Applied when a command has no better answer of its own. */
 export const DEFAULT_PERSONALITY: Personality = 'careful';
 export const DEFAULT_SPEED: SpeedName = 'human';
@@ -75,12 +105,34 @@ const DEFAULTS: CliOptions = {
   viewport: { width: 1280, height: 800 },
 };
 
+/** What a timer can wait, about 24 days. With more, it fires at once instead. */
+const MAX_TIMEOUT_MS = 2 ** 31 - 1;
+
 /** Raised for anything the user can fix by retyping the command. */
 export class UsageError extends Error {
   constructor(message: string) {
     super(message);
     this.name = 'UsageError';
   }
+}
+
+/**
+ * Turns what a person typed for a URL into one a browser accepts.
+ *
+ * `example.com` is a URL to everyone but `page.goto`, so a missing scheme is
+ * filled in: https, or http for this machine, where a dev server rarely speaks
+ * TLS. A scheme that was typed is left as it is.
+ */
+export function normalizeUrl(input: string): string {
+  const typed = /^(?:[a-z][a-z0-9+.-]*:\/\/|(?:about|data|file):)/i.test(input);
+  const local = /^(?:(?:[a-z0-9-]+\.)*localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\])(?:[:/?#]|$)/i.test(
+    input,
+  );
+  const url = typed ? input : `${local ? 'http' : 'https'}://${input}`;
+  if (!URL.canParse(url)) {
+    throw new UsageError(`"${input}" is not a URL. Expected something like https://example.com.`);
+  }
+  return url;
 }
 
 function oneOf<T extends string>(value: string, allowed: readonly T[], flag: string): T {
@@ -124,6 +176,15 @@ export function parseViewport(value: string): Viewport {
   return { width, height };
 }
 
+/**
+ * Refuses a value on a flag that is only ever on or off. Ignoring it would do
+ * the opposite of what `--headless=false` says.
+ */
+function noValue(flag: string, inline: string | undefined, instead = ''): void {
+  if (inline === undefined) return;
+  throw new UsageError(`${flag} takes no value, got "${inline}".${instead}`);
+}
+
 /** Reads the value for a flag, accepting both `--flag value` and `--flag=value`. */
 function takeValue(
   flag: string,
@@ -147,6 +208,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
   let target: string | undefined;
   let options: CliOptions = DEFAULTS;
   let viewports: readonly Viewport[] = [DEFAULTS.viewport];
+  const flags: string[] = [];
 
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i] as string;
@@ -167,19 +229,24 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     }
 
     const [name, inline] = splitFlag(arg);
+    flags.push(name);
     switch (name) {
       case '--help':
       case '-h':
+        noValue(name, inline);
         command = 'help';
         break;
       case '--version':
       case '-v':
+        noValue(name, inline);
         command = 'version';
         break;
       case '--headed':
+        noValue(name, inline, ' Use --headless to run without a window.');
         options = { ...options, headless: false };
         break;
       case '--headless':
+        noValue(name, inline, ' Leave it out, or use --headed, to see the window.');
         options = { ...options, headless: true };
         break;
       case '--out': {
@@ -189,9 +256,11 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         break;
       }
       case '--reduced-motion':
+        noValue(name, inline, ' Leave it out to render without it.');
         options = { ...options, reducedMotion: true };
         break;
       case '--forced-colors':
+        noValue(name, inline, ' Leave it out to render without it.');
         options = { ...options, forcedColors: true };
         break;
       case '--color-scheme': {
@@ -227,12 +296,32 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         options = { ...options, record: value };
         break;
       }
+      case '--upload-dir': {
+        const { value, nextIndex } = takeValue(name, inline, argv, i);
+        i = nextIndex;
+        options = { ...options, uploadDir: value };
+        break;
+      }
+      case '--secret': {
+        const { value, nextIndex } = takeValue(name, inline, argv, i);
+        i = nextIndex;
+        // Not repeated in the message: what comes after the name is the secret.
+        if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(value)) {
+          throw new UsageError(
+            '--secret takes the name of an environment variable, such as APP_PASSWORD, and not its value.',
+          );
+        }
+        options = { ...options, secrets: [...(options.secrets ?? []), value] };
+        break;
+      }
       case '--timeout': {
         const { value, nextIndex } = takeValue(name, inline, argv, i);
         i = nextIndex;
         const ms = Number(value);
-        if (!Number.isFinite(ms) || ms <= 0) {
-          throw new UsageError(`Invalid --timeout "${value}". Expected milliseconds, e.g. 5000.`);
+        if (!(ms > 0 && ms <= MAX_TIMEOUT_MS)) {
+          throw new UsageError(
+            `Invalid --timeout "${value}". Expected milliseconds, e.g. 5000, up to ${MAX_TIMEOUT_MS}.`,
+          );
         }
         options = { ...options, timeoutMs: ms };
         break;
@@ -241,7 +330,7 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
         const { value, nextIndex } = takeValue(name, inline, argv, i);
         i = nextIndex;
         viewports = parseViewportList(value);
-        options = { ...options, viewport: viewports[0] as Viewport };
+        options = { ...options, viewport: viewports[0] as Viewport, viewportGiven: true };
         break;
       }
       default:
@@ -249,7 +338,15 @@ export function parseArgs(argv: readonly string[]): ParsedArgs {
     }
   }
 
-  return { command: command ?? 'help', target, options, viewports };
+  if (command === undefined || command === 'help' || command === 'version') {
+    return { command: command ?? 'help', target, options, viewports };
+  }
+  const known = COMMAND_FLAGS[command];
+  const unused = flags.find((flag) => !known.includes(flag));
+  if (unused !== undefined) {
+    throw new UsageError(`${command} does not use ${unused}. It takes: ${known.join(', ')}.`);
+  }
+  return { command, target, options, viewports };
 }
 
 function splitFlag(arg: string): [string, string | undefined] {

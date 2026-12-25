@@ -23,23 +23,10 @@
   },
   "bugs": "https://github.com/totigm/humanjs/issues",
   "type": "module",
-  "main": "./dist/index.cjs",
-  "module": "./dist/index.js",
-  "types": "./dist/index.d.ts",
   "bin": {
     "humanjs": "./dist/index.js"
   },
   "exports": {
-    ".": {
-      "import": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      },
-      "require": {
-        "types": "./dist/index.d.cts",
-        "default": "./dist/index.cjs"
-      }
-    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -49,12 +36,13 @@
   ],
   "sideEffects": false,
   "engines": {
-    "node": ">=20"
+    "node": ">=22"
   },
   "scripts": {
     "build": "tsup",
     "dev": "tsup --watch",
     "test": "vitest run --passWithNoTests",
+    "test:integration": "vitest run -c vitest.integration.config.ts",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "lint": "biome check .",
@@ -62,11 +50,9 @@
     "clean": "rm -rf dist .turbo"
   },
   "dependencies": {
-    "@humanjs/core": "workspace:*",
     "@humanjs/playwright": "workspace:*",
-    "@humanjs/recorder": "workspace:*",
     "ffmpeg-static": "^5.2.0",
-    "playwright": "^1.63.0",
+    "playwright": "^1.65.0",
     "tsx": "^4.23.15"
   },
   "publishConfig": {

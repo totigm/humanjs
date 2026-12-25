@@ -1,8 +1,8 @@
 # @humanjs/generator — roadmap
 
-Tracks what ships in the first release and what's deliberately deferred. Vision lives in [`docs/DESIGN.md`](../../docs/DESIGN.md#generator-humanjsgenerator-v2); this file is the execution plan.
+Tracks what ships in the first release and what's deliberately deferred. Vision lives in [`docs/DESIGN.md`](../../docs/DESIGN.md#generator-humanjsgenerator); this file is the execution plan.
 
-## v0.1 (in progress)
+## v0.1 (shipped)
 
 The first published release. Milestones, each independently testable:
 

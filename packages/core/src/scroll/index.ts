@@ -39,6 +39,13 @@ export interface PlanScrollOptions {
    * `0` collapses every delay to zero and skips overshoot.
    */
   readonly speedFactor?: number;
+  /**
+   * The positions the surface can actually reach. An overshoot is cut off at
+   * them, because a page at its edge absorbs the way out and then still obeys
+   * the way back, and ends short of `to`. Omit for a surface with no edge
+   * nearby; the overshoot is then planned in full.
+   */
+  readonly bounds?: { readonly min: number; readonly max: number };
 }
 
 /**
@@ -62,10 +69,14 @@ export interface PlanScrollOptions {
  *      `options.forceOvershoot`), plan continues past `to` by
  *      `distance × profile.overshootRatio`, dwells briefly, then reverses
  *      back to `to`. Real eyes / scroll wheels do this when target is
- *      below the fold and you misjudge distance.
+ *      below the fold and you misjudge distance. With `options.bounds` it goes
+ *      no further than the surface does, and is dropped where there is no room.
  *
  * The sum of segment `delta`s always equals `to - from` (within
  * floating-point rounding).
+ *
+ * `options.bounds` never changes how much randomness a plan consumes: a session
+ * draws the same sequence after a scroll whether or not an edge was in the way.
  */
 export function planScroll(
   from: number,
@@ -95,12 +106,18 @@ export function planScroll(
 
   const segments: ScrollSegment[] = [];
 
-  // Phase 1: from → (target + overshoot * direction)
-  const phase1End = to + overshoot * direction;
+  // Phase 1: from → (target + overshoot * direction), or the edge if that is
+  // closer.
+  const { min, max } = options.bounds ?? {
+    min: Number.NEGATIVE_INFINITY,
+    max: Number.POSITIVE_INFINITY,
+  };
+  const furthest = to + overshoot * direction;
+  const phase1End = overshoot > 0 ? Math.max(min, Math.min(max, furthest)) : to;
   appendBellPhase(
     segments,
-    from,
-    phase1End,
+    phase1End - from,
+    Math.abs(furthest - from),
     profile,
     rng,
     personalitySpeed,
@@ -110,52 +127,53 @@ export function planScroll(
 
   // Phase 2: pause at the overshot position + correct back to target.
   if (overshoot > 0) {
+    const correction: ScrollSegment[] = [];
     // "Wait, I went too far" pause. Long enough to read as deliberate
     // recognition — short pauses get lost in the bell-curve decel and the
     // whole overshoot just looks like the scroll stalled.
     const realizeMs = jitter(profile.pauseMs * 2.5, profile.pauseMsJitter, rng);
-    segments.push({
+    correction.push({
       delta: 0,
       delayBeforeMs: realizeMs * personalitySpeed * speedFactor,
     });
     appendBellPhase(
-      segments,
-      phase1End,
-      to,
+      correction,
+      to - phase1End,
+      Math.abs(to - furthest),
       profile,
       rng,
       personalitySpeed,
       speedFactor,
       /* withPauses */ false, // correction is one fluid motion
     );
+    // At an edge there was nowhere to overshoot to, so there is nothing to
+    // correct. It is planned all the same, for the draws it makes.
+    if (phase1End !== to) segments.push(...correction);
   }
 
   return segments;
 }
 
 /**
- * Appends bell-curve-velocity segments from `start` to `end` along the
- * chosen axis. Each segment's `delta` is proportional to its position on
- * a half-sine curve so motion accelerates from `start`, peaks at the
- * midpoint, and decays into `end`. The sum of appended `delta`s equals
- * `end - start` exactly.
+ * Appends bell-curve-velocity segments covering `distance` (signed) along the
+ * chosen axis. Each segment's `delta` is proportional to its position on a
+ * half-sine curve so motion accelerates from rest, peaks at the midpoint, and
+ * decays to rest again. The sum of appended `delta`s equals `distance`.
+ *
+ * How many segments there are follows from `plannedLength`: the length of the
+ * phase before `bounds` cut it short.
  */
 function appendBellPhase(
   out: ScrollSegment[],
-  start: number,
-  end: number,
+  distance: number,
+  plannedLength: number,
   profile: ScrollProfile,
   rng: Rng,
   personalitySpeed: number,
   speedFactor: number,
   withPauses: boolean,
 ): void {
-  const distance = end - start;
-  if (distance === 0) return;
-
-  const absDistance = Math.abs(distance);
-  const direction = distance >= 0 ? 1 : -1;
-  const segments = Math.max(2, Math.ceil((absDistance / 1000) * profile.segmentsPerKpx));
+  const segments = Math.max(2, Math.ceil((plannedLength / 1000) * profile.segmentsPerKpx));
 
   // Bell weights: sin(i / segments × π) for i = 0..segments-1. Skipping i=0
   // gives a non-zero first step so the cursor doesn't sit motionless on the
@@ -170,7 +188,7 @@ function appendBellPhase(
 
   for (let i = 0; i < segments; i++) {
     const w = weights[i] ?? 0;
-    const delta = (w / totalWeight) * absDistance * direction;
+    const delta = (w / totalWeight) * distance;
     const baseDelay = jitter(profile.segmentDelayMs, profile.segmentDelayJitter, rng);
     out.push({
       delta,
