@@ -18,8 +18,11 @@ export const MAX_ARRIVAL_MS = 100;
 /** Input that has not moved the page after this many frames is not going to. */
 const MAX_ARRIVAL_FRAMES = 3;
 
-/** The page is at rest when it stayed where it was for this many pictures. */
-const AT_REST_AFTER = 3;
+/**
+ * A page that keeps moving has stopped when it stays where it is for this long.
+ * Longer than between two turns of a wheel, however fast the pictures are.
+ */
+const AT_REST_MS = 100;
 
 /**
  * Keeps what moves a page and the pictures taken of it apart, while frames are
@@ -39,9 +42,9 @@ export interface Turns {
    * Takes a picture while no step is on its way to the screen.
    *
    * A page can also move without being told to here: it was sent somewhere by
-   * a link, a key, or the flow itself. When that happens to a page at rest, the
-   * picture is taken again. In one that keeps moving the next would be no
-   * better, so there `take` runs once and that is the picture.
+   * a link, a key, or the flow itself. Then the picture is taken again. If the
+   * page moves during that one too, it keeps moving, and another would be no
+   * better: until it stops, `take` runs once and that is the picture.
    */
   picture<T>(take: () => Promise<T>): Promise<T>;
   /**
@@ -70,7 +73,8 @@ export function turnsOf(page: Page): Turns | undefined {
 export function startTurns(page: Page, areNeeded = () => true): Turns & { end(): void } {
   let last: Promise<void> = Promise.resolve();
   let pictureMs = 0;
-  let stillPictures = AT_REST_AFTER;
+  let keepsMoving = false;
+  let movedAt = Number.NEGATIVE_INFINITY;
 
   /** Waits for whoever is before us, within reason. Returns how to let the next one go. */
   const takeTurn = async (): Promise<() => void> => {
@@ -83,20 +87,29 @@ export function startTurns(page: Page, areNeeded = () => true): Turns & { end():
     return finish;
   };
 
+  /** Whether the page is somewhere else than it was, and keeps when that was seen. */
+  const hasMoved = async (from: Promise<Place | null>): Promise<boolean> => {
+    const moved = await hasLeft(page, from);
+    if (moved) movedAt = performance.now();
+    return moved;
+  };
+
   const turns = {
     async picture<T>(take: () => Promise<T>): Promise<T> {
       const finish = await takeTurn();
       try {
-        const from = readPlace(page);
         const startedAt = performance.now();
+        if (startedAt - movedAt >= AT_REST_MS) keepsMoving = false;
+        const from = readPlace(page);
         const picture = await take();
         pictureMs = performance.now() - startedAt;
+        if (!(await hasMoved(from)) || keepsMoving) return picture;
 
-        const wasAtRest = stillPictures >= AT_REST_AFTER;
-        stillPictures = (await hasLeft(page, from)) ? 0 : stillPictures + 1;
-        if (!wasAtRest || stillPictures > 0) return picture;
+        const fromHere = readPlace(page);
         // One that is off is still better than none.
-        return await take().catch(() => picture);
+        const another = await take().catch(() => picture);
+        keepsMoving = await hasMoved(fromHere);
+        return another;
       } finally {
         finish();
       }

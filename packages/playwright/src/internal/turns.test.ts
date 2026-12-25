@@ -193,27 +193,39 @@ describe('taking turns', () => {
   });
 
   describe('a page that moves without taking turns', () => {
-    /** Takes `count` pictures of a page that is somewhere else in the ones `moves` says. */
-    async function shoot(count: number, moves: (picture: number) => boolean): Promise<number[]> {
+    /**
+     * Takes a picture of a page for each entry, which says how often it moves
+     * during it: once is a jump, and always is a page on its way. A picture
+     * takes 30 ms. Returns how often each was taken.
+     */
+    async function shoot(...moves: (0 | 1 | 'always')[]): Promise<number[]> {
       let position = 0;
       const turns = startTurns(makePage(undefined, () => position));
       const takes: number[] = [];
-      for (let picture = 0; picture < count; picture++) {
+      for (const move of moves) {
         let times = 0;
-        await turns.picture(async () => {
+        const picture = turns.picture(async () => {
           times += 1;
-          if (times === 1 && moves(picture)) position += 100;
+          if (move === 'always' || times <= move) position += 100;
+          await after(30);
         });
+        await vi.runAllTimersAsync();
+        await picture;
         takes.push(times);
       }
       return takes;
     }
 
-    it('has its picture taken again when it was at rest', async () => {
-      expect(await shoot(3, (picture) => picture === 0)).toEqual([2, 1, 1]);
-      expect(await shoot(8, (picture) => picture === 2 || picture === 6)).toEqual([
-        1, 1, 2, 1, 1, 1, 2, 1,
-      ]);
+    it('has its picture taken again when it jumped, however soon after the last time', async () => {
+      expect(await shoot(0, 1, 0, 0, 0)).toEqual([1, 2, 1, 1, 1]);
+      expect(await shoot(1, 1, 0, 1, 0, 0, 1)).toEqual([2, 2, 1, 2, 1, 1, 2]);
+    });
+
+    it('has it taken once when it keeps moving, until it stops', async () => {
+      expect(await shoot('always', 'always', 'always')).toEqual([2, 1, 1]);
+      // As under a wheel that turns less often than there are pictures.
+      expect(await shoot('always', 0, 1, 0, 0, 1, 0)).toEqual([2, 1, 1, 1, 1, 1, 1]);
+      expect(await shoot('always', 0, 0, 0, 0, 1)).toEqual([2, 1, 1, 1, 1, 2]);
     });
 
     it('keeps the first picture when there is no other to be had', async () => {
@@ -223,11 +235,6 @@ describe('taking turns', () => {
       take.mockImplementationOnce(() => Promise.resolve('first') as Promise<never>);
       expect(await turns.picture<string>(take)).toBe('first');
       expect(take).toHaveBeenCalledTimes(2);
-    });
-
-    it('has it taken once when it keeps moving', async () => {
-      expect(await shoot(6, () => true)).toEqual([2, 1, 1, 1, 1, 1]);
-      expect(await shoot(6, (picture) => picture % 2 === 0)).toEqual([2, 1, 1, 1, 1, 1]);
     });
   });
 

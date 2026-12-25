@@ -120,9 +120,15 @@ describe('recording while the page scrolls (integration)', () => {
 
   it('shows the page where it is after it jumped', async () => {
     const pictures = await record(async (human) => {
+      const taking = vi.spyOn(page, 'screenshot');
       for (let jump = 1; jump <= 8; jump++) {
         await human.sleep(200);
         await page.evaluate((top) => window.scrollTo(0, top), jump * 300);
+        // A picture that the jump spoilt is taken again. By the time that one
+        // more has begun, that one is there. A jump before it is would spoil it
+        // too, and on a slow machine it takes more than 200 ms.
+        const before = taking.mock.calls.length;
+        await expect.poll(() => taking.mock.calls.length).toBeGreaterThanOrEqual(before + 2);
       }
       await human.sleep(200);
     });
