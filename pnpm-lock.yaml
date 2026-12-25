@@ -47,6 +47,9 @@ importers:
 
   apps/web:
     dependencies:
+      '@humanjs/cli':
+        specifier: workspace:^
+        version: link:../../packages/cli
       '@humanjs/core':
         specifier: workspace:^
         version: link:../../packages/core

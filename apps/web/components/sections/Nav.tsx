@@ -12,11 +12,18 @@ const MOBILE_MENU_ID = 'mobile-menu';
 
 const navLinks = [
   { href: '#features', label: 'Features' },
+  { href: '#cli', label: 'CLI' },
   { href: '#personalities', label: 'Personalities' },
   { href: '#install', label: 'Install' },
 ] as const;
 
-export function Nav() {
+interface NavProps {
+  /** Link to the CLI section, which is on the page only once the CLI is on npm. */
+  showCli: boolean;
+}
+
+export function Nav({ showCli }: NavProps) {
+  const links = showCli ? navLinks : navLinks.filter((link) => link.href !== '#cli');
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
 
@@ -58,7 +65,7 @@ export function Nav() {
           </a>
 
           <nav className="hidden items-center gap-8 md:flex">
-            {navLinks.map((link) => (
+            {links.map((link) => (
               <a
                 key={link.href}
                 href={link.href}
@@ -98,13 +105,18 @@ export function Nav() {
       </motion.header>
 
       <AnimatePresence>
-        {menuOpen && <MobileMenu onClose={() => setMenuOpen(false)} />}
+        {menuOpen && <MobileMenu links={links} onClose={() => setMenuOpen(false)} />}
       </AnimatePresence>
     </>
   );
 }
 
-function MobileMenu({ onClose }: { onClose: () => void }) {
+interface MobileMenuProps {
+  links: readonly (typeof navLinks)[number][];
+  onClose: () => void;
+}
+
+function MobileMenu({ links, onClose }: MobileMenuProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   const closeButtonRef = useRef<HTMLButtonElement>(null);
 
@@ -187,7 +199,7 @@ function MobileMenu({ onClose }: { onClose: () => void }) {
         }}
         className="flex flex-col gap-1 px-6 pt-8"
       >
-        {navLinks.map((link) => (
+        {links.map((link) => (
           <motion.a
             key={link.href}
             href={link.href}
