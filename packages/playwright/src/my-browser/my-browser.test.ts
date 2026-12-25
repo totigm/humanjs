@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MyBrowserName } from './browsers';
 import type { FoundBrowser } from './find';
 import { connectToMyBrowser, type MyBrowserOptions } from './index';
 
@@ -179,6 +180,22 @@ describe('waiting for the checkbox', () => {
     findOpenBrowsers.mockResolvedValue([{ ...dia, majorVersion: 143 }]);
     await expect(start({ browser: 'dia' })).rejects.toThrow('Dia is version 143.');
     expect(lines).toEqual([]);
+  });
+
+  it('takes a name from code without types as a person may write it', async () => {
+    findOpenBrowsers.mockResolvedValue([accepting(chrome), accepting(dia)]);
+    const connecting = start({ browser: 'Dia' as MyBrowserName });
+    (await socket()).allow();
+    expect(await connecting).toMatchObject({ name: 'Dia' });
+
+    findOpenBrowsers.mockClear();
+    for (const [browser, reason] of [
+      ['firefox', 'Firefox does not offer this connection. Use one of: chrome,'],
+      ['netscape', '"netscape" is not a browser HumanJS knows. Use one of: chrome,'],
+    ] as const) {
+      await expect(start({ browser: browser as MyBrowserName })).rejects.toThrow(reason);
+    }
+    expect(findOpenBrowsers).not.toHaveBeenCalled();
   });
 
   it('speaks on stderr when nobody listens', async () => {

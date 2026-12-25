@@ -1,6 +1,6 @@
 import type { Browser, Page } from 'playwright';
 import { type InstallMouseHelperOptions, installMouseHelper } from '../mouse-helper';
-import type { MyBrowserName } from './browsers';
+import { type MyBrowserName, parseMyBrowserName } from './browsers';
 import {
   assertPlaywrightTakesTransport,
   type Connection,
@@ -155,13 +155,15 @@ async function takeCareOf(
  * ```
  */
 export async function connectToMyBrowser(options: MyBrowserOptions = {}): Promise<MyBrowser> {
-  const { cdpUrl, timeoutMs = DEFAULT_TIMEOUT_MS, cursor = true } = options;
+  const { browser, cdpUrl, timeoutMs = DEFAULT_TIMEOUT_MS, cursor = true } = options;
   const say = options.onWaiting ?? ((instruction: string) => console.error(instruction));
 
   assertPlaywrightTakesTransport();
+  // Plain JavaScript can pass any text for it.
+  const wanted = browser === undefined ? undefined : parseMyBrowserName(browser);
   const connection =
     cdpUrl === undefined
-      ? await connectToOpenBrowser(options.browser, timeoutMs, say)
+      ? await connectToOpenBrowser(wanted, timeoutMs, say)
       : await connectToAddress(cdpUrl, timeoutMs, say);
   try {
     return await takeCareOf(connection, cursor === true ? {} : cursor || null);
