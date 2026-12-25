@@ -15,4 +15,4 @@ Set `HUMANJS_MY_BROWSER=true` in the MCP config, or the name of the browser if s
 
 It needs Chrome 144 or a browser made from it.
 
-**`HUMANJS_CDP_URL` now works in a window of its own.** Until now it took the first tab of that browser and drew its cursor in all of them. Your tabs are left alone, and closing the session closes the window and keeps the connection. An agent that relied on finding a page already open there has to open its address with `human_goto`.
+**`HUMANJS_CDP_URL` now works in a window of its own.** Until now it took the first tab of that browser and drew its cursor in all of them. Your tabs are left alone, and closing the session closes the window and keeps the connection. An agent that relied on finding a page already open there has to open its address with `human_goto`. `human_set_viewport` used to change the size of the page there. It does nothing now, because the window keeps its size, and the answer says so.
