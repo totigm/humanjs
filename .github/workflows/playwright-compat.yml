@@ -1,14 +1,27 @@
 name: Playwright compatibility
 
 on:
-  push:
-    branches: [main]
+  # Playwright releases without asking us. The weekly run is what notices a new
+  # version that breaks the library while nothing here is changing.
+  schedule:
+    - cron: "23 7 * * 1"
+  workflow_dispatch:
   pull_request:
     branches: [main]
+    # Changes that cannot affect the library. A run skipped this way reports no
+    # status at all, so none of these jobs can be a required check.
+    paths-ignore:
+      - "apps/**"
+      - "docs/**"
+      - "**/*.md"
+      - ".github/ISSUE_TEMPLATE/**"
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
 
 jobs:
   compat:
@@ -21,20 +34,22 @@ jobs:
           # Floor: the minimum version our peerDependency promises to support.
           # If a test fails here, either fix the code or raise the peer range.
           # Bumped 1.40 -> 1.49 when human.outline() adopted `ariaSnapshot`
-          # (added in Playwright 1.49); kept in sync with @humanjs/playwright's
-          # peerDependencies range.
+          # (added in Playwright 1.49); kept in sync with the peerDependencies
+          # range of @humanjs/playwright and @humanjs/recorder.
           - "1.49.0"
           # Current latest, to catch regressions on new releases.
           - "latest"
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -54,10 +69,29 @@ jobs:
         # bridges them (its `page` comes from @playwright/test, passed to
         # createHuman which types `Page` from playwright), so a version skew here
         # would surface a phantom type mismatch that no real user hits.
-        run: pnpm --filter @humanjs/playwright add -D playwright@${{ matrix.playwright }} @playwright/test@${{ matrix.playwright }}
+        #
+        # Both packages in one command: a second `pnpm add` would settle for a
+        # version already in the lockfile. Hence also the check.
+        env:
+          VERSION: ${{ matrix.playwright }}
+        run: |
+          pnpm --filter @humanjs/playwright --filter @humanjs/recorder add -D "playwright@$VERSION" "@playwright/test@$VERSION"
+          for package in playwright recorder; do
+            installed=$(node -p "require('./packages/$package/node_modules/playwright/package.json').version")
+            echo "@humanjs/$package runs on Playwright $installed"
+            [ "$VERSION" = latest ] || [ "$installed" = "$VERSION" ]
+          done
 
       - name: Typecheck against this Playwright version
         run: pnpm --filter @humanjs/playwright typecheck
+
+      # The recorder declares the same peer range. It is compiled against the
+      # built types of @humanjs/playwright, as in a real install.
+      - name: Typecheck and test @humanjs/recorder
+        run: |
+          pnpm --filter @humanjs/playwright build
+          pnpm --filter @humanjs/recorder typecheck
+          pnpm --filter @humanjs/recorder test
 
       - name: Run @humanjs/playwright tests
         run: pnpm --filter @humanjs/playwright test

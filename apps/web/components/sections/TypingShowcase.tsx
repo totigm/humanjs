@@ -27,9 +27,9 @@ export function TypingShowcase() {
               Real rhythm. <span className="font-display italic text-accent">Real typos.</span>
             </SectionHeadline>
             <p className="mt-6 max-w-xl text-balance text-base text-muted-strong md:text-lg">
-              The cursor isn&rsquo;t the only thing that gives an automation away. HumanJS types at
-              the personality&rsquo;s natural pace — with optional typos and the backspace recovery
-              a real user would do without thinking.
+              The cursor is only half of a session. HumanJS types at the personality&rsquo;s natural
+              pace — with optional typos and the backspace recovery a real user would do without
+              thinking.
             </p>
           </div>
         </ScrollReveal>

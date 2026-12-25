@@ -1,44 +1,45 @@
-import { type PersonalityConfig, sleep } from '@humanjs/core';
+import { type PersonalityConfig, resolvePersonality } from '@humanjs/core';
 import type { Page } from 'playwright';
-import {
-  createHuman,
-  type Human,
-  type KeyOrChord,
-  type ScrollTarget,
-  type SelectOptionValues,
-  type Speed,
-  type UploadFiles,
-} from '../index';
+import { createHuman, type Speed } from '../index';
 import type { InstallMouseHelperOptions } from '../mouse-helper';
+import { isTouchContext } from '../touch';
+import { actionFor, problemWith, secretOf, skipReason } from './actions';
 import { startCapture } from './capture';
-import {
-  Recording,
-  type RecordingTimelineSource,
-  type Timeline,
-  type TimelineEvent,
-} from './index';
-import { resolveMouseTarget } from './targets';
+import { Recording, type Timeline, type TimelineEvent } from './index';
+import { describeSettings, timelinePersonality, timelineSpeed } from './settings';
 
 /** Progress callback payload, fired as each step starts and settles. */
 export interface ReplayStepUpdate {
   readonly index: number;
   readonly type: string;
-  readonly status: 'running' | 'pass' | 'fail';
+  readonly status: 'running' | 'pass' | 'fail' | 'skipped';
   readonly error?: string;
+  /** Why the step was passed over, when `status` is `'skipped'`. */
+  readonly reason?: string;
 }
 
 /** Outcome of a single replayed step. */
 export interface ReplayStepResult {
   readonly index: number;
   readonly type: string;
-  readonly status: 'pass' | 'fail';
+  /**
+   * `'skipped'` means nothing was done, because the timeline does not say what
+   * to do: an action type this version does not know, a masked input, a read
+   * recorded only as a word count, or a step that failed while recording.
+   */
+  readonly status: 'pass' | 'fail' | 'skipped';
   readonly error?: string;
+  /** Why the step was passed over, when `status` is `'skipped'`. */
+  readonly reason?: string;
 }
 
 /** Outcome of a {@link replayTimeline} run. */
 export interface ReplayResult {
+  /** `'pass'` when no step failed. Check `skipped` for steps nobody performed. */
   readonly status: 'pass' | 'fail';
   readonly steps: readonly ReplayStepResult[];
+  /** How many of `steps` were skipped. */
+  readonly skipped: number;
   /** Index of the failing step, when `status` is `'fail'`. */
   readonly failedIndex?: number;
   readonly durationMs: number;
@@ -46,15 +47,25 @@ export interface ReplayResult {
 
 /** Options for {@link replayTimeline}. */
 export interface ReplayOptions {
-  /** Personality for the replay session. Defaults to `'careful'`. */
+  /** Personality for the replay session. Defaults to the timeline's own, then `'careful'`. */
   readonly personality?: PersonalityConfig;
-  /** Speed mode. Defaults to `'human'` so the replay is watchable. */
+  /** Speed mode. Defaults to the timeline's own, then `'human'` so the replay is watchable. */
   readonly speed?: Speed;
-  /** Seed for deterministic motion. */
+  /** Seed for deterministic motion. Defaults to the timeline's own. */
   readonly seed?: number | string;
+  /**
+   * The environment variables the timeline may read its secrets from, by name.
+   * None unless you say so, and a replay that needs another does not start:
+   * the timeline decides which page the text is typed into, so name them for
+   * one whose steps you know. {@link timelineSecrets} lists what it asks for.
+   */
+  readonly secrets?: readonly string[];
   /** Cursor overlay, forwarded to `createHuman` (on by default). */
   readonly cursor?: boolean | InstallMouseHelperOptions;
-  /** Called as each step starts (`running`) and settles (`pass` / `fail`). */
+  /**
+   * Called as each step starts (`running`) and settles (`pass` / `fail`). A
+   * step with nothing to do is reported once, as `skipped`.
+   */
   readonly onStep?: (update: ReplayStepUpdate) => void;
   /** Abort an in-flight replay (checked between steps); rejects with an `AbortError`. */
   readonly signal?: AbortSignal;
@@ -66,6 +77,45 @@ function abortError(): Error {
   return error;
 }
 
+/** Accepts a timeline or a bare list of events. The events are copied: callers may own a live list. */
+function toEvents(timeline: Timeline | readonly TimelineEvent[]): readonly TimelineEvent[] {
+  return [...('events' in timeline ? timeline.events : timeline)];
+}
+
+/**
+ * The environment variables a timeline reads its secrets from: the ones named
+ * in the `params.secret` of its `type` and `paste` steps. For showing them to
+ * someone, or for allowing them all in `ReplayOptions.secrets`.
+ */
+export function timelineSecrets(timeline: Timeline | readonly TimelineEvent[]): string[] {
+  const names = toEvents(timeline)
+    .filter((event) => event.error === undefined)
+    .map(secretOf)
+    .filter((name) => name !== undefined);
+  return [...new Set(names)];
+}
+
+function checkSecrets(events: readonly TimelineEvent[], allowed: readonly string[] = []): void {
+  const refused = timelineSecrets(events).filter((name) => !allowed.includes(name));
+  if (refused.length === 0) return;
+  throw new Error(
+    `This timeline reads environment variables it was not allowed to: ${refused.join(', ')}. If it should, name them in the "secrets" option.`,
+  );
+}
+
+/** The settings a replay runs with: what the caller asks for, then what was recorded. */
+function replaySettings(
+  timeline: Timeline | readonly TimelineEvent[],
+  options: ReplayOptions,
+): { personality: PersonalityConfig; speed: Speed; seed: number | string | undefined } {
+  const recorded = 'events' in timeline ? timeline : null;
+  return {
+    personality: options.personality ?? (recorded ? timelinePersonality(recorded) : 'careful'),
+    speed: options.speed ?? (recorded ? timelineSpeed(recorded) : 'human'),
+    seed: options.seed ?? recorded?.seed ?? undefined,
+  };
+}
+
 /**
  * Replay a recorded {@link Timeline} against a live `page`, driving it through
  * the same humanized primitives the exported test uses. Runs each event in
@@ -74,45 +124,62 @@ function abortError(): Error {
  * no `@playwright/test` dependency — so they approximate `expect` without its
  * auto-retry on text/url.
  *
+ * It moves the way the recording did — same personality, speed and seed —
+ * unless `options` say otherwise. A `type` / `paste` step marked with
+ * `params.secret` reads its text from that environment variable, which has to
+ * be in `options.secrets`, and fails naming it when it is not set.
+ *
  * Always resolves with a {@link ReplayResult}; a thrown error means the run
- * itself broke (page closed, or the `signal` aborted → `AbortError`), not a
- * step failure. The caller owns `page`'s lifecycle.
+ * itself broke (page closed, or the `signal` aborted → `AbortError`) or never
+ * started (a secret that is not allowed), not a step failure. The caller owns
+ * `page`: its lifecycle, and its size, which `timeline.viewport` recorded.
  */
 export async function replayTimeline(
   page: Page,
   timeline: Timeline | readonly TimelineEvent[],
   options: ReplayOptions = {},
 ): Promise<ReplayResult> {
-  const events = Array.isArray(timeline) ? timeline : (timeline as Timeline).events;
-  const { onStep, signal } = options;
+  const events = toEvents(timeline);
+  const { onStep, signal, cursor } = options;
   if (signal?.aborted) throw abortError();
+  checkSecrets(events, options.secrets);
 
-  const human = await createHuman(page, {
-    personality: options.personality ?? 'careful',
-    speed: options.speed ?? 'human',
-    ...(options.seed !== undefined ? { seed: options.seed } : {}),
-    ...(options.cursor !== undefined ? { cursor: options.cursor } : {}),
-  });
+  const human = await createHuman(page, { ...replaySettings(timeline, options), cursor });
 
   const startedAt = Date.now();
   const steps: ReplayStepResult[] = [];
+  const settle = (step: ReplayStepResult): void => {
+    steps.push(step);
+    onStep?.(step);
+  };
+  const outcome = () => ({
+    steps,
+    skipped: steps.filter((step) => step.status === 'skipped').length,
+    durationMs: Date.now() - startedAt,
+  });
 
   for (const [index, event] of events.entries()) {
     if (signal?.aborted) throw abortError();
-    onStep?.({ index, type: event.type, status: 'running' });
+    const { type } = event;
+    const reason = skipReason(event);
+    if (reason !== null) {
+      settle({ index, type, status: 'skipped', reason });
+      continue;
+    }
+    onStep?.({ index, type, status: 'running' });
     try {
-      await runEvent(human, page, event);
+      const problem = problemWith(event);
+      if (problem !== null) throw new Error(problem);
+      await actionFor(type)?.run(event, { human, page });
     } catch (cause) {
       const error = cause instanceof Error ? cause.message : String(cause);
-      steps.push({ index, type: event.type, status: 'fail', error });
-      onStep?.({ index, type: event.type, status: 'fail', error });
-      return { status: 'fail', steps, failedIndex: index, durationMs: Date.now() - startedAt };
+      settle({ index, type, status: 'fail', error });
+      return { status: 'fail', failedIndex: index, ...outcome() };
     }
-    steps.push({ index, type: event.type, status: 'pass' });
-    onStep?.({ index, type: event.type, status: 'pass' });
+    settle({ index, type, status: 'pass' });
   }
 
-  return { status: 'pass', steps, durationMs: Date.now() - startedAt };
+  return { status: 'pass', ...outcome() };
 }
 
 /** Options for {@link recordReplay}. */
@@ -141,15 +208,19 @@ export async function recordReplay(
   timeline: Timeline | readonly TimelineEvent[],
   options: RecordReplayOptions = {},
 ): Promise<Recording> {
-  const tl = Array.isArray(timeline) ? null : (timeline as Timeline);
-  const events = tl ? tl.events : (timeline as readonly TimelineEvent[]);
+  const events = toEvents(timeline);
+  checkSecrets(events, options.secrets);
+  const { personality, seed, speed } = replaySettings(timeline, options);
+  const viewport = page.viewportSize() ?? undefined;
+  // What `createHuman` settles on for the same page.
+  const pointer = (await isTouchContext(page)) ? 'touch' : 'mouse';
 
   const capture = await startCapture(page, {
     ...(options.fps !== undefined ? { fps: options.fps } : {}),
     ...(options.quality !== undefined ? { quality: options.quality } : {}),
   });
   try {
-    await replayTimeline(page, timeline, options);
+    await replayTimeline(page, events, { ...options, personality, seed, speed });
   } catch (cause) {
     // Infra failure / abort threw — drop the frames and propagate. A failing
     // *step* doesn't throw (replayTimeline returns a result), so its partial
@@ -159,139 +230,12 @@ export async function recordReplay(
   }
   const result = await capture.stop();
 
-  const personality =
-    tl?.personality ?? (typeof options.personality === 'string' ? options.personality : 'careful');
-  const seed = tl?.seed ?? (options.seed !== undefined ? String(options.seed) : null);
-  const timelineSource: RecordingTimelineSource = {
-    ...(tl?.name !== undefined ? { name: tl.name } : {}),
-    personality,
-    seed,
-    speed: tl?.speed ?? options.speed ?? 'human',
+  return new Recording(result, result.startedAtMs, result.stoppedAtMs, {
+    ...('events' in timeline && timeline.name !== undefined ? { name: timeline.name } : {}),
+    ...describeSettings(resolvePersonality(personality), seed),
+    speed,
+    pointer,
+    viewport,
     events,
-  };
-  return new Recording(result, result.startedAtMs, result.stoppedAtMs, timelineSource);
-}
-
-/** Translate a recorded scroll target back into a {@link ScrollTarget}. */
-function parseScrollTarget(target: unknown): ScrollTarget {
-  const value = String(target ?? 'natural');
-  const by = value.match(/^by:(-?\d+(?:\.\d+)?)$/);
-  if (by) return { by: Number(by[1]) };
-  const to = value.match(/^to:(-?\d+(?:\.\d+)?)$/);
-  if (to) return { to: Number(to[1]) };
-  return value;
-}
-
-const normalizeText = (value: string | null): string => (value ?? '').replace(/\s+/g, ' ').trim();
-
-/** Evaluate an `assert` step via plain Playwright APIs; throws on mismatch. */
-async function runAssert(page: Page, params: Readonly<Record<string, unknown>>): Promise<void> {
-  const kind = String(params.kind ?? 'visible');
-  if (kind === 'url') {
-    const actual = page.url();
-    const expected = String(params.value ?? '');
-    if (actual !== expected) {
-      throw new Error(`expected URL ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
-    }
-    return;
-  }
-  const locator = page.locator(String(params.target ?? '')).first();
-  await locator.waitFor({ state: 'visible' });
-  if (kind === 'text') {
-    const actual = normalizeText(await locator.textContent());
-    const expected = normalizeText(String(params.value ?? ''));
-    if (actual !== expected) {
-      throw new Error(`expected text ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
-    }
-  }
-}
-
-/**
- * Run one timeline event as a live humanized call — the runtime twin of
- * `codegen.ts`'s `emitAction`. Keep the two in sync when adding event types.
- */
-async function runEvent(human: Human, page: Page, event: TimelineEvent): Promise<void> {
-  const p = event.params;
-  switch (event.type) {
-    case 'goto':
-      await human.goto(String(p.url ?? ''));
-      return;
-    case 'click':
-      await human.click(resolveMouseTarget(p.target));
-      return;
-    case 'rightClick':
-      await human.rightClick(resolveMouseTarget(p.target));
-      return;
-    case 'doubleClick':
-      await human.doubleClick(resolveMouseTarget(p.target));
-      return;
-    case 'move':
-      await human.move(resolveMouseTarget(p.target));
-      return;
-    case 'hover':
-      await human.hover(String(p.target ?? ''));
-      return;
-    case 'drag':
-      await human.drag(resolveMouseTarget(p.from), resolveMouseTarget(p.to));
-      return;
-    case 'type':
-      await human.type(String(p.target ?? ''), event.inputValue ?? '');
-      return;
-    case 'paste':
-      await human.paste(String(p.target ?? ''), event.inputValue ?? '');
-      return;
-    case 'clear':
-      await human.clear(String(p.target ?? ''));
-      return;
-    case 'check':
-      await human.check(String(p.target ?? ''));
-      return;
-    case 'uncheck':
-      await human.uncheck(String(p.target ?? ''));
-      return;
-    case 'selectText':
-      await human.selectText(
-        String(p.target ?? ''),
-        typeof p.text === 'string' ? { text: p.text } : undefined,
-      );
-      return;
-    case 'selectOption':
-      await human.selectOption(String(p.target ?? ''), p.values as SelectOptionValues);
-      return;
-    case 'upload':
-      await human.upload(String(p.target ?? ''), p.files as UploadFiles);
-      return;
-    case 'press':
-      await human.press(String(p.key ?? '') as KeyOrChord);
-      return;
-    case 'scroll':
-      await human.scroll(parseScrollTarget(p.target));
-      return;
-    case 'read': {
-      const target = String(p.target ?? '');
-      // Word-count / char-count placeholders carry no real selector (the
-      // original text wasn't captured) — codegen emits a comment; we skip them.
-      if (/^\d+ words$/.test(target) || /^text:\d+ chars$/.test(target)) return;
-      await human.read(target);
-      return;
-    }
-    case 'sleep':
-      await sleep(Number(p.ms) || 0);
-      return;
-    case 'reload':
-      await human.reload();
-      return;
-    case 'goBack':
-      await human.goBack();
-      return;
-    case 'goForward':
-      await human.goForward();
-      return;
-    case 'assert':
-      await runAssert(page, p);
-      return;
-    default:
-      // Unknown / forward-compatible event type — nothing to replay.
-      return;
-  }
+  });
 }

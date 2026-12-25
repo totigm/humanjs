@@ -45,10 +45,28 @@ interface Fraction {
 
 /**
  * Every look at the page here is for something that was there a moment ago.
- * Long enough for a busy page to answer; not a wait for the element to return,
- * which is for the action itself to do, and to report.
+ * Not a wait for the element to return, which is for the action itself to do,
+ * and to report. See {@link untilPageAnswers} for a page that is busy.
  */
 export const LOOK_TIMEOUT_MS = 500;
+
+/** Longer than a page is usually busy without a break. */
+const BUSY_PAGE_MS = 2_000;
+
+/**
+ * Waits for a page in the middle of something to be done with it, so that the
+ * time for a look goes to finding the element. A page answers nothing while its
+ * scripts run, and that is when things move: a look that gives up then takes
+ * the target for one that held still.
+ */
+export async function untilPageAnswers(locator: Locator): Promise<void> {
+  try {
+    const root = locator.page().locator(':root');
+    await root.evaluate(() => undefined, undefined, { timeout: BUSY_PAGE_MS });
+  } catch {
+    // Still busy, navigating, or closed. The look will find that out.
+  }
+}
 
 /**
  * Asks the page about the spot `aim` points at.
@@ -66,6 +84,7 @@ export async function inspectSpot(locator: Locator, { box, point }: Aim): Promis
     x: box.width > 0 ? (point.x - box.x) / box.width : 0.5,
     y: box.height > 0 ? (point.y - box.y) / box.height : 0.5,
   };
+  await untilPageAnswers(locator);
   const seen = await locator
     .evaluate(inspectInPage, asked, { timeout: LOOK_TIMEOUT_MS })
     .catch(() => null);

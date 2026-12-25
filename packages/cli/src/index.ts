@@ -16,13 +16,20 @@
  * yours. The help text below says so, because someone will try.
  */
 
-import { type CliOptions, parseArgs, UsageError, type Viewport } from './args';
-import { runCheck } from './commands/check';
-import { runCompare } from './commands/compare';
+import { inspect, stripVTControlCharacters } from 'node:util';
+import { type CliOptions, normalizeUrl, parseArgs, UsageError } from './args';
+import { SetupError } from './browser';
+import { DEFAULT_OUT_DIR, runCheck } from './commands/check';
+import { DEFAULT_OUTPUT, runCompare } from './commands/compare';
 import { runDemo } from './commands/demo';
 import { runReplay } from './commands/replay';
-import { runScript } from './commands/run';
-import { suffixFilename, viewportSuffix } from './export';
+import { runScript, watchForLeftovers } from './commands/run';
+import { exitOnSignals } from './exit';
+import { assertRecordFormat, recordNeedsFrames, viewportSuffix } from './export';
+import { prepareFile, prepareFolder } from './output';
+import { explainPageError, PageError } from './page-error';
+import { requireFfmpeg } from './session';
+import { sweep } from './sweep';
 
 // Replaced at build time by tsup's `define`. The fallback is what you
 // see when running from source, where no build step has substituted it.
@@ -38,6 +45,8 @@ USAGE
   \`npx humanjs\` resolves to an unrelated 2022 package, not this one.
 
 COMMANDS
+  A <url> can be typed as example.com or localhost:3000.
+
   demo <url>       Drive a page the way a person would skim it: land, read
                    the heading, scroll in stages, drift the cursor over a
                    link. Never clicks — it runs on your site, not ours.
@@ -46,13 +55,16 @@ COMMANDS
                    stack them side by side into one video. The robotic
                    lane freezes on its last frame while the other is
                    still moving; that gap is the whole point.
-                   Writes humanjs-compare.mp4 unless you pass --record.
+                   Writes humanjs-compare.mp4 unless you pass --record
+                   with an .mp4, .webm or .gif.
   check <url>      Render the page under each accessibility and theming
-                   condition a real machine can be in -- dark, light,
+                   condition a real machine can be in -- dark,
                    forced-colors, reduced-motion -- write a screenshot of
-                   each, and report which ones the page responds to. A
-                   condition identical to baseline is a page that likely
-                   has no branch for it.
+                   each, and report which ones the page responds to,
+                   against a light baseline. A condition identical to
+                   baseline is a page that likely has no branch for it.
+                   Time is held still while capturing, so animation does
+                   not count as a difference.
   replay <file>    Re-run a recorded timeline and report whether it still
                    works. Exits 1 on the first failed step, so it drops
                    straight into CI:
@@ -62,6 +74,8 @@ COMMANDS
 
                    The personality, speed and seed the timeline was
                    recorded with are reused unless you override them.
+                   A step the recording says too little about, such as a
+                   masked password, is reported as skipped.
   run <script>     Run a HumanJS flow. The browser and the Human instance
                    are wired for you; the script exports just the flow:
 
@@ -73,16 +87,22 @@ COMMANDS
                    .ts files run directly — no build step.
 
 OPTIONS
+  A command refuses a flag it does nothing with: check takes only
+  --viewport, --timeout, --out and --headless, and compare no --speed.
+
   --record <file>       Also record the session. The extension picks the
                         format: .mp4 .webm .gif .json (timeline)
-                        .ts (HumanJS script) .spec.ts (Playwright test)
+                        .ts (HumanJS flow, for run)
+                        .spec.ts (Playwright test)
   --personality <name>  careful | fast | distracted | precise  (careful)
   --speed <pace>        human | fast | instant                 (human)
   --seed <string>       Make the run deterministic — same seed, same
                         trajectory, every time
-  --viewport <WxH>      Browser size (1280x800). Accepts a comma-separated
+  --viewport <WxH>      Browser size (1280x800, or for replay the size it
+                        was recorded at). Accepts a comma-separated
                         list -- 1440x900,390x844 -- to run once per size,
-                        with the size appended to each output filename
+                        with the size in the name of every output file,
+                        or of the folder check writes to
   --reduced-motion      Render under prefers-reduced-motion: reduce. The
                         only way to exercise that path without changing an
                         OS setting -- pair it with --record, since a still
@@ -90,11 +110,16 @@ OPTIONS
   --color-scheme <c>    light | dark
   --forced-colors       Render under forced-colors: active
   --out <dir>           Where check writes its screenshots (humanjs-check)
+  --upload-dir <dir>    The folder replay attaches files from. A timeline
+                        with uploads does not run without it
+  --secret <NAME>       An environment variable replay may read. A timeline
+                        that asks for one does not run without it; repeat
+                        the flag for several
   --timeout <ms>        Per-action timeout. Playwright's default is 30000,
                         which makes a failing CI step wait half a minute
                         to tell you something it knew immediately
-  --headless            Run without a window (default is headed, because
-                        the point of demo is watching it)
+  --headed, --headless  With a window, or without one. A window is the
+                        default, because the point of demo is watching it
   -h, --help            Show this
   -v, --version         Show the version
 
@@ -109,54 +134,57 @@ EXAMPLES
 
 Docs: https://humanjs.dev`;
 
+/** What to say when a command came without what it works on. */
+const MISSING_TARGET = {
+  demo: 'demo needs a URL, e.g. `humanjs demo https://example.com`.',
+  compare: 'compare needs a URL, e.g. `humanjs compare https://example.com`.',
+  check: 'check needs a URL, e.g. `humanjs check https://example.com`.',
+  replay: 'replay needs a timeline file, e.g. `humanjs replay flow.json`.',
+  run: 'run needs a script path, e.g. `humanjs run flow.ts`.',
+} as const;
+
+type RunnableCommand = keyof typeof MISSING_TARGET;
+
+/** Runs a command that starts by opening a page, and says it in a line when that fails. */
+async function onPage<T>(target: string, run: (url: string) => Promise<T>): Promise<T> {
+  const url = normalizeUrl(target);
+  try {
+    return await run(url);
+  } catch (error) {
+    throw explainPageError(error, url) ?? error;
+  }
+}
+
 /**
  * Runs one command once, for one viewport.
  *
- * Returns false only when a `replay` failed, which is the sole outcome
- * the exit code depends on.
+ * Returns false when it ran and the answer is no: a `replay` with a failed
+ * step, a `check` of an error page. The exit code depends on it.
  */
 async function runOnce(
-  command: string,
-  target: string | undefined,
+  command: RunnableCommand,
+  target: string,
   options: CliOptions,
 ): Promise<boolean> {
   switch (command) {
     case 'demo':
-      if (!target) {
-        throw new UsageError('demo needs a URL, e.g. `humanjs demo https://example.com`.');
-      }
-      await runDemo(target, options);
-      return true;
-    case 'run':
-      if (!target) {
-        throw new UsageError('run needs a script path, e.g. `humanjs run flow.ts`.');
-      }
-      await runScript(target, options);
+      await onPage(target, (url) => runDemo(url, options));
       return true;
     case 'compare':
-      if (!target) {
-        throw new UsageError('compare needs a URL, e.g. `humanjs compare https://example.com`.');
-      }
-      await runCompare(target, options);
+      await onPage(target, (url) => runCompare(url, options));
       return true;
     case 'check':
-      if (!target) {
-        throw new UsageError('check needs a URL, e.g. `humanjs check https://example.com`.');
-      }
-      await runCheck(target, options);
+      return onPage(target, (url) => runCheck(url, options));
+    case 'run':
+      await runScript(target, options);
       return true;
-    case 'replay': {
-      if (!target) {
-        throw new UsageError('replay needs a timeline file, e.g. `humanjs replay flow.json`.');
-      }
+    case 'replay':
       return runReplay(target, options);
-    }
-    default:
-      return true;
   }
 }
 
 async function main(): Promise<void> {
+  exitOnSignals();
   const { command, target, options, viewports } = parseArgs(process.argv.slice(2));
 
   if (command === 'help') {
@@ -167,23 +195,32 @@ async function main(): Promise<void> {
     console.log(VERSION);
     return;
   }
+  if (!target) throw new UsageError(MISSING_TARGET[command]);
 
-  // One size is the overwhelmingly common case and must look untouched:
-  // no banner, and the output keeps the exact filename that was asked for.
-  const sweeping = viewports.length > 1;
+  // `compare` writes a file whether or not one was named, so it gets a name
+  // here, before anything is made of it.
+  const record = options.record ?? (command === 'compare' ? DEFAULT_OUTPUT : undefined);
+  if (record !== undefined && recordNeedsFrames(assertRecordFormat(record))) {
+    await requireFfmpeg(record);
+  }
+
+  const runs = sweep(record === undefined ? options : { ...options, record }, viewports);
+  for (const scoped of runs) {
+    if (scoped.record !== undefined) {
+      const reads = command === 'run' || command === 'replay' ? target : undefined;
+      await prepareFile(scoped.record, reads);
+    }
+    if (command === 'check') await prepareFolder(scoped.outDir ?? DEFAULT_OUT_DIR);
+  }
+
   let allPassed = true;
-
-  for (const viewport of viewports as readonly Viewport[]) {
-    const suffix = viewportSuffix(viewport);
-    if (sweeping) console.log(`\n── ${suffix} ──`);
-    const scoped: CliOptions = {
-      ...options,
-      viewport,
-      ...(sweeping && options.record ? { record: suffixFilename(options.record, suffix) } : {}),
-    };
+  for (const scoped of runs) {
+    if (runs.length > 1) console.log(`\n── ${viewportSuffix(scoped.viewport)} ──`);
     const passed = await runOnce(command, target, scoped);
     if (!passed) allPassed = false;
   }
+
+  if (command === 'run') watchForLeftovers(target);
 
   // Setting exitCode rather than calling process.exit lets stdout flush —
   // a truncated final line in a CI log is worse than useless.
@@ -198,6 +235,17 @@ main().catch((error: unknown) => {
     console.error('\nRun `humanjs help` for usage.');
     process.exit(2);
   }
-  console.error(error);
+  // The machine needs fixing, not the command and not this program. The
+  // message already ends in what to run; a stack trace under it hides that.
+  if (error instanceof SetupError) {
+    console.error(`\n${error.message}`);
+    process.exit(1);
+  }
+  if (error instanceof PageError) {
+    console.error(error.message);
+    process.exit(1);
+  }
+  // Playwright colours its messages, and quotes the page in them.
+  console.error(stripVTControlCharacters(typeof error === 'string' ? error : inspect(error)));
   process.exit(1);
 });

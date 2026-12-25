@@ -1,7 +1,7 @@
 'use client';
 
 import type { PresetName } from '@humanjs/core';
-import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
+import { AnimatePresence, motion, useInView } from 'framer-motion';
 import {
   type PointerEvent as ReactPointerEvent,
   useCallback,
@@ -11,6 +11,8 @@ import {
   useState,
 } from 'react';
 import { cn } from '../../lib/cn';
+import { IN_VIEW_MARGIN } from '../../lib/motion';
+import { useReducedMotion } from '../../lib/use-reduced-motion';
 
 type EventKind = 'click' | 'type' | 'scroll' | 'read';
 
@@ -221,18 +223,16 @@ export function RecorderDemo({ personality }: RecorderDemoProps) {
   const [isScrubbing, setIsScrubbing] = useState(false);
   const [view, setView] = useState<View>('frame');
 
-  // Reset playback whenever the personality (and thus the session) changes.
-  useEffect(() => {
-    setCurrentTimeMs(0);
-    setIsPlaying(true);
-  }, []);
+  const cardRef = useRef<HTMLDivElement | null>(null);
+  const inView = useInView(cardRef, { margin: IN_VIEW_MARGIN });
 
-  // Auto-playback loop. Pauses while the user is scrubbing or when reduced
-  // motion is requested. Loops back to 0 at the end so the demo keeps living.
+  // Auto-playback loop. Pauses off-screen, while the user is scrubbing, or when
+  // reduced motion is requested. Loops back to 0 at the end so the demo keeps
+  // living.
   const playStateRef = useRef({ isPlaying, isScrubbing });
   playStateRef.current = { isPlaying, isScrubbing };
   useEffect(() => {
-    if (prefersReducedMotion) return;
+    if (prefersReducedMotion || !inView) return;
     const tick = window.setInterval(() => {
       if (!playStateRef.current.isPlaying || playStateRef.current.isScrubbing) return;
       setCurrentTimeMs((prev) => {
@@ -242,7 +242,7 @@ export function RecorderDemo({ personality }: RecorderDemoProps) {
       });
     }, PLAYBACK_INTERVAL_MS);
     return () => window.clearInterval(tick);
-  }, [session.durationMs, prefersReducedMotion]);
+  }, [session.durationMs, prefersReducedMotion, inView]);
 
   const activeEvent = useMemo(
     () => findActiveEvent(session.events, currentTimeMs),
@@ -289,11 +289,14 @@ export function RecorderDemo({ personality }: RecorderDemoProps) {
   const progressRatio = session.durationMs === 0 ? 0 : currentTimeMs / session.durationMs;
 
   return (
-    <div className="rounded-card-lg border border-hairline bg-surface/60 p-3 backdrop-blur md:p-5">
+    <div
+      ref={cardRef}
+      className="rounded-card-lg border border-hairline bg-surface/60 p-3 backdrop-blur md:p-5"
+    >
       {/* Status bar — REC indicator, filename, runtime, event count */}
       <header className="mb-3 flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] uppercase tracking-[0.18em] text-muted md:mb-4">
         <div className="flex items-center gap-2.5">
-          <RecDot active={isPlaying && !isScrubbing} reducedMotion={!!prefersReducedMotion} />
+          <RecDot active={isPlaying && !isScrubbing} reducedMotion={prefersReducedMotion} />
           <span className="text-foreground-warm/90">REC</span>
           <span className="text-muted/50">·</span>
           <span className="truncate text-muted-strong">{session.filename}</span>
@@ -314,7 +317,7 @@ export function RecorderDemo({ personality }: RecorderDemoProps) {
         <FramePreview
           event={activeEvent}
           currentTimeMs={currentTimeMs}
-          reducedMotion={!!prefersReducedMotion}
+          reducedMotion={prefersReducedMotion}
         />
 
         {/* RIGHT: tabbed output panel — visual frame strip or JSON timeline */}

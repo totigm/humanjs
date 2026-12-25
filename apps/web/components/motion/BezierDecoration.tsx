@@ -1,8 +1,9 @@
 'use client';
 
-import { motion, useInView, useReducedMotion } from 'framer-motion';
+import { motion, useInView } from 'framer-motion';
 import { useId, useRef } from 'react';
 import { EASE_EXPO, IN_VIEW_MARGIN } from '../../lib/motion';
+import { useReducedMotion } from '../../lib/use-reduced-motion';
 
 const PATH_A = 'M 50 320 C 120 280, 220 340, 280 240 S 360 100, 380 60';
 const PATH_B = 'M 30 340 C 90 260, 180 320, 250 220 S 320 80, 350 40';
@@ -11,6 +12,11 @@ export function BezierDecoration() {
   const shouldReduceMotion = useReducedMotion();
   const ref = useRef<SVGSVGElement | null>(null);
   const inView = useInView(ref, { margin: IN_VIEW_MARGIN, once: true });
+
+  // Reduced motion gets the drawing finished instead of drawn. `initial` cannot
+  // say so: it is read once, before the preference is known.
+  const drawn = inView || shouldReduceMotion;
+  const still = { duration: 0 };
 
   const reactId = useId();
   const warmGradId = `bz-warm-${reactId}`;
@@ -42,9 +48,9 @@ export function BezierDecoration() {
         stroke={`url(#${warmGradId})`}
         strokeWidth="1.75"
         strokeLinecap="round"
-        initial={shouldReduceMotion ? { pathLength: 1 } : { pathLength: 0, opacity: 0 }}
-        animate={inView ? { pathLength: 1, opacity: 1 } : undefined}
-        transition={{ duration: 1.6, ease: EASE_EXPO }}
+        initial={{ pathLength: 0, opacity: 0 }}
+        animate={drawn ? { pathLength: 1, opacity: 1 } : undefined}
+        transition={shouldReduceMotion ? still : { duration: 1.6, ease: EASE_EXPO }}
       />
       <motion.path
         d={PATH_B}
@@ -52,15 +58,15 @@ export function BezierDecoration() {
         stroke={`url(#${coolGradId})`}
         strokeWidth="1.25"
         strokeLinecap="round"
-        initial={shouldReduceMotion ? { pathLength: 1 } : { pathLength: 0, opacity: 0 }}
-        animate={inView ? { pathLength: 1, opacity: 1 } : undefined}
-        transition={{ duration: 1.8, delay: 0.25, ease: EASE_EXPO }}
+        initial={{ pathLength: 0, opacity: 0 }}
+        animate={drawn ? { pathLength: 1, opacity: 1 } : undefined}
+        transition={shouldReduceMotion ? still : { duration: 1.8, delay: 0.25, ease: EASE_EXPO }}
       />
 
       <motion.g
-        initial={shouldReduceMotion ? { opacity: 1 } : { opacity: 0 }}
-        animate={inView ? { opacity: 1 } : undefined}
-        transition={{ delay: 1.5, duration: 0.5 }}
+        initial={{ opacity: 0 }}
+        animate={drawn ? { opacity: 1 } : undefined}
+        transition={shouldReduceMotion ? still : { delay: 1.5, duration: 0.5 }}
       >
         <circle cx="380" cy="60" r="3" fill="#f5a55c" />
         <circle cx="380" cy="60" r="8" fill="none" stroke="#f5a55c" strokeOpacity="0.4" />
@@ -72,9 +78,9 @@ export function BezierDecoration() {
         r="2.5"
         fill="#f5a55c"
         opacity="0.6"
-        initial={shouldReduceMotion ? { opacity: 0.6 } : { opacity: 0 }}
-        animate={inView ? { opacity: 0.6 } : undefined}
-        transition={{ delay: 0, duration: 0.3 }}
+        initial={{ opacity: 0 }}
+        animate={drawn ? { opacity: 0.6 } : undefined}
+        transition={shouldReduceMotion ? still : { delay: 0, duration: 0.3 }}
       />
     </svg>
   );

@@ -8,11 +8,11 @@ Humanized browser automation for AI agents, QA tests, and demos. Playwright-firs
 ## Project status
 
 Shipped and published on npm: `@humanjs/core`, `@humanjs/playwright`, `@humanjs/recorder`,
-`@humanjs/mcp`, `@humanjs/skill`, `@humanjs/generator`. `@humanjs/cli` is in flight.
+`@humanjs/mcp`, `@humanjs/skill`, `@humanjs/generator`, `@humanjs/cli`.
 See [`ROADMAP.md`](./ROADMAP.md) for what comes next.
 
 No version numbers here on purpose — they rot. `npm view @humanjs/<pkg> version` is the authority,
-and the landing page holds the one pinned reference (see "Release hygiene" below).
+and the landing page reads it from the packages at build time.
 
 ## Positioning (immutable)
 
@@ -37,7 +37,7 @@ If asked, decline and link to this section.
 - **Brand**: HumanJS
 - **Primary npm scope**: `@humanjs/*`
 - **Fallback scope**: `@totigm/humanjs` (used only if `@humanjs` org isn't claimable on first publish)
-- **Domain**: humanjs.dev (planned)
+- **Domain**: humanjs.dev (live: the landing page. There is no docs site; the package READMEs are the reference)
 
 Verified available on npm at project start: `@humanjs/core`, `@humanjs/playwright`, `@humanjs/recorder`, `@humanjs/mcp`, `@humanjs/generator`, `@humanjs/skill`, `@humanjs/recipes`. Unscoped `humanjs` is owned by a dormant 2022 package — irrelevant scope, doesn't block us.
 
@@ -58,7 +58,7 @@ Verified available on npm at project start: `@humanjs/core`, `@humanjs/playwrigh
 | `@humanjs/recorder` | Session recording → mp4 / Playwright code / JSON | Shipped |
 | `@humanjs/mcp` | MCP server for runtime AI agents | Shipped |
 | `@humanjs/skill` | Anthropic / Cursor / Codex skill for AI coding agents | Shipped |
-| `@humanjs/cli` | `npx @humanjs/cli` — demo, compare, check, replay, run; no project setup | In flight |
+| `@humanjs/cli` | `npx @humanjs/cli` — demo, compare, check, replay, run; no project setup | Shipped |
 | `@humanjs/generator` | `npx @humanjs/generator <url>` — visual recorder UI | Shipped |
 | `@humanjs/recipes` | Pre-built common flows (login, checkout, etc.) | Later |
 | `@humanjs/puppeteer` | Puppeteer adapter | Later |
@@ -102,21 +102,23 @@ await human.press('Mod+S');               // chord — 'Mod' auto-maps: Meta on 
 await human.press('Tab');                  // bare key — single keys work too
 
 const rec = await human.record(async () => { /* actions */ });
+await rec.save('out.mp4');                   // picks the exporter below from the extension
 await rec.toVideo('out.mp4');                // shipped
 await rec.toGif('out.gif');                   // shipped
 await rec.toTimeline('session.json');         // shipped
 await rec.toPlaywright('test.spec.ts');       // shipped — @playwright/test spec (humanized)
 await rec.toHumanJS('test.ts');               // shipped — standalone HumanJS script
 
-import { replayTimeline, recordReplay } from '@humanjs/playwright';
-await replayTimeline(page, rec.timeline);     // replay a recorded timeline; per-step pass/fail, stops at first failure
+import { parseTimeline, replayTimeline, recordReplay } from '@humanjs/playwright';
+await replayTimeline(page, rec.timeline);     // replay a recorded timeline; per-step pass/fail/skipped, stops at first failure
+await replayTimeline(page, parseTimeline(json)); // a timeline read from a file: checked first, errors name the event
 const clip = await recordReplay(page, rec.timeline); // replay + capture frames → a Recording
 await clip.toGif('demo.gif');                  // export the replayed flow as video/gif
 
 await sleep(800);                             // shared helper, re-exported from @humanjs/core
 ```
 
-Selector strategy: prefer accessible names + roles. Default to `getByRole`, `getByLabel`, `getByText` before falling back to CSS / XPath. This is also a humanization signal — real users navigate by what they see.
+Selector strategy: prefer accessible names + roles. Default to `getByRole`, `getByLabel`, `getByText` before falling back to CSS / XPath. This is also a humanization signal — real users navigate by what they see. **A bare name is not a selector**: strings go to `page.locator()`, so `human.click('Sign in')` is parsed as CSS and times out. In examples write a `getBy…` locator, or `'role=button[name="Sign in"]'` where only a string fits.
 
 ## Personalities
 
@@ -146,7 +148,7 @@ Built-in presets: `careful`, `fast`, `distracted`, `precise`. **Do not add more 
 
 ## Determinism
 
-Every personality output is deterministic given a seed. `{ seed: 'foo' }` produces identical trajectories every run. Required for snapshot tests. Implement with a seeded PRNG (e.g. `seedrandom`) threaded through every random call.
+Every personality output is deterministic given a seed. `{ seed: 'foo' }` produces identical trajectories every run. Required for snapshot tests. Every random call goes through the seeded generator in `packages/core/src/rng`; `Math.random()` in a decision path is a bug.
 
 ## CI mode
 
@@ -165,7 +167,7 @@ const human = await createHuman(page, {
 
 Don't ship core packages without these:
 
-- Mouse: click, move, scroll (Bezier paths — leverage ghost-cursor's `path()` under the hood; MIT-compatible)
+- Mouse: click, move, scroll (Bezier paths, reimplemented from ghost-cursor's approach in `packages/core/src/bezier`; credited in `THIRD_PARTY_NOTICES.md`, not a dependency)
 - Typing with realistic rhythm + optional typo simulation + backspace recovery
 - Reading dwell (`human.read(target)`)
 - Personalities (4 presets + extend/override/blend)
@@ -194,24 +196,15 @@ Don't ship core packages without these:
 - **Comparison rule**: respect ghost-cursor. Different scope, not "we're better."
 - **Skeptic question** ("why humanize AI agents?"): always answer with the 5 legitimate use cases — see PROJECT_BRIEF.md "The 'why humanize' answer" section.
 
-## Release hygiene — update the landing after every version bump
+## Versions on the landing
 
-When the changesets-generated "Version Packages" PR merges to `main` (and the release workflow publishes to npm), the landing page and root README hold hard-coded version references that go stale. **Update them in the same commit cycle as the release, not "later."**
+The landing reads its version strings from the workspace packages (`apps/web/lib/version.ts`), so the "Version Packages" PR updates them. Nothing to edit by hand after a release.
 
-Files to touch on every minor/major bump of `@humanjs/playwright` (the user-facing flagship):
-
-- `apps/web/components/sections/Hero.tsx` — the eyebrow line `<span className="text-accent">vX.Y</span>`
-- `apps/web/components/sections/HonestLimits.tsx` — the `latest vX.Y` line in the Designed Scope block
-- `apps/web/components/sections/TrustStrip.tsx` — the `Latest` signal's `value: '@humanjs/core@X.Y.Z'`
-- `README.md` — any sample/comment code blocks that reference shipped vs upcoming versions
-
-Wording rules:
+When you write copy that mentions versions:
 
 - **Use durable phrasing.** Write `latest vX.Y`, not `vX.Y ships today` — "today" rots the day after release.
-- **Pin only one version per surface.** TrustStrip's "Latest" pill is currently `@humanjs/core@X.Y.Z`. Don't add parallel `@humanjs/playwright@X.Y.Z` / `@humanjs/recorder@X.Y.Z` pills — the user only needs one anchor; the rest live in the README.
+- **One version per surface, from `lib/version.ts`.** The rest live in the README and on npm.
 - **No version-style strings in mock/demo data.** Tags like `v0.9` or `v1.0` inside changelog-style demos (e.g. `apps/web/components/motion/ScrollDemo.tsx`) will be misread as real version claims. Use categorical labels — `SHIPPED`, `NOTE`, `DESIGN`.
-
-Check before commit: `grep -rn "v0\.\|@humanjs/.*@0\." apps/web/components apps/web/app README.md packages/*/README.md` — should return only the just-bumped current values, no older references.
 
 ## Adding new features — consider the MCP surface
 
@@ -231,18 +224,21 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 
 - Start `package.json` at `"version": "0.0.0"` and set `"publishConfig": { "access": "public" }`. The first changeset (`minor`) publishes it as `0.1.0`.
 - Copy the sibling's `tsconfig.json` + `tsup.config.ts` and the standard `package.json` shape (`exports`/`main`/`module`/`types`, `files: ["dist", "README.md", "LICENSE"]`, `engines`, the build/test/typecheck/lint scripts).
-- Open the README with the badge row (npm version · downloads · GitHub repo · CI · license · docs) — copy from any package README and swap the name.
+- Open the README with the badge row (npm version · downloads · GitHub repo · CI · license · website) — copy from any package README and swap the name.
 - Add a changeset describing the initial release.
-- **Library packages** declare runtime deps as `peerDependencies` (the host app provides them). A **runnable/bin package** (`npx`-launched, like `@humanjs/mcp`) needs them as regular `dependencies` instead — there's no host app to supply a peer.
+- **Playwright is a peer; internal packages are dependencies.** A library declares `playwright` in `peerDependencies`, because the host app owns it, and the `@humanjs/*` packages it imports in `dependencies` as `workspace:^`, so that an app with two of our libraries gets one copy of what they share. A **runnable/bin package** (`npx`-launched, like `@humanjs/mcp`) has no host app: Playwright is a regular dependency too, and its `@humanjs/*` dependencies are exact (`workspace:*`).
+- **A bin package is a program, not a library.** ESM only, with `bin` and the `./package.json` export, and no `main`, `module`, `types` or `"."` export: importing one would run it.
+- `pnpm check:packed` installs the packed tarballs in an empty project and uses them. A bin whose way to start is not `--help` needs its own probe there (`scripts/smoke-packed.ts`).
 - Update the Packages table above, and apply the "consider the MCP surface" rule.
+- **Its first release needs an npm token; every later one must not.** Releases authenticate with npm trusted publishing, and npm accepts a trusted publisher only for a package that already exists. For the release that first publishes the package, set the `NPM_TOKEN` secret (what kind: see the comments in `.github/workflows/release.yml`). Then add the trusted publisher on npmjs.com (owner `totigm`, repository `humanjs`, workflow `release.yml`) and delete the secret. Add it right before a release that publishes the package again: a trusted publisher that has not published within two days of being created expires.
 
 ## Conventions
 
 - TypeScript strict. No `any` without an inline comment justifying it.
 - ESM-first; dual-publish CJS where needed (`tsup` is a good fit).
-- Public API uses **named exports**, never default.
+- Public API uses **named exports**, never default. Each library's API is written down in `packages/<name>/api/*.api.md`; after changing it on purpose, run `pnpm api:update` and commit the report.
 - Internal types prefixed with `_` are unstable; never document.
-- Tests: colocated with the module they test. Each non-trivial module lives in its own folder (`src/<module>/index.ts` + `src/<module>/<module>.test.ts`); pure type-only files can stay flat. e2e tests go in `e2e/` with Playwright.
+- Tests: colocated with the module they test. Each non-trivial module lives in its own folder (`src/<module>/index.ts` + `src/<module>/<module>.test.ts`); pure type-only files can stay flat. Real-browser tests are `*.integration.test.ts`, next to the module, run with `pnpm test:integration`.
 - Imports: use the short form for relative paths — `from './module'`, not `from './module/index.js'` or `from './module.js'`. Our `moduleResolution: "Bundler"` resolves both directory and file forms without explicit extensions, and tsup bundles everything for publishing so the source style doesn't affect output.
 - **Element-bound pointer actions commit through the locator, never at raw coordinates.** The approach is drawn with raw mouse moves; the press is `locator.click({ position })` / `locator.hover({ position })` at the spot the cursor rested on, so it carries Playwright's actionability checks and `'human'` and `'instant'` cannot disagree about a page. Any new pointer primitive follows the same split. Reasoning in `docs/DESIGN.md` ("Humanized motion, Playwright's dispatch").
 - **A change to anything a browser observes needs a `*.integration.test.ts`.** The unit tests mock `Page`; they prove bookkeeping, not behavior. CI runs the integration suites against real Chromium (`pnpm test:integration`).

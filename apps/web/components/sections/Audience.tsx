@@ -15,7 +15,7 @@ const audiences: AudienceCardData[] = [
     icon: Bot,
     title: 'AI agent builders',
     description:
-      'Playwright MCP and custom agents — without the giveaway robotic clicks that flag your agent as a bot.',
+      'Playwright MCP and custom agents that work at a pace you can follow, so you can watch, review, or step in.',
     examples: 'MCP · Playwright · agents',
   },
   {
@@ -42,8 +42,8 @@ export function Audience() {
           <div className="mb-12 max-w-3xl md:mb-16">
             <SectionEyebrow>Three audiences</SectionEyebrow>
             <SectionHeadline data-ghost-cursor="true">
-              Built for the people who can't{' '}
-              <span className="font-display italic text-accent">afford to be obvious.</span>
+              Built for work where{' '}
+              <span className="font-display italic text-accent">the pace is the point.</span>
             </SectionHeadline>
           </div>
         </ScrollReveal>

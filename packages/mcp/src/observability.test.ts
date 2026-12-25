@@ -1,15 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
   type ConsoleEntry,
-  compilePattern,
   formatConsole,
   formatNetwork,
   isFailure,
+  matchTexts,
   type NetworkEntry,
   queryConsole,
   queryNetwork,
   RingBuffer,
 } from './observability';
+
+const URL = 'https://a.test/';
 
 function consoleEntry(over: Partial<ConsoleEntry> = {}): ConsoleEntry {
   return { level: 'log', text: 'hello', source: null, at: 0, ...over };
@@ -61,20 +63,23 @@ describe('RingBuffer', () => {
   });
 });
 
-describe('compilePattern', () => {
-  it('matches case-insensitively', () => {
-    expect(compilePattern('cors').test('Blocked by CORS policy')).toBe(true);
-  });
-
-  it('refuses a pattern long enough to be a backtracking hazard', () => {
-    // The pattern comes from the model and JS cannot interrupt a running
-    // regex, so an unbounded one could wedge the server's event loop.
-    expect(() => compilePattern('a'.repeat(201))).toThrow(/limit is 200/);
-    expect(() => compilePattern('a'.repeat(200))).not.toThrow();
+describe('matchTexts', () => {
+  it('matches case-insensitively, one answer per text', () => {
+    expect(matchTexts('cors|404', ['Blocked by CORS policy', 'fine', 'GET /a 404'])).toEqual([
+      true,
+      false,
+      true,
+    ]);
   });
 
   it('explains how to fix a malformed pattern', () => {
-    expect(() => compilePattern('[unclosed')).toThrow(/Invalid `pattern`/);
+    expect(() => matchTexts('[unclosed', ['x'])).toThrow(/Invalid `pattern`/);
+  });
+
+  it('gives up on a pattern that would keep the server busy forever', () => {
+    const startedAt = Date.now();
+    expect(() => matchTexts('(a+)+$', [`${'a'.repeat(50)}b`])).toThrow(/took too long/);
+    expect(Date.now() - startedAt).toBeLessThan(2000);
   });
 });
 
@@ -150,41 +155,68 @@ describe('isFailure', () => {
 describe('formatting', () => {
   it('distinguishes an empty buffer from a filter that matched nothing', () => {
     const empty = new RingBuffer<ConsoleEntry>(5);
-    expect(formatConsole(queryConsole(empty, {}))).toMatch(/No console messages captured yet/);
+    expect(formatConsole(queryConsole(empty, {}), URL)).toMatch(/No console messages captured yet/);
 
     const populated = fill(5, [consoleEntry({ text: 'boot' })]);
-    expect(formatConsole(queryConsole(populated, { pattern: 'nope' }))).toMatch(
+    expect(formatConsole(queryConsole(populated, { pattern: 'nope' }), URL)).toMatch(
       /No console messages matched the filter \(1 in the buffer\)/,
     );
   });
 
   it('warns that dropped entries make a negative result inconclusive', () => {
     const overflowed = fill(1, [consoleEntry({ text: 'a' }), consoleEntry({ text: 'b' })]);
-    const text = formatConsole(queryConsole(overflowed, { pattern: 'zzz' }));
+    const text = formatConsole(queryConsole(overflowed, { pattern: 'zzz' }), URL);
     expect(text).toMatch(/not proof they never happened/);
   });
 
   it('renders a console entry with its level and source', () => {
     const buffer = fill(5, [consoleEntry({ level: 'error', text: 'boom', source: 'app.js:10:5' })]);
-    const text = formatConsole(queryConsole(buffer, {}));
+    const text = formatConsole(queryConsole(buffer, {}), URL);
     expect(text).toContain('[error] boom  (app.js:10:5)');
     expect(text).toContain('1 matching message of 1 captured');
   });
 
   it('renders a failed request without pretending it had a status', () => {
     const buffer = fill(5, [networkEntry({ status: null, failure: 'net::ERR_FAILED', ms: null })]);
-    const text = formatNetwork(queryNetwork(buffer, {}));
+    const text = formatNetwork(queryNetwork(buffer, {}), URL);
     expect(text).toContain('FAILED (net::ERR_FAILED) GET');
     expect(text).not.toContain('null');
   });
 
-  it('says when it is showing only the most recent slice', () => {
-    const buffer = fill(10, [
-      networkEntry({ url: 'https://a.test/1' }),
-      networkEntry({ url: 'https://a.test/2' }),
-      networkEntry({ url: 'https://a.test/3' }),
-    ]);
-    const text = formatNetwork(queryNetwork(buffer, { limit: 2 }));
-    expect(text).toContain('showing the 2 most recent of 3 matching requests');
+  const three = fill(10, [
+    networkEntry({ url: 'https://a.test/1' }),
+    networkEntry({ url: 'https://a.test/2' }),
+    networkEntry({ url: 'https://a.test/3' }),
+  ]);
+
+  it('says when it is showing only the most recent slice, and how to see the rest', () => {
+    const text = formatNetwork(queryNetwork(three, { limit: 2 }), URL);
+    expect(text).toContain('showing the 2 most recent of 3 matching requests of 3 captured');
+    expect(text).toContain('pass offset: 2 for the ones before');
+    const older = formatNetwork(queryNetwork(three, { limit: 2, offset: 2 }), URL);
+    expect(older).toContain('https://a.test/1');
+    expect(older).not.toContain('https://a.test/2');
+    expect(older).not.toContain('pass offset');
+    expect(formatNetwork(queryNetwork(three, { offset: 9 }), URL)).toBe(
+      'No network requests at offset 9: only 3 matched the filter.',
+    );
+  });
+
+  it('labels the entries, not the footer, as content of the page', () => {
+    const text = formatNetwork(queryNetwork(three, {}), URL);
+    expect(text).toMatch(
+      /^<page-content id="(\w+)" url="https:\/\/a\.test\/">\n[^<]*\n<\/page-content id="\1">\n— 3 matching/,
+    );
+  });
+
+  it('fits in one answer, dropping the oldest and saying so', () => {
+    const chatty = fill(
+      500,
+      Array.from({ length: 100 }, (_, i) => consoleEntry({ text: `${i} ${'x'.repeat(1000)}` })),
+    );
+    const text = formatConsole(queryConsole(chatty, {}), URL);
+    expect(text.length).toBeLessThan(21_000);
+    expect(text).toContain('[log] 99 x');
+    expect(text).toMatch(/showing the 19 most recent of 100 .* pass offset: 19/);
   });
 });

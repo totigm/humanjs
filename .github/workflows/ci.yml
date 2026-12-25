@@ -1,28 +1,82 @@
+# `pnpm verify` runs all of this locally, through the same package.json scripts.
+# A check added here is added there.
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
     branches: [main]
+  # release.yml calls this workflow and publishes nothing unless it passes, so
+  # a push to `main` runs it twice. This run is the one the CI badge in the
+  # READMEs shows.
+  push:
+    branches: [main]
+  workflow_call:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # In a called workflow `github.workflow` is the caller's name. The prefix
+  # keeps this group apart from release.yml's own: GitHub compares group names
+  # without case, and a workflow waiting for a group its caller holds is a
+  # deadlock.
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
+permissions:
+  contents: read
+
 jobs:
+  release:
+    name: Rehearse the release
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # changesets looks up the commit that added each changeset.
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      # `--filter humanjs` is the root package: the repo's own tools. The script
+      # installs everything else in the clone it works on.
+      - name: Install the repository's tools
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter humanjs
+
+      - name: Version, build, pack and publish to a local registry
+        run: pnpm release:rehearse
+
+      # The script runs the changesets CLI as the release's actions do, but not
+      # the actions. This one needs no permission, and makes the check that has
+      # broken a release before: that the action supports the installed CLI.
+      #
+      # Only on pull requests. When there is something to publish this action
+      # uploads the plan under a fixed name, and a workflow run accepts a name
+      # once: called from release.yml, it would take the one `plan` needs.
+      - name: Check the changesets action against the CLI
+        if: github.event_name == 'pull_request'
+        uses: changesets/action/select-mode@8e7ff653316c02f4d48119ea3c54515d9625d65a # v2.2.0
+
   ci:
     name: Lint, typecheck, test, build
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Setup pnpm
-        uses: pnpm/action-setup@v6
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
       - name: Setup Node
-        uses: actions/setup-node@v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -41,6 +95,9 @@ jobs:
 
       - name: Build
         run: pnpm build
+
+      - name: Check the public API against its reports
+        run: pnpm check:api
 
       - name: Check package exports
         run: pnpm check:exports

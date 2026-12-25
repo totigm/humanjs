@@ -1,4 +1,5 @@
 import { Minus, Plus } from 'lucide-react';
+import { PLAYWRIGHT_VERSION } from '../../lib/version';
 import { Container, ScrollReveal, Section, SectionEyebrow } from '../primitives';
 
 const inScope = [
@@ -57,7 +58,7 @@ export function HonestLimits() {
                 <span aria-hidden className="mx-2 text-muted/40">
                   ·
                 </span>
-                latest <span className="text-accent">v0.12</span>
+                latest <span className="text-accent">{PLAYWRIGHT_VERSION}</span>
               </p>
             </ScrollReveal>
           </div>

@@ -12,16 +12,18 @@
  * the only variable on screen is the motion.
  */
 
+import { rmSync } from 'node:fs';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { record } from '@humanjs/recorder';
 import type { Page } from 'playwright';
-import { type CliOptions, DEFAULT_PERSONALITY, type Personality } from '../args';
-import { assertRecordFormat } from '../export';
-import { applyMedia } from '../media';
+import { type CliOptions, DEFAULT_PERSONALITY, UsageError } from '../args';
+import { errorPageLine } from '../error-page';
+import { onEarlyExit } from '../exit';
+import { assertRecordFormat, recordNeedsFrames } from '../export';
+import { recordSession } from '../session';
 import { stackVideos } from '../stack';
-import { tour } from './demo';
+import { type TourResult, tour } from './demo';
 
 /** Where the composed file lands when `--record` is not given. */
 export const DEFAULT_OUTPUT = 'humanjs-compare.mp4';
@@ -53,12 +55,43 @@ export function laneLabelCss(text: string, accent: string): string {
   `;
 }
 
-/** One recorded lane. */
-interface Lane {
+/** The slice of the page's own API {@link paintLabel} uses. */
+interface StyledPage {
+  CSSStyleSheet: new () => { replaceSync(css: string): void };
+  document: { adoptedStyleSheets: unknown[] };
+}
+
+/**
+ * Adds the label to a page, whatever the page's Content Security Policy.
+ *
+ * A `<style>` element is what a policy forbids, and Playwright's
+ * `addStyleTag` fails on such a site. A stylesheet made in script is not
+ * markup, so policies do not apply to it. The alternative, telling the
+ * browser to ignore the policy, would also let through whatever the site
+ * blocks on purpose, and compare something its visitors never see.
+ */
+async function paintLabel(page: Page, css: string): Promise<void> {
+  await page.evaluate((text) => {
+    // Runs in the page. This package compiles without the DOM library, so the
+    // two browser globals it needs are named above.
+    const { CSSStyleSheet, document } = globalThis as unknown as StyledPage;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(text);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  }, css);
+}
+
+/**
+ * How the lanes are encoded. They are read once, by the encode that stacks
+ * them, and deleted: close to lossless so that nothing is lost twice, and as
+ * fast as x264 goes, since the size does not matter.
+ */
+const LANE_ENCODING = { crf: 8, preset: 'ultrafast' } as const;
+
+/** One recorded lane, with what its tour found on the page. */
+interface Lane extends TourResult {
   readonly path: string;
   readonly durationMs: number;
-  /** What this lane's tour ended up hovering, for the other lane to match. */
-  readonly hoverTarget: string | null;
 }
 
 async function recordLane(
@@ -67,75 +100,66 @@ async function recordLane(
   label: string,
   accent: string,
   options: CliOptions,
-  speed: 'instant' | 'human',
-  personality: Personality,
   /** Omit on the first lane, so it chooses; pass its choice to the second. */
   hoverTarget?: string | null,
 ): Promise<Lane> {
-  let hovered: string | null = null;
-  const rec = await record(
-    {
-      output: outputPath,
-      name: label,
-      personality,
-      speed,
-      seed: options.seed,
-      viewport: options.viewport,
-      headless: options.headless,
-    },
-    async (human, page: Page) => {
-      await applyMedia(page, options);
-      const result = await tour(human, page, url, {
-        afterLoad: async (p) => {
-          await p.addStyleTag({ content: laneLabelCss(label, accent) });
-        },
+  let found: TourResult = { hoverTarget: null, errorStatus: undefined };
+  const recording = await recordSession(
+    options,
+    { name: label, video: true },
+    async (human, page) => {
+      found = await tour(human, page, url, {
+        afterLoad: (p) => paintLabel(p, laneLabelCss(label, accent)),
         hoverTarget,
       });
-      hovered = result.hoverTarget;
     },
   );
-  return { path: outputPath, durationMs: rec.durationMs, hoverTarget: hovered };
+  try {
+    await recording.toVideo(outputPath, LANE_ENCODING);
+  } finally {
+    await recording.dispose();
+  }
+  return { path: outputPath, durationMs: recording.durationMs, ...found };
 }
 
 export async function runCompare(url: string, options: CliOptions): Promise<void> {
   const output = options.record ?? DEFAULT_OUTPUT;
-  const format = assertRecordFormat(output);
-  if (format !== 'video' && format !== 'gif') {
-    throw new Error(
+  if (!recordNeedsFrames(assertRecordFormat(output))) {
+    throw new UsageError(
       `compare produces a video, so --record needs a .mp4, .webm or .gif filename — got "${output}".`,
     );
   }
   const personality = options.personality ?? DEFAULT_PERSONALITY;
 
   const dir = await mkdtemp(join(tmpdir(), 'humanjs-compare-'));
+  const settled = onEarlyExit(() => rmSync(dir, { recursive: true, force: true }));
   try {
+    // The pace is what is being compared, so both lanes set their own and
+    // `--speed` has no say.
     console.log('recording the Playwright lane (speed: instant)…');
     const left = await recordLane(
       url,
       join(dir, 'left.mp4'),
       'Playwright · no humanization',
       '#8a857c',
-      options,
-      'instant',
-      personality,
+      { ...options, speed: 'instant' },
     );
 
+    if (left.errorStatus !== undefined) console.log(errorPageLine(left.errorStatus));
     console.log(`recording the HumanJS lane (${personality})…`);
     const right = await recordLane(
       url,
       join(dir, 'right.mp4'),
       `HumanJS · ${personality}`,
       '#f5a55c',
-      options,
-      'human',
-      personality,
+      { ...options, speed: 'human' },
       // Same element as the first lane, not whichever one this lane's own
       // scrolling happens to leave on screen.
       left.hoverTarget,
     );
 
     console.log('combining…');
-    await stackVideos(left.path, right.path, output, left.durationMs, right.durationMs);
+    await stackVideos(left, right, output);
 
     const ratio = (right.durationMs / Math.max(left.durationMs, 1)).toFixed(1);
     console.log(
@@ -144,5 +168,6 @@ export async function runCompare(url: string, options: CliOptions): Promise<void
   } finally {
     // The lanes are intermediates; only the composed file is wanted.
     await rm(dir, { recursive: true, force: true });
+    settled();
   }
 }

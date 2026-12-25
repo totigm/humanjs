@@ -6,7 +6,7 @@
   <a href="https://github.com/totigm/humanjs"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-totigm%2Fhumanjs-181717?logo=github"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/totigm/humanjs/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/playwright"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
 </p>
 
 Humanize Playwright sessions for AI agents, QA tests, and demos. Drop-in adapter for an existing Playwright `Page`.
@@ -16,6 +16,8 @@ Humanize Playwright sessions for AI agents, QA tests, and demos. Drop-in adapter
 ```bash
 pnpm add @humanjs/playwright playwright
 ```
+
+That is all it takes to drive a browser. [Exporting a recording](#recording) as video or GIF also needs ffmpeg, which is not installed for you: see [Getting ffmpeg](#getting-ffmpeg).
 
 `playwright` is a peer dependency — bring your own version.
 
@@ -44,6 +46,17 @@ await human.click('button:has-text("Sign in")');
 await human.type('input[name="email"]', 'gonzalo@example.com');
 ```
 
+### Options
+
+| `createHuman` option | Default | |
+|---|---|---|
+| `personality` | `'careful'` | A preset name, `{ extends, …overrides }`, a full `Personality`, or `blend(a, b, t)`. See [`@humanjs/core`](../core/README.md). |
+| `seed` | random | Any string or number. The same seed gives the same session. |
+| `speed` | `'human'` | See below. |
+| `plugins` | `[]` | Observers of every action. See [`@humanjs/core`](../core/README.md). |
+| `cursor` | `true` | The visible cursor. `false` leaves the page untouched (do that in CI); an object styles it. |
+| `initialMousePosition` | `{ x: 0, y: 0 }` | Where the first path starts, if you already moved the mouse. |
+
 ### Speed modes
 
 - `'human'` (default) — full humanization on every action.
@@ -63,7 +76,7 @@ import { test, expect } from '@humanjs/playwright/test';
 
 test('checkout flow', async ({ human, page }) => {
   await human.goto('/');
-  await human.click('Buy now');
+  await human.click(page.getByRole('button', { name: 'Buy now' }));
   await expect(page).toHaveURL(/checkout/);
 });
 ```
@@ -87,18 +100,28 @@ The full `Human` surface, at a glance. Each one fires real DOM events through Pl
 | `goto(url)` | Navigate the page. |
 | `click(target)` | Bezier path → pre-click hover dwell → click. Occasionally near-misses (cursor wobble outside the target, then corrects) per `personality.mouse.misclickProbability`. |
 | `rightClick(target)` | Same as `click` but with `button: 'right'`. Fires `contextmenu`. Same near-miss behavior. |
+| `doubleClick(target)` | Same motion as `click`; dispatches a double click. |
 | `drag(from, to)` | Two-phase Bezier (to start → mouse down → curve to end → mouse up). A drop target that is off screen is scrolled to, with the button held if both ends do not fit on the screen together. Both endpoints accept `Locator \| string \| Point` — `Point` is essential for canvas / SVG / slider drags. Both endpoints independently near-miss per `misclickProbability` — a drag may wobble on the grab, the drop, both, or neither. |
 | `hover(target)` | Walk to the element and settle. No click. Hover-state UI (tooltips, dropdowns) fires. |
 | `move(target)` | Walk to a `Locator \| string \| Point`. Pure positional motion. No dwell, no element interaction — use this when you want the cursor parked somewhere with no implied click. |
 | `type(target, value)` | Clicks the field for focus, then per-key rhythm with optional typos + Backspace recovery. Date, time, month, week and color inputs get the value whole, as HTML writes it (`'2026-02-02'`, `'13:45'`, `'#ff8800'`), from `paste` as well. |
 | `paste(target, value)` | Clicks the field for focus, then `insertText` — instant insertion, no per-character timing. Cmd-V semantic. |
+| `clear(target)` | Clicks the field, selects all, deletes. Pair with `type` to replace a value. |
+| `check(target)` / `uncheck(target)` | Tick or untick a checkbox or radio. Clicks only if the state has to change. |
+| `selectOption(target, values)` | Choose option(s) in a native `<select>`: the cursor moves to it, then the value is set. Returns the selected values. |
+| `selectText(target, options?)` | Highlight an element's text, or just `{ text }` inside it. |
+| `upload(target, files)` | Attach file(s) to a file input, without the OS dialog. |
 | `press(key)` | Single key (`'Tab'`) or chord (`'Mod+S'`). See [Keyboard](#keyboard) below. |
 | `read(target)` | Dwell as a reader would. Cursor scans across the text in humanized mode. See [Reading](#reading). |
 | `scroll(target?)` | Multi-segment wheel motion, bell-curve velocity, optional mid-scroll pauses. See [Scrolling](#scrolling). |
 | `sleep(ms)` | Re-exported from `@humanjs/core` for convenience. |
 | `record(fn)` | Wrap a block and export as mp4 / gif / JSON. See [Recording](#recording). |
 
-Targets accept a CSS selector string or a Playwright `Locator`. `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`. A target scrolled out of a list, a sidebar or an embedded document is scrolled to in there first, and the page only moves if it still has to.
+These forward to the Playwright page as they are, so `human` can stay the one object you hold: `reload`, `goBack` and `goForward` (which plugins and recordings see), and `url()`, `title()`, `content()`, `pageText()`, `outline(target?)`, `screenshot()`, `pdf()`, `waitForURL()`, `waitForLoadState()`, `setViewportSize()` and [`emulateMedia()`](#media-emulation).
+
+`outline()` returns the page's accessibility tree as YAML, every element by role and name. It is the quickest way to see what a `getByRole` target should say.
+
+Targets accept a Playwright `Locator` or any selector string `page.locator()` takes: `'role=button[name="Save"]'`, `'text=Save'`, `'#save'`. A bare name is not one of them: `'Save changes'` is read as CSS. The click family, `move` and `drag` additionally accept raw `Point` coordinates. Auto-scroll fires for any element-bound primitive when the target is outside the viewport — humanized scroll in normal speed modes, `scrollIntoViewIfNeeded` in `'instant'`. A target scrolled out of a list, a sidebar or an embedded document is scrolled to in there first, and the page only moves if it still has to.
 
 Near-miss (cursor wobble before committing — see `personality.mouse.misclickProbability`) applies to the primitives that commit a button event at the resolved coordinates: `click`, `rightClick`, both `drag` endpoints, and the implicit focus-acquiring click inside `type` / `paste` (the keystrokes themselves are unaffected). `hover`, `move`, `press`, `read`, and `scroll` never misclick, by design — a wobble would trigger handlers on the wrong element for `hover`, and would contradict the explicit-coordinate contract for `move`. The misclick is also skipped when the cursor is already on the target (no approach means nothing to miss).
 
@@ -140,7 +163,7 @@ A target that keeps moving is followed three times; after that the cursor stops 
 
 ### Media emulation
 
-`emulateMedia` forwards to Playwright and covers the CSS media features a real user's machine would set: `prefers-reduced-motion`, `prefers-color-scheme`, `forced-colors`, `prefers-contrast`, and print media.
+`emulateMedia` forwards to Playwright and covers the CSS media features a real user's machine would set: `prefers-reduced-motion`, `prefers-color-scheme`, `forced-colors`, print media, and `prefers-contrast` (Playwright 1.51 or newer).
 
 ```ts
 await human.emulateMedia({ reducedMotion: 'reduce' });
@@ -442,7 +465,7 @@ A target or container that is missing, or that matches several elements, fails w
 
 In `speed: 'instant'`, the page jumps directly via `window.scrollTo` — no wheel events — but the action still fires for observability.
 
-See [humanjs.dev](https://humanjs.dev) for the full feature set and personality reference.
+The full set of personality settings is documented in [`@humanjs/core`](../core/README.md).
 
 ### Recording
 
@@ -470,8 +493,11 @@ await browser.close();
 
 `human.record(cb)` polls `page.screenshot()` at the target FPS, writes each frame to a temp directory, then assembles them via ffmpeg when you call an exporter:
 
-- `rec.toVideo(path)` — `.mp4` (H.264 / yuv420p) or `.webm` (VP9)
+- `rec.save(path)` — picks the exporter from the extension: `.mp4` `.webm` `.gif` `.json` `.spec.ts` / `.test.ts` `.ts`. Anything else is refused before any work is done.
+- `rec.toVideo(path)` — `.mp4` (H.264 / yuv420p) or `.webm` (VP9). H.264 needs even sides, so an `.mp4` of an odd viewport (375×667, say) loses its last column or row of pixels. If the page changes size while you record, the video has room for the largest, and shows each at its own scale.
 - `rec.toGif(path, { fps?, width? })` — palette-optimized animated GIF (`palettegen` + `paletteuse`, Bayer dither). Defaults to 15 fps, source viewport size.
+
+A recording that should begin on a page takes it as an option: `human.record({ url: 'https://example.com' }, fn)`. The video starts once the page has loaded, and opening it is the first step of the timeline and of exported code. A `human.goto()` inside the callback works too, and shows the page loading.
 
 Both exporters are **repeatable and interleavable** — they read the captured frames, they don't consume them. Want an mp4 for the landing page *and* a GIF for the README from the same recording? Just call both:
 
@@ -482,7 +508,15 @@ await rec.toGif('demo.gif', { width: 720 });
 // No explicit cleanup needed for one-shot scripts — see below.
 ```
 
-Captured frames live in a temp directory under `os.tmpdir()`. Cleanup happens automatically at process exit (a single `process.on('exit')` handler sweeps any un-disposed frame dirs), so casual scripts don't have to think about it. For long-running services, batch jobs, or anywhere you want predictable disk usage, release them proactively:
+A screenshot can fail on a page under load — a heavy animation or a font swap is enough. The recording carries on without that frame and holds its neighbour a moment longer, and the capture reports the total once, when it finishes:
+
+```
+humanjs capture: dropped 2 of 412 frames (page.screenshot: Protocol error (Page.captureScreenshot): Unable to capture screenshot). The recording is otherwise complete; set HUMANJS_DEBUG=1 to see each failure.
+```
+
+Set `HUMANJS_DEBUG=1` to print every failure in full as it happens. Ten in a row is treated differently: the capture stops and says the recording ends early, and an export with no frames at all still throws.
+
+Captured frames live in a temp directory under `os.tmpdir()`. A picture identical to the one before it is not stored again, so a page that stands still costs nothing while it does. Cleanup is automatic: frames are deleted when the process exits, and if it was killed first (Ctrl-C, for one), the next recording on that machine deletes them. For long-running services, batch jobs, or anywhere you want predictable disk usage, release them proactively:
 
 ```ts
 await rec.dispose();                  // explicit, idempotent
@@ -497,18 +531,33 @@ await rec.toTimeline('session.json');   // → JSON on disk
 const timeline = rec.timeline;          // → in-memory object
 ```
 
-The shape (`Timeline` with `personality`, `seed`, `speed`, `durationMs`, and an `events` array of `{ type, params, tMs, durationMs }`, plus `inputValue` on captured `type`/`paste` events) is intended for observability pipelines, replay infrastructure, analytics, and debugger UIs. `toTimeline()` doesn't touch the browser context — call it before or after `toVideo()`, multiple times, in any order.
+The shape (`Timeline` with `personality`, `seed`, `speed`, `durationMs`, and an `events` array of `{ type, params, tMs, durationMs }`, plus `inputValue` and `fieldValue` on captured `type`/`paste` events) is intended for observability pipelines, replay infrastructure, analytics, and debugger UIs. `toTimeline()` doesn't touch the browser context — call it before or after `toVideo()`, multiple times, in any order.
+
+It holds what a replay needs to do the same again: the options you passed to `scroll` and `read`, the seed as you gave it (`42` and `'42'` are different sessions), and, when the personality is a blend, an extension or your own, all of its settings in `personalityProfile`.
+
+#### Getting ffmpeg
+
+`toVideo()` and `toGif()` run ffmpeg. They look for it in this order, when the export starts:
+
+1. `FFMPEG_PATH`, the path of an ffmpeg binary;
+2. [`ffmpeg-static`](https://www.npmjs.com/package/ffmpeg-static), if you install it next to this package: `pnpm add ffmpeg-static`. It downloads its binary from an install script, which pnpm does not run until you allow it with `pnpm approve-builds`;
+3. `ffmpeg` on the `PATH`.
+
+With none of them the export fails and says what to do. To find out before a long recording rather than after, `await resolveFfmpeg()` returns the binary that will be used, or throws the same error. Timelines and code exports never need it. [`@humanjs/recorder`](../recorder) and [`@humanjs/cli`](../cli) bring `ffmpeg-static` with them.
 
 **Code export** — turn the same recording into runnable code:
 
 ```ts
 await rec.toHumanJS('session.ts');         // standalone HumanJS script
+await rec.toHumanJS('flow.ts', { flow: true }); // a flow for `npx @humanjs/cli run flow.ts`
 await rec.toPlaywright('session.spec.ts'); // @playwright/test spec (humanized)
 ```
 
-`toHumanJS()` emits a standalone script (`createHuman` + `human.*`); `toPlaywright()` emits a `@playwright/test` spec that drives the page through HumanJS, so the generated test runs humanized too. String selectors round-trip verbatim. Both work on timeline-only recordings and are unaffected by `dispose()`.
+`toHumanJS()` emits a standalone script (`createHuman` + `human.*`); `toPlaywright()` emits a `@playwright/test` spec that drives the page through HumanJS, so the generated test runs humanized too. String selectors round-trip verbatim, and a `Locator` is written as the selector behind it (`internal:role=button[name="Save"i]`), which `page.locator()` takes. Both work on timeline-only recordings and are unaffected by `dispose()`.
 
-`toPlaywright()` also derives the assertions it safely can from the recording — a `read` implies its target was visible (`toBeVisible`), a captured input implies its value (`toHaveValue`) — and leaves a `TODO` for outcome assertions (URL changed, text appeared) that can't be inferred from actions alone. It never fabricates assertions that might fail on a correct run.
+`toPlaywright()` also derives the assertions it safely can from the recording — a `read` implies its target was visible (`toBeVisible`), and text entered into an empty field implies what the field held afterwards (`toHaveValue`), which may not be what was typed if the page reformats it — and leaves a `TODO` for outcome assertions (URL changed, text appeared) that can't be inferred from actions alone. It never fabricates assertions that might fail on a correct run.
+
+A step that failed while you were recording, and that your script caught, is left out of the exported code as a comment: an optional cookie banner that wasn't there is not part of the flow.
 
 Generated tests are built to *be tests*: they run `speed: process.env.CI ? 'instant' : '<recorded>'` (instant in CI, recorded feel locally) and drop recorded `sleep()` pauses (timing fidelity belongs in a demo, not a test — pass `toPlaywright(path, { keepSleeps: true })` to keep them). The test title comes from the recording's name (`human.record({ name })`) and is overridable with `{ title }`.
 
@@ -523,16 +572,44 @@ import { chromium, replayTimeline } from '@humanjs/playwright';
 
 const page = await (await chromium.launch({ headless: false })).newPage();
 const result = await replayTimeline(page, recording.timeline, {
-  personality: 'careful',
+  speed: 'human',
   onStep: ({ index, type, status }) => console.log(`${index} ${type}: ${status}`),
 });
 
 result.status; // 'pass' | 'fail'
 result.failedIndex; // index of the failing step, when failed
-result.steps; // per-step { index, type, status, error? }
+result.skipped; // how many steps there was nothing to replay for
+result.steps; // per-step { index, type, status, error?, reason? }
 ```
 
-`assert` events are evaluated with plain Playwright APIs — there's no `@playwright/test` dependency — so they approximate `expect` (`toBeVisible` via `waitFor`, `toHaveText` via normalized text equality, `toHaveURL` via `page.url()`) without its auto-retry on text/url. Pass an `AbortSignal` via `{ signal }` to cancel a run; it rejects with an `AbortError`. The cursor is on and `speed` is `'human'` by default so the replay is watchable. You own `page`'s lifecycle — `replayTimeline` doesn't close it. This is the engine behind the `@humanjs/generator` dashboard's **Run** button.
+It moves the way the recording did: `personality`, `speed` and `seed` come from the timeline unless you pass them, and only then from the defaults (`'careful'`, `'human'`, no seed). `recordReplay` below does the same, and the timeline of the clip it returns says what it ran with.
+
+**A step nobody performed is `'skipped'`, never `'pass'`**, with a `reason`: an input whose text was masked, a read recorded only as a word count, a step that had failed while recording, or an action type this version doesn't know. The run goes on, and `status` can still be `'pass'`, so look at `skipped` too if a replay is your check.
+
+**Secrets.** To replay a masked input, name an environment variable in the step's params — `"params": { "target": "#password", "secret": "APP_PASSWORD" }`. The replay types its value, and exported code reads it through a `fromEnv('APP_PASSWORD')` helper. When the variable isn't set, that step fails and says which one it is.
+
+A replay reads only the variables you name, and does not start when the timeline asks for another:
+
+```ts
+await replayTimeline(page, timeline, { secrets: ['APP_PASSWORD'] });
+```
+
+The timeline decides which page the text is typed into, so allow a variable for one whose steps you know. `timelineSecrets(timeline)` lists the ones it asks for.
+
+**The page is yours**, and so is its size. `timeline.viewport` is the one the recording had, when it had one of its own: `browser.newPage({ viewport: timeline.viewport })`. Exported code does that by itself.
+
+**Timelines from a file** go through `parseTimeline`, which checks them and says what is wrong and in which event, before a browser is involved:
+
+```ts
+import { readFile } from 'node:fs/promises';
+import { parseTimeline } from '@humanjs/playwright';
+
+const timeline = parseTimeline(JSON.parse(await readFile('session.json', 'utf8')));
+```
+
+It accepts what `toTimeline()` writes, now or in an earlier version, or a bare array of `{ type, params }` events you wrote yourself. It rejects unknown action types, missing or mistyped params, and files from a newer version of the format. A timeline drives a browser, with your session in it and with the paths in its `upload` steps, so read one from someone else before you replay it.
+
+`assert` events are evaluated with plain Playwright APIs — there's no `@playwright/test` dependency — so they approximate `expect` (`toBeVisible` via `waitFor`, `toHaveText` via normalized text equality, `toHaveURL` via `page.url()`) without its auto-retry on text/url. Pass an `AbortSignal` via `{ signal }` to cancel a run; it rejects with an `AbortError`. The cursor is on by default so the replay is watchable. You own `page`'s lifecycle — `replayTimeline` doesn't close it. This is the engine behind the `@humanjs/generator` dashboard's **Run** button.
 
 ### Recording a replay to video / GIF
 
@@ -548,22 +625,24 @@ await clip.toVideo('demo.mp4');
 await clip.dispose();
 ```
 
-The humanized cursor is visible (the point is to show the motion). It returns the `Recording` even if the replay fails partway — the video stops there; verify with `replayTimeline` first for a clean take. No new dependencies — it composes `replayTimeline`, the frame poller, and the `ffmpeg-static`-backed assembly. This is the engine behind the generator's **Export .mp4 / .gif** buttons.
+The humanized cursor is visible (the point is to show the motion). It returns the `Recording` even if the replay fails partway — the video stops there; verify with `replayTimeline` first for a clean take. It composes `replayTimeline`, the frame poller, and the same [ffmpeg](#getting-ffmpeg) assembly. This is the engine behind the generator's **Export .mp4 / .gif** buttons.
 
-By default the actual typed/pasted text is captured into the timeline (and the exported code). Values typed into `input[type="password"]` are always masked; set `captureInputs: false` to record none — exports then emit empty-string placeholders:
+By default the actual typed/pasted text is captured into the timeline (and the exported code). Values typed into a password field are always masked, also while a "show password" toggle has it as plain text (through `autocomplete`), and so are fields the page declares as a one-time code or a card number, and any value whose field could not be inspected. A text that goes on into the next field, after a tab for instance, is masked whole if one of the fields is one of those. Set `captureInputs: false` to record none — exports then emit empty-string placeholders:
 
 ```ts
 await human.record({ captureInputs: false }, fn);
 ```
 
-> Captured input values land in the timeline JSON and any exported code — treat those artifacts with the same care as the values themselves.
+> Captured input values land in the timeline JSON and any exported code — treat those artifacts with the same care as the values themselves. So do the URLs you pass to `goto`, whole: a user and password in one (`https://user:password@…`) or a token in its query are written down with it. Set `httpCredentials` on the browser context instead.
 
-Two limits, by design: a target passed as a `Locator` or a raw `point(x, y)` doesn't round-trip to a clean selector (points are emitted verbatim with a flag comment — locator/point → selector synthesis is a planned follow-up), and reads driven by word-count or raw text emit a note instead of code.
+Four limits, by design: a raw `point(x, y)` has no selector, so it is emitted verbatim with a flag comment; reads driven by word-count or raw text emit a note instead of code; a `Locator` made from an iframe's `Frame` object (`frame.getByRole(…)`) has no selector that works from the page, so its step is marked `unresolved`, fails when replayed and is exported as a comment. `page.frameLocator(…)` has one, and works. An upload made in memory (`{ name, mimeType, buffer }`) is marked the same way, because the timeline has its name and not its contents.
 
-**Quality presets** trade off file size, encoding time, and visual fidelity. Defaults to `'high'`:
+**Quality presets** trade off file size, encoding time, and visual fidelity. The one a recording is made with (`'high'` unless you say otherwise) is also the one it is encoded with; pass `quality` to `toVideo()` to encode differently:
 
 ```ts
-await rec.toVideo('demo.mp4', { quality: 'high' });
+const rec = await human.record({ quality: 'fast' }, fn);
+await rec.toVideo('draft.mp4');                       // encodes as 'fast'
+await rec.toVideo('final.mp4', { quality: 'high' });  // same frames, better encode
 // 'fast'     — JPEG q=85, CRF 23, preset fast            (iteration)
 // 'standard' — JPEG q=90, CRF 20, preset fast            (balanced)
 // 'high'     — JPEG q=95, CRF 18, preset slow, animation (DEFAULT)
@@ -585,7 +664,7 @@ await rec.toTimeline('session.json');   // works
 **Lifecycle notes**:
 
 - Each session can produce **one** recording. `human.record()` throws if called twice on the same session — open a new context (and a new human) to record a separate clip.
-- `Recording.toVideo()` / `Recording.toGif()` are repeatable and interleavable. Frames live until `rec.dispose()` (or `await using` goes out of scope, or the process exits — a sweep-on-exit handler covers forgotten disposes).
+- `Recording.toVideo()` / `Recording.toGif()` are repeatable and interleavable. Frames live until `rec.dispose()` (or `await using` goes out of scope, or the process exits).
 - For a one-call API that owns the entire lifecycle (launch → record → close), use [`@humanjs/recorder`](../recorder)'s `record(options, fn)` instead.
 
 Every recording is a regular plugin action — `beforeAction` and `afterAction` observe `{ type: 'record' }` exactly like `'click'` or `'scroll'`. A plugin that throws does not affect it: hooks observe, and an error in one is reported as a console warning, once per plugin and hook. See [Writing a plugin](https://github.com/totigm/humanjs/tree/main/packages/core#writing-a-plugin).

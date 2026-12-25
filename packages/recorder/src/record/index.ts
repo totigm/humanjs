@@ -1,4 +1,3 @@
-import { extname } from 'node:path';
 import {
   type BrowserContext,
   type BrowserContextOptions,
@@ -12,6 +11,9 @@ import {
   type Page,
   type Recording,
   type RecordingQuality,
+  recordingNeedsFrames,
+  resolveFfmpeg,
+  resolveRecordingFormat,
 } from '@humanjs/playwright';
 
 interface QualityBrowserPreset {
@@ -37,10 +39,15 @@ const QUALITY_BROWSER_PRESETS: Record<RecordingQuality, QualityBrowserPreset> = 
  */
 export interface RecordOptions extends CreateHumanOptions {
   /**
-   * Output path. Extension determines format — `.mp4` / `.webm` for video,
-   * or `.gif` for an animated GIF (palette-optimized, defaults to 15fps).
-   * Omit to skip capture entirely; the returned {@link Recording} still has
-   * the structured action timeline via `.toTimeline()` / `.timeline`.
+   * Output path. The extension picks the format: `.mp4` / `.webm` for video,
+   * `.gif` for an animated GIF (palette-optimized, defaults to 15fps), `.json`
+   * for the action timeline, `.spec.ts` / `.test.ts` for a Playwright test,
+   * `.ts` for a HumanJS script. Anything else is refused before a browser is
+   * opened.
+   *
+   * Frames are captured only for video and GIF. For the other formats, and
+   * when this is omitted, the returned {@link Recording} has the timeline and
+   * the exporters built from it, but no video.
    */
   readonly output?: string;
   /**
@@ -60,13 +67,16 @@ export interface RecordOptions extends CreateHumanOptions {
   readonly quality?: RecordingQuality;
   /**
    * Capture actual typed/pasted text into the timeline, so `toHumanJS()` /
-   * `toPlaywright()` exports include the values. Defaults to `true`; password
-   * fields are always masked. Set `false` to record no input values (exports
-   * emit empty-string placeholders). See `@humanjs/playwright`'s
-   * `HumanRecordOptions.captureInputs`.
+   * `toPlaywright()` exports include the values. Defaults to `true`; fields
+   * for passwords, one-time codes and card numbers are always masked. Set
+   * `false` to record no input values (exports emit empty-string placeholders).
+   * See `@humanjs/playwright`'s `HumanRecordOptions.captureInputs`.
    */
   readonly captureInputs?: boolean;
-  /** Optional URL to navigate to before the callback runs. */
+  /**
+   * Optional URL to navigate to before the callback runs. The first step of the
+   * timeline and of exported code; the video starts with the page loaded.
+   */
   readonly url?: string;
   /**
    * Viewport dimensions. Overrides the quality preset's viewport. Applies to
@@ -140,14 +150,14 @@ export type RecordCallback = (human: Human, page: Page) => Promise<void>;
  * Browser source (default → ephemeral fresh profile):
  * - `userDataDir` — a persistent profile that keeps logins across runs.
  * - `cdpUrl` — attach to a browser you launched yourself (real logins/tabs);
- *   never closed on finish, only released.
+ *   never closed on finish, only disconnected from.
  *
- * If `options.output` is set, the output file is written to that path before
- * `record()` resolves — extension dispatches to `toVideo` (`.mp4` / `.webm`)
- * or `toGif` (`.gif`). The returned Recording is still useful for additional
- * exports via `toVideo` / `toGif` / `toTimeline` (all repeatable). If
- * `output` is omitted, frame capture is skipped entirely (no encoding
- * overhead) and only the timeline is captured.
+ * If `options.output` is set, the recording is saved there (with
+ * `Recording.save()`, so the extension picks the format) before `record()`
+ * resolves. The returned Recording is still useful for additional exports via
+ * `toVideo` / `toGif` / `toTimeline` (all repeatable). Frames are captured
+ * only when `output` is a video or a GIF; otherwise there is no screenshot or
+ * encoding overhead and only the timeline is recorded.
  *
  * @example
  * ```ts
@@ -201,7 +211,11 @@ export async function record(
   const resolvedQuality: RecordingQuality = quality ?? 'high';
   const browserPreset = QUALITY_BROWSER_PRESETS[resolvedQuality];
   const resolvedViewport = viewport ?? contextOptions?.viewport ?? browserPreset.viewport;
-  const wantsCapture = output !== undefined;
+
+  // Everything that can already be known to go wrong with the export is
+  // settled here, while it still costs nothing. Later it costs the take.
+  const wantsCapture = output !== undefined && recordingNeedsFrames(resolveRecordingFormat(output));
+  if (wantsCapture) await resolveFfmpeg();
 
   const { page, dispose } = await acquireRecordingContext({
     cdpUrl,
@@ -215,8 +229,6 @@ export async function record(
   });
 
   try {
-    if (url) await page.goto(url);
-
     // The overlay is the context's business here: `acquireRecordingContext`
     // installed it above (or did not, for `cursor: false`), which also covers
     // popups and pages opened later. `createHuman` installs one of its own by
@@ -224,22 +236,27 @@ export async function record(
     // back on the very page `cursor: false` asked to keep clean.
     const human = await createHuman(page, { ...createHumanOptions, cursor: false });
 
-    // Capture runs only when the caller asked for an output file — saves
-    // the screenshot + disk-write overhead for timeline-only recordings.
+    // Capture runs only when the caller asked for a video or GIF — saves
+    // the screenshot + disk-write overhead for everything else.
     const recording = await human.record(
-      { name, video: wantsCapture, quality: resolvedQuality, captureInputs },
+      {
+        name,
+        video: wantsCapture,
+        quality: resolvedQuality,
+        captureInputs,
+        ...(url ? { url } : {}),
+      },
       () => fn(human, page),
     );
 
-    if (wantsCapture && output) {
-      // Dispatch by extension: .gif goes through the GIF exporter (which
-      // ignores `quality` — GIF doesn't have a CRF concept), everything
-      // else flows into the mp4/webm encoder with the chosen preset.
-      const ext = extname(output).toLowerCase();
-      if (ext === '.gif') {
-        await recording.toGif(output);
-      } else {
-        await recording.toVideo(output, { quality: resolvedQuality });
+    if (output !== undefined) {
+      try {
+        await recording.save(output);
+      } catch (error) {
+        // The caller never receives this recording, so nobody else is left to
+        // delete its frames.
+        await recording.dispose().catch(() => undefined);
+        throw error;
       }
     }
 
@@ -264,30 +281,38 @@ interface AcquireOptions {
 /**
  * Resolves the browser source — CDP attach > persistent profile > ephemeral
  * — and returns the page to drive plus a `dispose` that tears down only what
- * we created. A CDP-attached browser is borrowed: `dispose` leaves it (and
- * its context) untouched so we never close the caller's real browser.
+ * we created. A CDP-attached browser is borrowed: `dispose` disconnects from
+ * it and leaves its windows, tabs and logins as they are.
+ *
+ * When opening the page fails halfway, whatever was already open is disposed
+ * of here: the caller never got a handle to do it with.
  */
 async function acquireRecordingContext(
   opts: AcquireOptions,
 ): Promise<{ page: Page; dispose: () => Promise<void> }> {
-  const cursorOptions = typeof opts.cursor === 'object' ? opts.cursor : undefined;
-  const installCursor = async (ctx: BrowserContext): Promise<void> => {
-    if (opts.cursor !== false) await installMouseHelper(ctx, cursorOptions);
-  };
-
-  // Attach to a browser the caller launched. Reuse its existing context so we
-  // record their real session; only make a fresh one if there's none. Never
-  // close it on dispose — it's borrowed.
   if (opts.cdpUrl) {
     const browser = await chromium.connectOverCDP(opts.cdpUrl);
-    const context = browser.contexts()[0] ?? (await browser.newContext({ ...opts.context }));
-    await installCursor(context);
-    const page = context.pages()[0] ?? (await context.newPage());
-    return { page, dispose: async () => undefined };
+    // For a browser that was connected to rather than launched, `close()`
+    // drops the connection and nothing else. Without it the open socket keeps
+    // the caller's process alive after the recording is done.
+    return disposingOnFailure(
+      async () => {
+        // Reuse its existing context so we record their real session; only
+        // make a fresh one if there's none.
+        const context = browser.contexts()[0] ?? (await browser.newContext({ ...opts.context }));
+        return openPage(context, opts.cursor);
+      },
+      async () => {
+        // `cursor: false` put none in, so one that is there is somebody else's.
+        const [context] = browser.contexts();
+        if (context && opts.cursor !== false) await removeOverlay(context);
+        await browser.close();
+      },
+    );
   }
 
-  // Persistent profile — the context owns its browser, so closing it on
-  // dispose tears everything down.
+  // Persistent profile — the context owns its browser, so closing it tears
+  // everything down.
   if (opts.userDataDir) {
     const context = await chromium.launchPersistentContext(opts.userDataDir, {
       ...opts.launch,
@@ -296,14 +321,10 @@ async function acquireRecordingContext(
       headless: opts.headless,
       viewport: opts.viewport,
     });
-    await installCursor(context);
-    const page = context.pages()[0] ?? (await context.newPage());
-    return {
-      page,
-      dispose: async () => {
-        await context.close().catch(() => undefined);
-      },
-    };
+    return disposingOnFailure(
+      () => openPage(context, opts.cursor),
+      () => context.close(),
+    );
   }
 
   // Ephemeral (default) — a fresh throwaway browser + context.
@@ -312,14 +333,65 @@ async function acquireRecordingContext(
     channel: opts.channel ?? opts.launch?.channel,
     headless: opts.headless,
   });
-  const context = await browser.newContext({ ...opts.context, viewport: opts.viewport });
-  await installCursor(context);
-  const page = await context.newPage();
-  return {
-    page,
-    dispose: async () => {
-      await context.close().catch(() => undefined);
-      await browser.close().catch(() => undefined);
+  return disposingOnFailure(
+    async () =>
+      openPage(await browser.newContext({ ...opts.context, viewport: opts.viewport }), opts.cursor),
+    async () => {
+      // The context first: closing only the browser is a force-quit, and
+      // loses what a context writes on the way out (`recordHar`, for one).
+      for (const context of browser.contexts()) await context.close().catch(() => undefined);
+      await browser.close();
     },
-  };
+  );
+}
+
+/** Longest wait for the tabs of a borrowed browser, one of which may be stuck. */
+const TIDY_UP_MS = 1000;
+
+/**
+ * Takes our cursor overlay out of a context that goes on without us. What puts
+ * it into new pages ends with the connection, but not what is in one already.
+ */
+async function removeOverlay(context: BrowserContext): Promise<void> {
+  const frames = context.pages().flatMap((page) => page.frames());
+  const removed = frames.map((frame) =>
+    frame
+      .evaluate(
+        "document.querySelectorAll('[data-humanjs-cursor], [data-humanjs-touch]').forEach((node) => node.remove())",
+      )
+      .catch(() => undefined),
+  );
+  let timer: NodeJS.Timeout | undefined;
+  const longEnough = new Promise((resolve) => {
+    timer = setTimeout(resolve, TIDY_UP_MS);
+  });
+  await Promise.race([Promise.all(removed), longEnough]);
+  clearTimeout(timer);
+}
+
+/** The page to record in a context, with the cursor overlay already installed. */
+async function openPage(
+  context: BrowserContext,
+  cursor: boolean | InstallMouseHelperOptions | undefined,
+): Promise<Page> {
+  if (cursor !== false) {
+    await installMouseHelper(context, typeof cursor === 'object' ? cursor : undefined);
+  }
+  return context.pages()[0] ?? (await context.newPage());
+}
+
+/** Pairs a page with how to dispose of it, or disposes and rethrows if it never opens. */
+async function disposingOnFailure(
+  open: () => Promise<Page>,
+  close: () => Promise<void>,
+): Promise<{ page: Page; dispose: () => Promise<void> }> {
+  // A browser that is already gone cannot be closed, and that is fine: gone
+  // is what was wanted, and the recording is not worth failing over it.
+  const dispose = (): Promise<void> => close().catch(() => undefined);
+  try {
+    return { page: await open(), dispose };
+  } catch (error) {
+    await dispose();
+    throw error;
+  }
 }

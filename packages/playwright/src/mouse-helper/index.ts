@@ -294,7 +294,8 @@ function installScript(config: HelperConfig) {
     };
 
     const ripple = (x: number, y: number, size: number) => {
-      if (!config.showClicks) return;
+      // A cursor that was taken out of the page leaves its listeners behind.
+      if (!config.showClicks || !cursor.isConnected) return;
       const el = document.createElement('div');
       el.style.cssText = [
         'position: fixed',

@@ -1,9 +1,9 @@
 'use client';
 
 import type { Point } from '@humanjs/core';
-import { useReducedMotion } from 'framer-motion';
 import { useEffect, useId, useRef, useState } from 'react';
 import { makeHumanizedPath, pointAt, toSvgPathD } from '../../lib/path';
+import { useReducedMotion } from '../../lib/use-reduced-motion';
 import { HUMAN_CURSOR_CSS, HumanCursorIcon } from './HumanCursorIcon';
 
 const VIEW_W = 1000;
@@ -79,7 +79,7 @@ export function LostCursor() {
   // A new click during travel replaces the event, generating a fresh path from
   // the cursor's current position so the change-of-mind feels continuous.
   useEffect(() => {
-    if (!event) return;
+    if (!event || shouldReduceMotion) return;
     let raf = 0;
     const tick = (now: number) => {
       const elapsed = now - event.startedAt;
@@ -108,7 +108,7 @@ export function LostCursor() {
     };
     raf = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(raf);
-  }, [event]);
+  }, [event, shouldReduceMotion]);
 
   const handleClick = (e: React.MouseEvent<SVGSVGElement>) => {
     const svg = svgRef.current;

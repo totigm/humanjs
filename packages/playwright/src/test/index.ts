@@ -18,7 +18,7 @@
  *
  * test('checkout', async ({ human, page }) => {
  *   await human.goto('/cart');
- *   await human.click('Checkout');
+ *   await human.click(page.getByRole('button', { name: 'Checkout' }));
  *   await expect(page).toHaveURL(/success/);
  * });
  *
