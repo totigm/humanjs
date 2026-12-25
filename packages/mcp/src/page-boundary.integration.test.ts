@@ -272,7 +272,11 @@ describe('a seed', () => {
       await page.evaluate(() => {
         const target = globalThis as unknown as { moves: string[] };
         target.moves = [];
-        addEventListener('mousemove', (event) => target.moves.push(`${event.x},${event.y}`));
+        addEventListener('mousemove', (event) => {
+          const at = `${event.x},${event.y}`;
+          // The browser can say the same place twice.
+          if (target.moves.at(-1) !== at) target.moves.push(at);
+        });
       });
       await call('human_move', { x: 500, y: 400, session: id });
       return page.evaluate(() => (globalThis as unknown as { moves: string[] }).moves.join(' '));
