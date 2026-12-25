@@ -2,6 +2,7 @@ import type { HumanPlugin } from '@humanjs/core';
 import type { Locator, Page } from 'playwright';
 import { describe, expect, it, vi } from 'vitest';
 import { createHuman, type KeyOrChord } from './index';
+import { actionablePage } from './internal/mock-actions';
 
 interface MockLocator {
   focus: ReturnType<typeof vi.fn>;
@@ -84,6 +85,7 @@ function makeScrollMockPage(
     },
     viewportSize: () => ({ width: 1280, height: viewport }),
   } as unknown as Page;
+  actionablePage(page);
   return { page, locator, wheelDeltas, wheelDeltasX, scrollToCalls };
 }
 
@@ -168,6 +170,7 @@ function makeKeyboardMockPage(): MockPage {
     },
     viewportSize: () => ({ width: 1280, height: 720 }),
   } as unknown as Page;
+  actionablePage(page);
   return { page, locator, pressedKeys, insertedText, mouseClicks, mouseButtonEvents };
 }
 
@@ -213,6 +216,7 @@ function makeReadingMockPage(
     },
     viewportSize: () => ({ width: 1280, height: 720 }),
   } as unknown as Page;
+  actionablePage(page);
   return { page, locator, mouseMoves };
 }
 
@@ -1518,6 +1522,7 @@ describe('createHuman', () => {
           },
           viewportSize: () => ({ width: 1280, height: 720 }),
         } as unknown as Page;
+        actionablePage(page);
         return {
           page,
           container,
@@ -1718,6 +1723,7 @@ describe('human.clear', () => {
       },
       viewportSize: () => ({ width: 1280, height: 720 }),
     } as unknown as Page;
+    actionablePage(page);
     return { page, locator, press, mouseClick };
   }
 

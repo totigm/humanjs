@@ -24,6 +24,7 @@ export type {
   HumanPlugin,
   KnownActionType,
   PluginContext,
+  TargetShift,
 } from './plugin';
 export { careful, distracted, fast, precise } from './presets';
 export type {

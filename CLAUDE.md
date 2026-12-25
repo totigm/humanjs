@@ -76,7 +76,7 @@ const human = await createHuman(page, {
   personality: 'careful',  // careful | fast | distracted | precise | custom
   seed: 'optional-seed',   // deterministic when set
   speed: 'human',          // human | fast | instant
-  plugins: [],             // optional plugins
+  plugins: [],             // optional plugins — e.g. targetShiftReporter(console.warn)
 });
 
 await human.goto(url);
@@ -234,6 +234,7 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 - Add a changeset describing the initial release.
 - **Library packages** declare runtime deps as `peerDependencies` (the host app provides them). A **runnable/bin package** (`npx`-launched, like `@humanjs/mcp`) needs them as regular `dependencies` instead — there's no host app to supply a peer.
 - Update the Packages table above, and apply the "consider the MCP surface" rule.
+- **Its first release needs an npm token; every later one must not.** Releases authenticate with npm trusted publishing, and npm accepts a trusted publisher only for a package that already exists. For the release that first publishes the package, set the `NPM_TOKEN` secret (what kind: see the comments in `.github/workflows/release.yml`). Then add the trusted publisher on npmjs.com (owner `totigm`, repository `humanjs`, workflow `release.yml`) and delete the secret. Add it right before a release that publishes the package again: a trusted publisher that has not published within two days of being created expires.
 
 ## Conventions
 
@@ -243,6 +244,8 @@ When scaffolding a new `@humanjs/*` package, mirror an existing one (`packages/r
 - Internal types prefixed with `_` are unstable; never document.
 - Tests: colocated with the module they test. Each non-trivial module lives in its own folder (`src/<module>/index.ts` + `src/<module>/<module>.test.ts`); pure type-only files can stay flat. e2e tests go in `e2e/` with Playwright.
 - Imports: use the short form for relative paths — `from './module'`, not `from './module/index.js'` or `from './module.js'`. Our `moduleResolution: "Bundler"` resolves both directory and file forms without explicit extensions, and tsup bundles everything for publishing so the source style doesn't affect output.
+- **Element-bound pointer actions commit through the locator, never at raw coordinates.** The approach is drawn with raw mouse moves; the press is `locator.click({ position })` / `locator.hover({ position })` at the spot the cursor rested on, so it carries Playwright's actionability checks and `'human'` and `'instant'` cannot disagree about a page. Any new pointer primitive follows the same split. Reasoning in `docs/DESIGN.md` ("Humanized motion, Playwright's dispatch").
+- **A change to anything a browser observes needs a `*.integration.test.ts`.** The unit tests mock `Page`; they prove bookkeeping, not behavior. CI runs the integration suites against real Chromium (`pnpm test:integration`).
 - Conventional commits: `feat:`, `fix:`, `docs:`, `chore:`, `refactor:`, `test:`.
 - One logical change per commit. No squash-bombs.
 - Demos using template-literal embedded HTML/CSS (e.g. `examples/*-demo.ts`) **must not use backticks inside their content**, even in code-reference comments. Backticks close the outer template literal — `esbuild` rejects this at runtime and `biome` lint doesn't catch it.
