@@ -24,12 +24,14 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `PlanTypingOptions`
 - `PluginContext`
 - `Point`
+- `Pointer`
 - `PresetName`
 - `ReadKind`
 - `ReadingProfile`
 - `Rng`
 - `ScrollProfile`
 - `ScrollSegment`
+- `TargetShift`
 - `TypingProfile`
 - `VERSION`
 - `applyMicroJitter`
@@ -59,6 +61,8 @@ Includes types that are not exported themselves and that an export mentions.
 interface ActionResult {
     readonly type: ActionType;
     readonly durationMs: number;
+    readonly value?: unknown;
+    readonly targetShifts?: readonly TargetShift[];
 }
 
 type ActionType = KnownActionType | (string & {});
@@ -162,6 +166,10 @@ interface PlanScrollOptions {
     readonly withPauses?: boolean;
     readonly personalitySpeed?: number;
     readonly speedFactor?: number;
+    readonly bounds?: {
+        readonly min: number;
+        readonly max: number;
+    };
 }
 
 interface PlanTypingOptions {
@@ -172,12 +180,15 @@ interface PlanTypingOptions {
 interface PluginContext {
     readonly personality: Personality;
     readonly rng: Rng;
+    readonly pointer?: Pointer;
 }
 
 interface Point {
     readonly x: number;
     readonly y: number;
 }
+
+type Pointer = 'mouse' | 'touch';
 
 type PresetName = 'careful' | 'distracted' | 'fast' | 'precise';
 
@@ -210,6 +221,11 @@ interface ScrollProfile {
 interface ScrollSegment {
     readonly delta: number;
     readonly delayBeforeMs: number;
+}
+
+interface TargetShift {
+    readonly dx: number;
+    readonly dy: number;
 }
 
 interface TypingProfile {

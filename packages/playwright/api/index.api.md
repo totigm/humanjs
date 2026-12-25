@@ -10,6 +10,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `Browser from 'playwright'`
 - `BrowserContext from 'playwright'`
 - `BrowserContextOptions from 'playwright'`
+- `ClickResult`
 - `ComputeReadingDwellOptions from '@humanjs/core'`
 - `CreateHumanOptions`
 - `DwellProfile from '@humanjs/core'`
@@ -39,6 +40,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `PlaywrightTestOptions`
 - `PluginContext from '@humanjs/core'`
 - `Point from '@humanjs/core'`
+- `Pointer from '@humanjs/core'`
 - `PresetName from '@humanjs/core'`
 - `PressResult`
 - `ReadKind from '@humanjs/core'`
@@ -62,12 +64,14 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `SelectOptionValues`
 - `SelectTextOptions`
 - `Speed`
+- `TargetShift from '@humanjs/core'`
 - `Timeline`
 - `TimelineEvent`
 - `ToGifOptions`
 - `ToVideoOptions`
 - `TypingProfile from '@humanjs/core'`
 - `UploadFiles`
+- `_SECRET_FIELDS (SECRET_FIELDS)`
 - `applyMicroJitter from '@humanjs/core'`
 - `applyVelocityProfile from '@humanjs/core'`
 - `bezierPath from '@humanjs/core'`
@@ -78,6 +82,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `countWords from '@humanjs/core'`
 - `createHuman`
 - `createRng from '@humanjs/core'`
+- `describeTargetShifts`
 - `distracted from '@humanjs/core'`
 - `fast from '@humanjs/core'`
 - `firefox from 'playwright'`
@@ -92,6 +97,7 @@ Generated from the built declarations by `pnpm api:update`. Do not edit.
 - `replayTimeline`
 - `resolvePersonality from '@humanjs/core'`
 - `sleep from '@humanjs/core'`
+- `targetShiftReporter`
 - `webkit from 'playwright'`
 
 ## Declarations
@@ -100,7 +106,7 @@ Includes types that are not exported themselves and that an export mentions.
 
 ```ts
 import { BrowserContext, Locator, Page } from 'playwright';
-import { HumanPlugin, Personality, PersonalityConfig, Point, ReadKind } from '@humanjs/core';
+import { HumanPlugin, Personality, PersonalityConfig, Point, Pointer, ReadKind, TargetShift } from '@humanjs/core';
 
 interface CaptureResult {
     readonly dir: string;
@@ -109,6 +115,7 @@ interface CaptureResult {
     readonly stoppedAtMs: number;
     readonly format: 'jpeg' | 'png';
     readonly fps: number;
+    readonly droppedFrames: number;
     cleanup(): Promise<void>;
 }
 
@@ -117,12 +124,17 @@ interface CapturedFrame {
     readonly tMs: number;
 }
 
+interface ClickResult {
+    readonly target: Point;
+}
+
 interface CreateHumanOptions {
     readonly personality?: PersonalityConfig;
     readonly seed?: number | string;
     readonly speed?: Speed;
     readonly plugins?: readonly HumanPlugin[];
     readonly cursor?: boolean | InstallMouseHelperOptions;
+    readonly pointer?: 'auto' | Pointer;
     readonly initialMousePosition?: Point;
 }
 
@@ -133,6 +145,8 @@ type FfmpegTune = 'animation' | 'fastdecode' | 'film' | 'grain' | 'stillimage' |
 interface Human {
     readonly personality: Personality;
     readonly speed: Speed;
+    readonly pointer: Pointer;
+    readonly cursorPosition: Point;
     goto(url: string): Promise<void>;
     click(target: MouseTarget): Promise<void>;
     rightClick(target: MouseTarget): Promise<void>;
@@ -185,13 +199,16 @@ interface InstallMouseHelperOptions {
     readonly size?: number;
     readonly showClicks?: boolean;
     readonly haloOpacity?: number;
+    readonly pointer?: 'auto' | 'mouse' | 'touch';
 }
 
 type KeyModifier = 'Mod' | 'CmdOrCtrl' | 'CommandOrControl' | 'Cmd' | 'Command' | 'Meta' | 'Win' | 'Super' | 'Ctrl' | 'Control' | 'Alt' | 'Option' | 'Opt' | 'Shift';
 
-type KeyName = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'N' | 'O' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'U' | 'V' | 'W' | 'X' | 'Y' | 'Z' | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown' | 'Home' | 'End' | 'Enter' | 'Tab' | 'Escape' | 'Space' | 'Backspace' | 'Delete' | 'Insert' | 'CapsLock' | 'NumLock' | 'ScrollLock' | 'PrintScreen' | 'Pause';
+type KeyName = Letter | '0' | '1' | '2' | '3' | '4' | '5' | '6' | '7' | '8' | '9' | '+' | 'F1' | 'F2' | 'F3' | 'F4' | 'F5' | 'F6' | 'F7' | 'F8' | 'F9' | 'F10' | 'F11' | 'F12' | 'ArrowUp' | 'ArrowDown' | 'ArrowLeft' | 'ArrowRight' | 'PageUp' | 'PageDown' | 'Home' | 'End' | 'Enter' | 'Tab' | 'Escape' | 'Space' | 'Backspace' | 'Delete' | 'Insert' | 'CapsLock' | 'NumLock' | 'ScrollLock' | 'PrintScreen' | 'Pause';
 
-type KeyOrChord = KeyName | `${KeyModifier}+${KeyName}` | `${KeyModifier}+${KeyModifier}+${KeyName}`;
+type KeyOrChord = KeyName | Lowercase<Letter> | `${KeyModifier}+${KeyName}` | `${KeyModifier}+${KeyModifier}+${KeyName}`;
+
+type Letter = 'A' | 'B' | 'C' | 'D' | 'E' | 'F' | 'G' | 'H' | 'I' | 'J' | 'K' | 'L' | 'M' | 'N' | 'O' | 'P' | 'Q' | 'R' | 'S' | 'T' | 'U' | 'V' | 'W' | 'X' | 'Y' | 'Z';
 
 type MouseTarget = Locator | string | Point;
 
@@ -252,6 +269,7 @@ interface RecordingTimelineSource {
     readonly personality: string;
     readonly seed: string | null;
     readonly speed: string;
+    readonly pointer?: Pointer;
     readonly events: readonly TimelineEvent[];
 }
 
@@ -284,6 +302,8 @@ interface ReplayStepUpdate {
     readonly status: 'running' | 'pass' | 'fail';
     readonly error?: string;
 }
+
+declare const SECRET_FIELDS: string;
 
 interface ScrollOptions {
     readonly overshoot?: boolean;
@@ -320,6 +340,7 @@ interface Timeline {
     readonly personality: string;
     readonly seed: string | null;
     readonly speed: string;
+    readonly pointer?: Pointer;
     readonly durationMs: number;
     readonly events: readonly TimelineEvent[];
 }
@@ -331,6 +352,7 @@ interface TimelineEvent {
     readonly durationMs: number;
     readonly error?: string;
     readonly inputValue?: string;
+    readonly targetShifts?: readonly TargetShift[];
 }
 
 interface ToGifOptions {
@@ -349,6 +371,8 @@ type UploadFiles = Parameters<Locator['setInputFiles']>[0];
 
 declare function createHuman(page: Page, options?: CreateHumanOptions): Promise<Human>;
 
+declare function describeTargetShifts(shifts: readonly TargetShift[]): string;
+
 declare function generateHumanJS(timeline: Timeline): string;
 
 declare function generatePlaywrightTest(timeline: Timeline, options?: PlaywrightTestOptions): string;
@@ -358,4 +382,6 @@ declare function installMouseHelper(target: BrowserContext | Page, options?: Ins
 declare function recordReplay(page: Page, timeline: Timeline | readonly TimelineEvent[], options?: RecordReplayOptions): Promise<Recording>;
 
 declare function replayTimeline(page: Page, timeline: Timeline | readonly TimelineEvent[], options?: ReplayOptions): Promise<ReplayResult>;
+
+declare function targetShiftReporter(report: (message: string) => void): HumanPlugin;
 ```
