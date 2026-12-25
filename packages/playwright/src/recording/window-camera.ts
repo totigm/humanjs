@@ -52,11 +52,12 @@ const MAX_ATTEMPTS = 3;
 const FRAME_MS = 16;
 
 /**
- * How long a screenshot that waits for those of the flow may take. Long enough
- * for it to be done, and there is a limit because one that a navigation
- * overtakes may never be, with those of the flow behind it.
+ * How long a screenshot that waits for those of the flow may take. Usually it
+ * is done long before. But one that a navigation overtakes is never answered,
+ * and the next one of the flow stands behind it all that time. After a
+ * screenshot, a flow often goes on to another page.
  */
-const QUEUED_WAIT_MS = 5000;
+const QUEUED_WAIT_MS = 1000;
 
 export function createWindowCamera(page: Page): WindowCamera {
   let canCapture = true;
