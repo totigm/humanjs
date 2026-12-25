@@ -20,7 +20,7 @@
 - **Tests and trials never touch the real browser of whoever runs them.** Every test uses a temporary home folder (`Machine.home`,
   or `HOME` for a spawned process, with `PLAYWRIGHT_BROWSERS_PATH` set to where the browsers really are) or a `cdpUrl` of a Chromium it started.
 - The module that connects loads Playwright, and `ws`, only when somebody connects.
-- A window of ours is closed with its own `close()`, or with `disconnect()`. `context.close()` and `browser.close()` end the connection and leave the window behind.
+- A window of ours is closed with its own `close()`. `disconnect()`, `context.close()` and `browser.close()` close all of ours and then end the connection.
 - A process that is connected must not block its event loop: the person's links that open in a new tab wait meanwhile.
 - The person is asked for permission once per command or server, not once per window.
 - Off by default. Only a flag, an environment variable or an option in code turns it on; never a tool the agent can call.

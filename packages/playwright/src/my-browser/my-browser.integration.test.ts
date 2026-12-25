@@ -455,6 +455,68 @@ describe.skipIf(!works)('my browser (integration)', () => {
     await expect(openWindow()).rejects.toThrow('HumanJS disconnected from the browser.');
   });
 
+  /** The ways to end that Playwright has, which most scripts use. */
+  const PLAYWRIGHTS_OWN: [string, (page: Page) => Promise<void> | undefined][] = [
+    ['browser.close()', (page) => page.context().browser()?.close()],
+    ['page.context().close()', (page) => page.context().close()],
+  ];
+
+  it.each(PLAYWRIGHTS_OWN)('closes every window of its own on %s', async (_, leave) => {
+    const { openWindow, browser, disconnect } = await connect();
+    const ours = await openWindow();
+    await ours.page.goto(`${site}/ours`);
+    await popupOf(ours.page, '/popup');
+    const other = await openWindow();
+    const opening = openWindow().catch(() => undefined);
+
+    await leave(ours.page);
+    expect(await theirTabs()).toEqual(before);
+    expect(browser.isConnected()).toBe(false);
+    expect(await first.evaluate('document.title')).toBe('/first');
+
+    // Whoever also calls ours, in a `finally`, does not hear of an error.
+    await opening;
+    await Promise.all([ours.close(), other.close()]);
+    await disconnect();
+    await expect(openWindow()).rejects.toThrow('HumanJS disconnected from the browser.');
+  });
+
+  it('ends within a limit in a browser that hangs, whichever way it is told to', async () => {
+    const stuck = await openPersonsBrowser(chromium.executablePath());
+    try {
+      const known = await stuck.tabs();
+      const endings = [
+        ...PLAYWRIGHTS_OWN,
+        ['disconnect()', (_: Page, { disconnect }: MyBrowser) => disconnect()] as const,
+      ];
+      const running = await Promise.all(
+        endings.map(async ([, leave]) => {
+          const connection = await connectToMyBrowser({ cdpUrl: stuck.cdpUrl });
+          const ours = await connection.openWindow();
+          return { ours, leave: () => leave(ours.page, connection) };
+        }),
+      );
+      expect(await stuck.tabs()).toHaveLength(known.length + endings.length);
+
+      stuck.hang();
+      const start = performance.now();
+      await Promise.all(running.map(({ leave }) => leave()));
+      const took = performance.now() - start;
+      // Ten seconds for the windows and one for the connection. Not twice that.
+      expect(took).toBeGreaterThan(9000);
+      expect(took).toBeLessThan(18_000);
+      await Promise.all(running.map(({ ours }) => ours.close()));
+      expect(performance.now() - start - took).toBeLessThan(5000);
+
+      // What it was asked for, it does now. The person's tab stays.
+      stuck.recover();
+      await expect.poll(() => stuck.tabs()).toEqual(known);
+    } finally {
+      stuck.recover();
+      await stuck.quit();
+    }
+  });
+
   describe('when the person quits', () => {
     let quitter: PersonsBrowser;
     beforeEach(async () => {

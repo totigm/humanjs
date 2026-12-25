@@ -1,4 +1,5 @@
 import type { WebSocket } from 'ws';
+import { within } from './within';
 
 /**
  * What is between Playwright and the browser of the person.
@@ -14,6 +15,8 @@ import type { WebSocket } from 'ws';
 
 /** Requests of our own count from here. Playwright counts its own from 1. */
 const FIRST_REQUEST = 1_000_000_000;
+
+const CLOSE_WINDOW_TIMEOUT_MS = 10_000;
 
 interface Message {
   readonly id?: number;
@@ -83,6 +86,10 @@ export class OurTargets {
   onmessage?: (message: object) => void;
   onclose?: () => void;
 
+  /** Whether we are ending the connection. No window opens any more. */
+  isLeaving = false;
+  #left: Promise<void> | undefined;
+
   readonly #socket: WebSocket;
   readonly #isClosed: Promise<void>;
   /** Who waits for the answer to each request of ours. */
@@ -113,7 +120,7 @@ export class OurTargets {
       try {
         this.#receive(JSON.parse(String(data)));
       } catch {
-        void this.close(); // It is not a browser, or not one that Playwright can work with.
+        this.#socket.close(); // It is not a browser, or not one that Playwright can work with.
       }
     });
   }
@@ -147,10 +154,23 @@ export class OurTargets {
     }
   }
 
-  /** Called by Playwright. Resolves once the connection is gone, whatever the browser does. */
+  /**
+   * Closes our windows and then the connection. Playwright calls it for
+   * `browser.close()`, and for `close()` of the context too. Resolves once the
+   * connection is gone, whatever the browser does.
+   */
   close(): Promise<void> {
+    this.#left ??= this.#leave();
+    return this.#left;
+  }
+
+  async #leave(): Promise<void> {
+    this.isLeaving = true;
+    const windows = new Set([...this.#opening, ...this.#windows.values()]);
+    // A browser that hangs closes nothing, and that is no reason to stay.
+    await Promise.allSettled([...windows].map((window) => this.closeWindow(window)));
     this.#socket.close();
-    return this.#isClosed;
+    await this.#isClosed;
   }
 
   /** Opens the first tab of a window. Playwright knows about it when this resolves. */
@@ -161,6 +181,8 @@ export class OurTargets {
   }
 
   async #open(window: OurWindow, params: object): Promise<{ targetId: string }> {
+    // It would stay behind: only those there were at that moment are closed.
+    if (this.isLeaving) throw new Error('The connection is closing.');
     this.#opening.add(window);
     try {
       const result = (await this.#ask('Target.createTarget', params)) as { targetId: string };
@@ -173,17 +195,19 @@ export class OurTargets {
     }
   }
 
-  /** Closes every tab of a window, and those that they still open meanwhile. */
-  async closeWindow(window: OurWindow): Promise<void> {
+  /**
+   * Closes every tab of a window, and those that they still open meanwhile.
+   * Rejects if that takes the browser too long.
+   */
+  closeWindow(window: OurWindow): Promise<void> {
+    return within(CLOSE_WINDOW_TIMEOUT_MS, this.#closeTabs(window));
+  }
+
+  async #closeTabs(window: OurWindow): Promise<void> {
     window.isClosing = true;
     await window.isSettled;
     for (const targetId of window.tabs.values()) this.#tell('Target.closeTarget', { targetId });
     await window.whenEmpty();
-  }
-
-  async closeAllWindows(): Promise<void> {
-    const all = new Set([...this.#opening, ...this.#windows.values()]);
-    await Promise.all([...all].map((window) => this.closeWindow(window)));
   }
 
   /** Sends a request that nobody waits for. */

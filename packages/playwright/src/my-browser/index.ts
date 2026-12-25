@@ -8,6 +8,7 @@ import {
   connectToOpenBrowser,
 } from './connect';
 import { OurWindow } from './transport';
+import { within } from './within';
 
 /**
  * Working in the browser the person already has open: connecting to it, with
@@ -19,7 +20,6 @@ import { OurWindow } from './transport';
 
 const DEFAULT_TIMEOUT_MS = 120_000;
 const OPEN_WINDOW_TIMEOUT_MS = 30_000;
-const CLOSE_WINDOW_TIMEOUT_MS = 10_000;
 
 export interface MyBrowserOptions {
   /** Which browser to use. Only needed when several are open. */
@@ -48,27 +48,12 @@ export interface MyBrowserWindow {
 export interface MyBrowser {
   /** What people call the browser: 'Google Chrome', 'Dia'. */
   readonly name: string;
+  /** With our pages only. Closing it, or its context, does what `disconnect()` does. */
   readonly browser: Browser;
   /** Opens a window, in the profile the person used last. Asks for no new permission. */
   openWindow(): Promise<MyBrowserWindow>;
   /** Closes our windows and then the connection. The browser stays open. */
   disconnect(): Promise<void>;
-}
-
-/** Waits for something, but not forever. */
-async function within<T>(milliseconds: number, work: Promise<T>): Promise<T> {
-  let timer: NodeJS.Timeout | undefined;
-  const tooLong = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () => reject(new Error(`It took longer than ${milliseconds / 1000} seconds.`)),
-      milliseconds,
-    );
-  });
-  try {
-    return await Promise.race([work, tooLong]);
-  } finally {
-    clearTimeout(timer);
-  }
 }
 
 /** The id the browser has for a page. */
@@ -106,10 +91,8 @@ async function takeCareOf(
     return Promise.race([page, closed]);
   };
 
-  let leaving: Promise<void> | undefined;
-
   const assertConnected = () => {
-    if (leaving) {
+    if (targets.isLeaving) {
       throw new Error(`HumanJS disconnected from ${name}. Connect again to open a window.`);
     }
     if (!targets.isOpen) {
@@ -123,20 +106,19 @@ async function takeCareOf(
   const openWindow = async (): Promise<MyBrowserWindow> => {
     assertConnected();
     const window = new OurWindow();
-    const closeTabs = () => within(CLOSE_WINDOW_TIMEOUT_MS, targets.closeWindow(window));
     try {
       const page = await within(OPEN_WINDOW_TIMEOUT_MS, firstPageOf(window));
       return {
         page,
         async close() {
-          await closeTabs().catch((cause) => {
+          await targets.closeWindow(window).catch((cause) => {
             throw new Error(`HumanJS could not close its window in ${name}.`, { cause });
           });
           await page.close(); // Playwright hears about it a moment later than we do.
         },
       };
     } catch (cause) {
-      await closeTabs().catch(() => undefined);
+      await targets.closeWindow(window).catch(() => undefined);
       assertConnected();
       throw new Error(`HumanJS could not open a window in ${name}. Try again.`, { cause });
     } finally {
@@ -149,12 +131,8 @@ async function takeCareOf(
     browser,
     openWindow,
     disconnect() {
-      leaving ??= (async () => {
-        // A browser that hangs closes nothing, and that is no reason to stay.
-        await within(CLOSE_WINDOW_TIMEOUT_MS, targets.closeAllWindows()).catch(() => undefined);
-        await browser.close();
-      })();
-      return leaving;
+      targets.isLeaving = true; // Playwright takes a moment to get there.
+      return browser.close();
     },
   };
 }

@@ -1,5 +1,5 @@
 import { EventEmitter } from 'node:events';
-import { beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WebSocket } from 'ws';
 import { OurTargets, OurWindow } from './transport';
 
@@ -184,7 +184,7 @@ describe('a tab of ours', () => {
   it('is closed as soon as it is there when it was told to before', async () => {
     const window = new OurWindow();
     const opening = targets.open(window);
-    const closing = targets.closeAllWindows();
+    const closing = targets.closeWindow(window);
     socket.attaches('ours');
     socket.answers('Target.createTarget', { result: { targetId: 'ours' } });
     await opening;
@@ -240,6 +240,54 @@ describe('what Playwright sends', () => {
   });
 });
 
+describe('leaving', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('closes every window first, and opens no other meanwhile', async () => {
+    await open('ours');
+    await open('other');
+    const leaving = targets.close();
+    expect(targets.close()).toBe(leaving); // Playwright and we can both ask for it.
+    const requests = socket.sent.length;
+    await expect(targets.open(new OurWindow())).rejects.toThrow('The connection is closing.');
+    await isOver(leaving);
+    for (const id of ['ours', 'other']) expect(socket.doneTo(id)).toContain('Target.closeTarget');
+    expect(socket.sent.slice(requests).map(({ method }) => method)).not.toContain(
+      'Target.createTarget',
+    );
+
+    socket.detaches('ours');
+    expect(await isOver(leaving)).toBe(false);
+    expect(targets.isOpen).toBe(true);
+    socket.detaches('other');
+    await leaving;
+    expect(targets.isOpen).toBe(false);
+  });
+
+  it('waits ten seconds for a browser that does not answer, and no more', async () => {
+    await open('ours');
+    void targets.open(new OurWindow()).catch(() => undefined); // It never says which one it is.
+    vi.useFakeTimers();
+    const leaving = targets.close();
+    await vi.advanceTimersByTimeAsync(9900);
+    expect(targets.isOpen).toBe(true);
+    await vi.advanceTimersByTimeAsync(100);
+    await leaving;
+    expect(targets.isOpen).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('is over at once when the connection is lost meanwhile', async () => {
+    await open('ours');
+    void targets.open(new OurWindow()).catch(() => undefined);
+    const leaving = targets.close();
+    socket.close();
+    expect(await isOver(leaving)).toBe(true);
+  });
+});
+
 describe('when the connection ends', () => {
   it('answers whoever waits', async () => {
     const window = await open('ours');
@@ -267,8 +315,10 @@ describe('when the connection ends', () => {
     await isTold;
   });
 
-  it('ends it when what is there is not a browser', () => {
+  it('ends it at once when what is there is not a browser', async () => {
+    await open('ours');
     socket.emit('message', Buffer.from('hello'));
     expect(targets.isOpen).toBe(false);
+    await targets.close();
   });
 });
