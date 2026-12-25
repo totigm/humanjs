@@ -240,20 +240,77 @@ describe('in a zoomed browser, on a screen with two pixels per CSS pixel', () =>
     });
   });
 
-  it('waits for the fonts of the page', async () => {
-    await open('/');
+  /** Text cannot be drawn for `ms`, and a picture waits for it. */
+  const holdFontBack = async (ms: number) => {
     await (await window.ourPage()).route('**/late-font', async (route) => {
-      await sleep(300);
-      await route.abort();
+      await sleep(ms);
+      await route.abort().catch(() => undefined);
     });
     await inPage(`void (() => {
       const font = new FontFace('late', 'url(/late-font)');
       document.fonts.add(font);
       font.load().catch(() => {});
-      document.fonts.ready.then(() => { document.querySelector('#mark').style.width = '250px' });
     })()`);
+  };
+
+  it('waits for the fonts of the page', async () => {
+    await open('/');
+    await holdFontBack(300);
+    await inPage(`void document.fonts.ready.then(() => {
+      document.querySelector('#mark').style.width = '250px';
+    })`);
     const { blue } = await shoot({ fullPage: true });
     expectClose(blue, { ...MARK, width: 250 });
+  });
+
+  /** Lets `step` do something at a command that a picture takes, before it goes on. */
+  const atEachCommand = async (step: (method: string, done: Promise<unknown>) => unknown) => {
+    const context = (await window.ourPage()).context();
+    const connectTo = context.newCDPSession.bind(context);
+    vi.spyOn(context, 'newCDPSession').mockImplementation(async (page) => {
+      const browser = await connectTo(page);
+      const send = browser.send.bind(browser) as (...args: unknown[]) => Promise<unknown>;
+      const sendAndStep = async (method: string, ...args: unknown[]) => {
+        const answer = send(method, ...args);
+        await Promise.all([answer, step(method, answer)]);
+        return answer;
+      };
+      return Object.assign(browser, { send: sendAndStep });
+    });
+  };
+
+  // The browser has other words for the end of the second kind.
+  it.each(['/tall', 'javascript:next'])('shows %s when it comes before the fonts', async (url) => {
+    await open('/');
+    await inPage(`next = ${JSON.stringify(PAGES['/tall'])}`);
+    await holdFontBack(3000);
+    const page = await window.ourPage();
+    let hasLeft = false;
+    await atEachCommand((method) => {
+      if (method !== 'Runtime.evaluate' || hasLeft) return;
+      hasLeft = true;
+      return page.evaluate(`void setTimeout(() => { location.href = '${url}' }, 50)`);
+    });
+    const { blue } = await shoot({ selector: '#mark' });
+    expect(hasLeft).toBe(true);
+    expectClose(blue, { x: 0, y: 0, width: 300, height: 1500 });
+  });
+
+  it.each<[string, (page: Page) => Promise<unknown>]>([
+    ['was removed', (page) => page.evaluate(`document.querySelector('#mark').remove()`)],
+    ['was hidden', (page) => page.evaluate(`document.querySelector('#mark').hidden = true`)],
+    ['is not in the page that came next', (page) => page.goto(`${site.url}/nothing`)],
+  ])('has no picture of an element that %s meanwhile', async (_, leave) => {
+    await open('/');
+    const page = await window.ourPage();
+    await atEachCommand(async (method, done) => {
+      if (method !== 'Page.captureScreenshot') return;
+      await done;
+      await leave(page);
+    });
+    const { text, isError } = await call('human_screenshot', { selector: '#mark' });
+    expect(isError, text).toBe(true);
+    expect(text).toMatch(/waiting for locator\('#mark'\)|no longer visible/);
   });
 
   it('is not misled by a page with an innerWidth of its own', async () => {

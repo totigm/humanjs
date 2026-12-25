@@ -11,7 +11,7 @@
  */
 
 import { sleep } from '@humanjs/playwright';
-import type { CDPSession, Frame, Locator, Page } from 'playwright';
+import type { CDPSession, Frame, JSHandle, Locator, Page } from 'playwright';
 import { windowForPicture } from './page-functions';
 import type { Session } from './session';
 
@@ -57,15 +57,12 @@ export async function takeScreenshot(
   }
   const hasTimeFor = (ms: number) => timeoutMs === 0 || ms < timeLeft();
   const taken: Taken = {};
-  try {
-    return await inTurn(page, timeLeft(), (signal) =>
-      pictureOf(subject, page, image, { signal, hasTimeFor, taken }),
-    );
-  } catch (error) {
-    // There was one, only not of something that held still.
-    if (taken.last) return taken.last;
-    throw error;
-  }
+  return inTurn(
+    page,
+    timeLeft(),
+    (signal) => pictureOf(subject, page, image, { signal, hasTimeFor, taken }),
+    () => taken.last,
+  );
 }
 
 /**
@@ -79,14 +76,16 @@ export async function takeScreenshot(
 const working = new WeakMap<Page, Promise<unknown>>();
 
 /**
- * Runs `work` once the browser is done with what it was asked before. Fails if
- * that takes longer than `ms`, unless `ms` is 0. The signal then tells `work`
- * to ask for nothing more.
+ * Runs `work` once the browser is done with what it was asked before. If that
+ * takes longer than `ms`, this ends with what there is so far, or fails if that
+ * is nothing. The signal then tells `work` to ask for nothing more. An `ms` of 0
+ * is no limit.
  */
 async function inTurn<T>(
   page: Page,
   ms: number,
   work: (signal: AbortSignal) => Promise<T>,
+  soFar: () => T | undefined = () => undefined,
 ): Promise<T> {
   const givenUp = new AbortController();
   const before = working.get(page);
@@ -108,8 +107,12 @@ async function inTurn<T>(
       ),
     );
   }, ms);
-  const tooLong = new Promise<never>((_, reject) => {
-    givenUp.signal.addEventListener('abort', () => reject(givenUp.signal.reason));
+  const tooLong = new Promise<T>((resolve, reject) => {
+    givenUp.signal.addEventListener('abort', () => {
+      const last = soFar();
+      if (last === undefined) reject(givenUp.signal.reason);
+      else resolve(last);
+    });
   });
   try {
     return await Promise.race([result, tooLong]);
@@ -159,7 +162,10 @@ interface Shot {
  */
 const MAX_ATTEMPTS = 5;
 
-/** The last picture of the page that is open, for when there is no better one. */
+/**
+ * The last picture, for when there is no time for a better one. What it shows
+ * may have moved since, or it was too late to find out.
+ */
 interface Taken {
   last?: Buffer;
 }
@@ -184,11 +190,14 @@ async function pictureOf(
 ): Promise<Buffer> {
   for (let attempt = 1; ; attempt++) {
     const startedAt = Date.now();
+    let shown: PageDocument | undefined;
     try {
+      const current = await page.evaluateHandle(() => document);
+      shown = current;
       const { picture, hasMoved } = await withBrowser(page, async (browser) => {
         const shot = await aimAt(subject, browser);
         signal.throwIfAborted();
-        const picture = await capture(shot, page, image, browser);
+        const picture = await capture(shot, page, current, image, browser);
         taken.last = picture;
         const { area } = await aimAt(subject, browser);
         return { picture, hasMoved: hasMovedFrom(shot.area, area, subject) };
@@ -198,21 +207,22 @@ async function pictureOf(
       const hasTime = hasTimeFor(2 * (Date.now() - startedAt));
       if (!hasMoved || !hasTime || attempt === MAX_ATTEMPTS) return picture;
     } catch (error) {
-      if (!isNavigation(error)) throw error;
-      // The page went away meanwhile. Playwright waits for the next one.
+      if (attempt === MAX_ATTEMPTS || page.isClosed() || !(await isGone(shown))) throw error;
+      // The page navigated meanwhile. Playwright waits for the next one.
       taken.last = undefined;
-      if (attempt === MAX_ATTEMPTS) throw error;
+    } finally {
+      shown?.dispose().catch(() => undefined);
     }
     await sleep(100 * (attempt - 1));
   }
 }
 
-/** What Playwright and the browser say when the page they were asked about is gone. */
-const NAVIGATION =
-  /because of a navigation|Not attached to an active page|Cannot find context|target navigated/;
+type PageDocument = JSHandle<Document>;
 
-function isNavigation(error: unknown): boolean {
-  return NAVIGATION.test(String(error));
+/** Whether the page has another document by now, or had none to give. */
+async function isGone(shown: PageDocument | undefined): Promise<boolean> {
+  if (!shown) return true;
+  return shown.evaluate(() => false).catch(() => true);
 }
 
 /** After a navigation, the browser takes no longer than this to finish a picture. */
@@ -226,10 +236,10 @@ const OVERTAKEN_MS = 1000;
 async function capture(
   { area, zoom, pixelRatio, isBeyondWindow }: Shot,
   page: Page,
+  shown: PageDocument,
   { type, quality }: Pick<ScreenshotRequest, 'type' | 'quality'>,
   browser: CDPSession,
 ): Promise<Buffer> {
-  const shown = await page.evaluateHandle(() => document);
   let timer: NodeJS.Timeout | undefined;
   let stop = (_: Error): void => undefined;
   const overtaken = new Promise<never>((_, reject) => {
@@ -239,9 +249,8 @@ async function capture(
   const onNavigated = (frame: Frame): void => {
     if (frame !== page.mainFrame()) return;
     clearTimeout(timer);
-    timer = setTimeout(() => {
-      const isGone = () => stop(new Error('No screenshot, because of a navigation.'));
-      shown.evaluate(() => undefined).catch(isGone);
+    timer = setTimeout(async () => {
+      if (await isGone(shown)) stop(new Error('No screenshot: the page navigated away.'));
     }, OVERTAKEN_MS);
   };
   page.on('framenavigated', onNavigated);
@@ -265,7 +274,6 @@ async function capture(
   } finally {
     page.off('framenavigated', onNavigated);
     clearTimeout(timer);
-    shown.dispose().catch(() => undefined);
   }
 }
 
