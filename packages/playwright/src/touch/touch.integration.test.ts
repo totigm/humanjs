@@ -69,7 +69,7 @@ const SHIFTING = `<head>${VIEWPORT_META}</head><body style="margin:0">
   <button id="delete" style="display:block;margin:0;width:240px;height:60px">Delete account</button>
   <button id="save" style="display:block;margin:0;width:240px;height:60px">Save</button>
   <script>${TRACK}
-    window.armShift = () => setTimeout(() => { document.getElementById('top').style.height = '300px'; }, 120);
+    window.armShift = () => setTimeout(() => { document.getElementById('top').style.height = '300px'; }, 400);
   </script>
 </body>`;
 
@@ -271,13 +271,14 @@ describe('the touch pointer (integration)', () => {
           );
         },
       };
-      // A long, exact pre-press beat: the shift (120ms after the action
-      // starts) always lands between the first measurement and the press.
+      // A long, exact pre-press beat, and a shift in the middle of it: 400ms
+      // after the action starts, which is time enough for a slow machine to
+      // have measured the target before.
       const session: Session = await open(
         SHIFTING,
         {
           speed: 'human',
-          personality: { extends: 'precise', dwell: { preClickMs: 500, preClickJitter: 0 } },
+          personality: { extends: 'precise', dwell: { preClickMs: 800, preClickJitter: 0 } },
         },
         PHONE,
         [arm],
