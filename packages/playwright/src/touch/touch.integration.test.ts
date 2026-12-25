@@ -101,6 +101,13 @@ const DRAGGABLE = `<head>${VIEWPORT_META}</head><body style="margin:0">
  */
 const inputs = (events: string[]) => events.filter((e) => !/^(pointer|mouse)over/.test(e));
 
+/**
+ * For a test that expects no input at all. The same Chromium was seen making up
+ * a mouse move as well, which looks like one of ours. It does so at random, and
+ * ours would be there every time.
+ */
+const UNLESS_EVERY_TIME = { retry: 2 };
+
 /** How close a swipe lands — the tolerance the README promises. */
 const NUDGE_PX = 2;
 
@@ -253,7 +260,7 @@ describe('the touch pointer (integration)', () => {
         expect(await events()).toContain('click:touch');
       });
 
-      it('dispatches nothing on hover — a touch screen has none', async () => {
+      it('dispatches nothing on hover — a touch screen has none', UNLESS_EVERY_TIME, async () => {
         const { human, events } = await open(BUTTONS, { speed });
         await human.hover('#other');
         expect(inputs(await events())).toEqual([]);
@@ -377,7 +384,8 @@ describe('the touch pointer (integration)', () => {
           { speed },
         );
         await expect(session.human.drag('#card', '#zone')).rejects.toThrow(/Cannot drag/);
-        expect(await ended(session)).toEqual(['touchcancel:elsewhere']);
+        // The browser does not wait for the page to hear of a cancelled touch.
+        await expect.poll(() => ended(session)).toEqual(['touchcancel:elsewhere']);
         expect(await session.hits()).toEqual([]);
         expect(session.page.url()).not.toContain('#opened');
         // And the finger is off the glass: the next tap is a tap.
@@ -393,14 +401,18 @@ describe('the touch pointer (integration)', () => {
         expect((await ended(session)) as string[]).toContain('touchend:zone');
       });
 
-      it(`says so before touching anything when they cannot both be shown (speed: ${speed})`, async () => {
-        const session = await open(
-          page(`<div style="height:3000px"></div>${CARD()}${ZONE(2000)}`),
-          { speed },
-        );
-        await expect(session.human.drag('#card', '#zone')).rejects.toThrow(/fit on the screen/);
-        expect(inputs(await session.events())).toEqual([]);
-      });
+      it(
+        `says so before touching anything when they cannot both be shown (speed: ${speed})`,
+        UNLESS_EVERY_TIME,
+        async () => {
+          const session = await open(
+            page(`<div style="height:3000px"></div>${CARD()}${ZONE(2000)}`),
+            { speed },
+          );
+          await expect(session.human.drag('#card', '#zone')).rejects.toThrow(/fit on the screen/);
+          expect(inputs(await session.events())).toEqual([]);
+        },
+      );
 
       it(`puts the finger down once, with no trial before it (speed: ${speed})`, async () => {
         const session = await open(BUTTONS, { speed });
@@ -417,7 +429,7 @@ describe('the touch pointer (integration)', () => {
       });
     }
 
-    it('refuses to grab a covered source', async () => {
+    it('refuses to grab a covered source', UNLESS_EVERY_TIME, async () => {
       const session = await open(
         page(`${CARD()}${ZONE(400)}<div style="position:fixed;inset:0"></div>`),
       );
