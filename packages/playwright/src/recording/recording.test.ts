@@ -45,6 +45,7 @@ async function makeCaptureResult(frameCount: number): Promise<CaptureResult> {
     stoppedAtMs: 1000 + frameCount * 40,
     format: 'jpeg',
     fps: 25,
+    droppedFrames: 0,
     cleanup: () => rm(dir, { recursive: true, force: true }).then(() => undefined),
   };
 }

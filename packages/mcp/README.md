@@ -6,7 +6,7 @@
   <a href="https://github.com/totigm/humanjs"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-totigm%2Fhumanjs-181717?logo=github"></a>
   <a href="https://github.com/totigm/humanjs/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/totigm/humanjs/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/totigm/humanjs/blob/main/LICENSE"><img alt="license" src="https://img.shields.io/npm/l/@humanjs/mcp"></a>
-  <a href="https://humanjs.dev"><img alt="docs" src="https://img.shields.io/badge/docs-humanjs.dev-emerald"></a>
+  <a href="https://humanjs.dev"><img alt="website" src="https://img.shields.io/badge/website-humanjs.dev-emerald"></a>
 </p>
 
 Model Context Protocol server for [HumanJS](https://humanjs.dev) — let AI agents drive a Playwright browser with **humanized** motion, typing, and reading dwell.
@@ -71,8 +71,10 @@ The `config` payload is base64 of `{"command":"npx","args":["-y","@humanjs/mcp"]
 | `HUMANJS_SPEED` | `human` \| `fast` \| `instant` | `human` | Humanization pace. `human` = full realistic motion; `fast` = humanized but quick; `instant` = no humanized motion. Changes how long each action *executes*, not the wait between actions. |
 | `HUMANJS_HEADLESS` | `true` \| `false` | `false` | Headless browser. Default is visible — the point of the MCP. |
 | `HUMANJS_OUTPUT_DIR` | path | server's CWD | Where screenshots and recordings are written. |
-| `HUMANJS_UPLOAD_DIR` | path | server's CWD | Folder `human_upload` reads files from (basename only — can't escape it). |
+| `HUMANJS_UPLOAD_DIR` | path | — | Folder `human_upload` reads files from. Uploads are off until you set it: point it at a folder that holds only files meant for uploading. |
+| `HUMANJS_ALLOW_FILE_URLS` | `true` \| `false` | `false` | Let `human_goto` open `file:` URLs, e.g. local HTML fixtures. The agent can read whatever it opens, so this lets it read the disk. |
 | `HUMANJS_VIEWPORT` | `WIDTHxHEIGHT` | `1440x900` | Default viewport for new sessions. Bump to `1920x1080` for crisper recordings. |
+| `HUMANJS_ACTION_TIMEOUT` | milliseconds | `5000` | How long a click, hover, type… waits for its target to be actionable before failing. Short on purpose: a covered or disabled target fails fast with an error naming the cause, which an agent can act on. Navigation keeps a 30s minimum. `0` waits forever. |
 | `HUMANJS_AUTO_INSTALL` | `true` \| `false` | `true` | Auto-download the Chromium binary on first launch if missing. Set `false` to require a manual `npx playwright install chromium`. |
 | `HUMANJS_PERSIST` | `true` \| `false` | `false` | Persist a profile across runs (logins/cookies survive). Uses `~/.humanjs/profile` unless `HUMANJS_USER_DATA_DIR` is set. See [Browser modes](#browser-modes). |
 | `HUMANJS_USER_DATA_DIR` | path | — | Explicit persistent profile directory (implies persistence). |
@@ -108,22 +110,42 @@ Changes to `env` take effect on the next client restart. To resize without resta
 | `human_goto` | Navigate to a URL |
 | `human_click` | Click (selector **or** x/y coordinates) |
 | `human_rightClick` | Context-menu click (selector or coordinates) |
+| `human_doubleClick` | Double-click (selector or coordinates) |
 | `human_hover` | Hover an element (tooltips, dropdowns) |
 | `human_move` | Move the cursor (selector or coordinates) |
 | `human_drag` | Drag between two points (each a selector or coordinates) |
 | `human_type` | Type with realistic per-key rhythm |
 | `human_paste` | Insert text in one shot (Cmd-V semantic) |
+| `human_clear` | Empty a field (select all, delete), e.g. to replace its value |
+| `human_selectText` | Highlight an element's text, or a part of it |
+| `human_check` | Tick a checkbox or radio, if it isn't already |
+| `human_uncheck` | Untick a checkbox, if it is ticked |
+| `human_selectOption` | Choose from a native `<select>`, by value |
+| `human_upload` | Attach files from `HUMANJS_UPLOAD_DIR` to a file input |
 | `human_press` | Press a key or chord (`Enter`, `Mod+S`, …) |
-| `human_scroll` | Scroll the page or a container |
+| `human_scroll` | Scroll the page or a container; `block` says where a target element ends up |
 | `human_read` | Dwell as if reading (visible cursor scan) |
 
-Click / rightClick / move / drag take a **selector or raw x/y coordinates** — coordinates are the fallback for controls with no clean selector (icon-only buttons, canvas, SVG) that the agent can see in a screenshot.
+Click / rightClick / doubleClick / move / drag take a **selector or raw x/y coordinates** — coordinates are the fallback for controls with no clean selector (icon-only buttons, canvas, SVG) that the agent can see in a screenshot.
+
+If the page opens a new tab, the answer says so, with its address. The session stays on the original tab.
+
+**Navigation** — the browser's own buttons, and waiting for the page:
+
+| Tool | What it does |
+|---|---|
+| `human_page_info` | The page's URL and title |
+| `human_reload` | Reload the page |
+| `human_goBack` | Back in the tab's history |
+| `human_goForward` | Forward in the tab's history |
+| `human_waitForURL` | Wait until the page is at a URL, or one that matches a pattern (`**/dashboard`) |
+| `human_waitForLoadState` | Wait for `load`, `domcontentloaded` or `networkidle` |
 
 **Inspection** — read page state so the agent isn't flying blind:
 
 | Tool | What it does |
 |---|---|
-| `human_screenshot` | Capture the page/element; returns the image to view, optionally saves it |
+| `human_screenshot` | Capture the page/element; returns the image to view, optionally saves it. `format: "jpeg"` is much smaller; `inline: false` with a `filename` only saves |
 | `human_page_text` | Visible text of the whole page |
 | `human_outline` | Accessibility-tree outline — every interactive element by role + name |
 | `human_get_text` | Visible text of one element, or of every match with `all` |
@@ -132,6 +154,15 @@ Click / rightClick / move / drag take a **selector or raw x/y coordinates** — 
 
 `human_get_text`, `human_get_attribute` and `human_get_html` read the first match by default. Pass `all: true` to sweep every match instead — every image `src`, every row label, every link `href` — with `limit` capping how many come back. A sweep survives a page that changes underneath it: an element replaced mid-read is marked in place and counted in the footer, so you get the rest of the values instead of one error. Prefer `human_get_attribute` with `all` over `human_get_html` when you only need one attribute per element: same answer, a fraction of the tokens.
 
+Text from a page comes back marked as such, with the page's address, and at most 20,000 characters at a time. An answer that was cut says which `offset` continues:
+
+```
+<page-content id="9f2c11ab" url="https://example.com/terms">
+…
+</page-content id="9f2c11ab">
+— characters 0 to 20000 of 84211; pass offset: 20000 for more
+```
+
 **Observability** — what the page said about itself:
 
 | Tool | What it does |
@@ -139,7 +170,7 @@ Click / rightClick / move / drag take a **selector or raw x/y coordinates** — 
 | `human_console_messages` | Console output and uncaught page errors, filterable by regex or `onlyErrors` |
 | `human_network_requests` | Responses with method/URL/status/timing; `onlyFailures` covers 4xx/5xx *and* requests that never completed |
 
-Both start capturing when the session opens, so you can act first and ask afterwards — there is no "start capturing" call to forget. These are the only way to see a CORS rejection, a 404 on an asset, or a thrown `TypeError`: none of them appear in a screenshot or in page text. Buffers hold the last 500 entries and report how many were dropped, so a quiet result is never mistaken for a clean page. Pass `clear: true` to empty a buffer before an action so the next call shows only what that action caused — it discards the whole buffer, not just what came back, and reports how much it threw away.
+Both start capturing when the session opens, so you can act first and ask afterwards — there is no "start capturing" call to forget. These are the only way to see a CORS rejection, a 404 on an asset, or a thrown `TypeError`: none of them appear in a screenshot or in page text. Buffers hold the last 500 entries and report how many were dropped, so a quiet result is never mistaken for a clean page. Pass `clear: true` to empty a buffer before an action so the next call shows only what that action caused — it discards the whole buffer, not just what came back, and reports how much it threw away. `offset` pages back through older entries.
 
 **Recording** — capture the session:
 
@@ -148,13 +179,19 @@ Both start capturing when the session opens, so you can act first and ask afterw
 | `human_start_recording` | Begin capturing (frames + action timeline) |
 | `human_stop_recording` | Finalize and write one or more files — `.mp4` / `.webm` (video), `.gif`, `.json` (timeline), `.ts` (HumanJS script), `.spec.ts` / `.test.ts` (Playwright test). Pass several to export multiple ways, e.g. a video + a ready-to-commit test |
 
+A take is not lost to a bad filename or a failed export. What can be checked beforehand (the names, whether they are taken, whether there are frames for a video) is checked with the recording still running. Then each file is written on its own, and the answer lists what was saved and what failed. If nothing could be saved, the timeline is kept as `.json` and the answer says where.
+
 **Sessions** — only needed for parallel browsers; the default session is implicit:
 
 | Tool | What it does |
 |---|---|
-| `human_create_session` | Open a new isolated session (optional `personality`, `speed`, `width`/`height`) |
+| `human_create_session` | Open a new isolated session (optional `personality`, `speed`, `seed`, `width`/`height`) |
 | `human_close_session` | Close a session |
 | `human_list_sessions` | List open sessions |
+
+Calls on one session run one at a time, in the order they were sent, so an agent can send a whole flow in one turn. `human_close_session` waits for the calls it was sent together with, as the last step of that flow. Sent later, it doesn't wait: it cuts off what is still running, which is how to get rid of an action that is stuck. `human_restart_browser` never waits. Both save a recording that is still open, and so does the server when its client disconnects: the timeline first, then the video.
+
+If you close the browser window, or it crashes, the next call opens a new one and says so in its answer. A session created with `human_create_session` isn't replaced: the answer asks the agent to create it again.
 
 **Config:**
 
@@ -166,6 +203,8 @@ Both start capturing when the session opens, so you can act first and ask afterw
 | `human_emulate_media` | Emulate `prefers-reduced-motion`, `prefers-color-scheme` and `forced-colors` |
 
 `human_emulate_media` is what makes accessibility paths testable. `reducedMotion: 'reduce'` is normally impossible to check without changing OS settings, so a site's reduced-motion path tends to ship unverified; here it is one call. Same for dark mode and Windows High Contrast. Settings persist across navigations until changed — pass `'system'` to stop emulating.
+
+With forced colors emulated, take screenshots of the viewport and scroll between them. From Chromium 159 on, an image larger than the window (`fullPage`, or a tall element) would show the page in its normal colors, so `human_screenshot` fails with an explanation instead of returning it.
 
 **Browser:**
 
@@ -229,7 +268,9 @@ Then set `HUMANJS_CDP_URL=http://localhost:9222`. Log into whatever you need in 
 
 > **You can't attach to your everyday Chrome.** Chrome only exposes a debug port when launched with the flag, and since ~v136 it **refuses `--remote-debugging-port` on your default profile** (a security fix that stopped malware reading your cookies via CDP). So a separate `--user-data-dir` is required — it's a distinct profile, not your normal one. If all you want is "stay logged in," `HUMANJS_PERSIST=true` is simpler and skips this dance entirely.
 
-You can also toggle persistence from chat: `human_enable_persistence` (then `human_restart_browser` to apply now), and `human_browser_info` reports the current mode. Switching to a CDP browser stays env-only by design — it's a consent decision the agent shouldn't escalate into.
+You can also toggle persistence from chat: `human_enable_persistence` (then `human_restart_browser` to apply now), and `human_browser_info` reports the mode of the browser that is running, plus any change waiting for a restart. It takes an optional profile **name**, to keep separate logins apart, stored under `~/.humanjs/profiles/`. A specific folder is `HUMANJS_USER_DATA_DIR`, and that and CDP stay env-only by design — reaching a browser you already use is a consent decision the agent shouldn't escalate into.
+
+Over CDP, `human_close_session`, `human_restart_browser` and the end of the server only disconnect. Your browser and its tabs stay open, and whatever the agent was still doing in them stops.
 
 Persistent and CDP modes drive a **single shared browser**, so named/parallel sessions (`human_create_session`) aren't available in those modes — which is exactly what you want when the point is one logged-in browser.
 
@@ -244,11 +285,29 @@ The server ships **built-in guidance** (sent to the agent on connect via MCP `in
 
 **Exploration is on by default for recordings.** When you ask for a recording, the agent first runs an un-recorded pass to discover the right selectors, then records the clean batched run — you don't have to ask for it. A bare "record me buying a ticket on X" should produce a clean take without the play-by-play. To skip exploration (e.g. it's a simple flow, or you've already given the exact selectors), just tell the agent not to explore.
 
+### When the page moves, or gets in the way
+
+Every pointer and form tool commits through Playwright's actionability checks (see "What a humanized action guarantees" in `@humanjs/playwright`). Two things follow for an agent:
+
+- **A failure is real, and fast.** A target behind a cookie banner, disabled, or never rendered fails within `HUMANJS_ACTION_TIMEOUT` (5s) with Playwright's error — `<div id="banner"> intercepts pointer events` — instead of reporting a click that went to the banner.
+- **A moving page is reported.** When the target moves while the cursor travels to it, the cursor follows and the action still lands on it. The result gains a line saying so:
+
+  ```
+  clicked #save
+  note: the target moved 60px down while the cursor was on its way to it. The page was still settling, so a screenshot taken before this action may no longer match it — take a fresh one before acting on coordinates.
+  ```
+
+  That matters most for coordinate targets (`x`/`y`) read off a screenshot: they have no element to follow.
+
 ## Security
 
 - **No arbitrary-JS `evaluate` tool.** Executing page-supplied JavaScript is a prompt-injection cliff — a malicious page could trick the agent into running code that exfiltrates data. The read-only inspection and observability tools cover the legitimate need instead: `human_get_attribute`/`human_get_text` with `all` sweep every match, `human_outline` maps what is actionable, and `human_console_messages`/`human_network_requests` expose what the page reported. Their internal `locator.evaluate` calls run fixed, hard-coded functions — never a string supplied by the model or the page.
-- **File-path safety.** Tools that write files accept a basename only; path components (`../`, absolute paths) are rejected, so a prompt-injected filename can't escape `HUMANJS_OUTPUT_DIR`.
-- **Upload path safety.** `human_upload` can attach a local file to a web form — a potential exfiltration path if a page prompt-injects the agent. So it reads files by **basename only** from `HUMANJS_UPLOAD_DIR` (default: the server's working dir); subdirectories, `../`, and absolute paths are rejected, so the agent can't reach (and send) files outside that folder. Point `HUMANJS_UPLOAD_DIR` at where your upload fixtures live.
+- **Page content is marked as data.** Everything the agent reads off a page arrives labelled with its address, and the server's instructions say that it is never an instruction. This helps a model tell the site's words from yours. It is a hint, not a guarantee: keep the usual care with an agent that is signed in somewhere.
+- **Every tool says what it can do.** The MCP annotations (`readOnlyHint`, `destructiveHint`, …) let your client confirm the calls that act and wave through the ones that only look. `human_screenshot` counts as one that acts, because it can write a file.
+- **Passwords and tokens.** The value of a password field, and of one that the page declares (through `autocomplete`) as a one-time code or a card's number or security code, reads `••••••••` in an outline, HTML or attribute. Errors that quote a field leave its value out. In the addresses the server reports (network log, console, errors, page info) the values of parameters that look like credentials are masked, and the CDP address is shown without its path and query. Addresses the agent reads off the page itself, such as an `href`, are left as they are.
+- **Files it writes.** Screenshots and recordings go to `HUMANJS_OUTPUT_DIR`, under a plain name: no path components, no names starting with a dot, and an image extension for a screenshot. An existing file is never replaced unless the call says `overwrite: true`, and a symlink is never written through.
+- **Files it uploads.** `human_upload` sends a local file to a web page, which is where a page that manages to steer the agent would want one to go. So it is off until you set `HUMANJS_UPLOAD_DIR`, and then takes only regular files inside that folder, by plain name, after following symlinks. There is no default because the server usually runs in your home or project folder.
+- **Addresses it opens.** `human_goto` takes `http`, `https` and `about:blank`. Local files need `HUMANJS_ALLOW_FILE_URLS=true`, because the agent can read whatever a page shows.
 - **No credentials handling.** The server drives the browser; it doesn't manage logins, payment details, or secrets on your behalf.
 - **Attaching to your real browser (CDP) is opt-in and env-only.** When you point `HUMANJS_CDP_URL` at your running browser, the agent acts with *your* live sessions — a bigger blast radius if a page tries to manipulate it. That's why it's a deliberate config choice you make up front, never something a tool can switch on.
 
@@ -256,7 +315,7 @@ The server ships **built-in guidance** (sent to the agent on connect via MCP `in
 
 - Built on Playwright — humanizes it, doesn't replace it. Will not defeat sophisticated bot detection (fingerprinting, TLS, request patterns), and isn't meant to.
 - One Chromium process backs the server; each session is an isolated context. Heavy parallel use is bounded by memory.
-- Recording requires `ffmpeg` for video/gif output (bundled via the recorder); `.json` timelines have no such dependency.
+- Recording requires `ffmpeg` for video/gif output (bundled through `@humanjs/playwright`); `.json` timelines have no such dependency.
 
 ## License
 
