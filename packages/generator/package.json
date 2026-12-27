@@ -60,7 +60,7 @@
     "ws": "^8.22.2"
   },
   "devDependencies": {
-    "@types/react": "^19.3.0",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/ws": "^8.5.12",
     "@vitejs/plugin-react": "^6.3.0",
